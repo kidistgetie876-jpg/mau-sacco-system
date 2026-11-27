@@ -1,0 +1,341 @@
+const path = require('path');
+const { DatabaseSync } = require('node:sqlite');
+const bcrypt = require('bcryptjs');
+const fs = require('fs');
+
+const dbDir = path.join(__dirname);
+const dbPath = path.join(dbDir, 'mau_sacco.db');
+
+const pendingRestorePath = path.join(dbDir, 'pending_restore.db');
+if (fs.existsSync(pendingRestorePath)) {
+  fs.copyFileSync(pendingRestorePath, dbPath);
+  fs.unlinkSync(pendingRestorePath);
+}
+
+const db = new DatabaseSync(dbPath);
+
+db.exec('PRAGMA foreign_keys = ON;');
+
+function initDatabase() {
+  db.exec(`
+    -- 1. System Users & Roles
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      full_name TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (
+        role IN ('admin', 'chairperson', 'loan_committee', 'accountant', 'auditor', 'member')
+      ),
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    -- 2. MAU SACCO Members
+    CREATE TABLE IF NOT EXISTS members (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER UNIQUE,
+      ledger_no TEXT UNIQUE,
+      member_code TEXT UNIQUE NOT NULL,
+      full_name TEXT NOT NULL,
+      marital_status TEXT DEFAULT 'single' CHECK (marital_status IN ('married', 'single')),
+      job_title TEXT,
+      department TEXT NOT NULL,
+      staff_category TEXT NOT NULL DEFAULT 'academic' CHECK (staff_category IN ('academic', 'admin')),
+      employment_type TEXT NOT NULL DEFAULT 'permanent' CHECK (employment_type IN ('permanent', 'contract')),
+      phone TEXT NOT NULL,
+      office_phone TEXT,
+      email TEXT,
+      zone TEXT,
+      woreda TEXT,
+      town TEXT,
+      kebele TEXT,
+      house_no TEXT,
+      monthly_salary REAL NOT NULL DEFAULT 0,
+      annual_income_estimate REAL DEFAULT 0,
+      monthly_regular_saving REAL NOT NULL DEFAULT 100,
+      registration_fee REAL NOT NULL DEFAULT 50,
+      bank_account TEXT,
+      beneficiary_name TEXT,
+      beneficiary_relation TEXT,
+      regular_saving_balance REAL NOT NULL DEFAULT 0,
+      non_regular_saving_balance REAL NOT NULL DEFAULT 0,
+      share_count INTEGER NOT NULL DEFAULT 0,
+      share_balance REAL NOT NULL DEFAULT 0,
+      warning_count INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (
+        status IN ('pending', 'active', 'suspended', 'dismissed', 'resigned')
+      ),
+      approved_by INTEGER,
+      joined_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      terminated_at DATETIME,
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      FOREIGN KEY (approved_by) REFERENCES users(id)
+    );
+
+    -- 3. Member Passbook Ledger
+    CREATE TABLE IF NOT EXISTS passbook_transactions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL,
+      account_type TEXT NOT NULL CHECK (account_type IN ('regular_saving', 'non_regular_saving', 'share')),
+      tx_type TEXT NOT NULL CHECK (tx_type IN ('deposit', 'withdrawal', 'interest', 'dividend', 'settlement')),
+      unit_share_price REAL DEFAULT 0,
+      share_qty INTEGER DEFAULT 0,
+      amount REAL NOT NULL,
+      balance_after REAL NOT NULL,
+      payment_method TEXT NOT NULL DEFAULT 'payroll_deduction' CHECK (
+        payment_method IN ('payroll_deduction', 'bank_transfer', 'system')
+      ),
+      payroll_period TEXT,
+      reference_no TEXT,
+      remarks TEXT,
+      recorded_by INTEGER,
+      tx_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (member_id) REFERENCES members(id),
+      FOREIGN KEY (recorded_by) REFERENCES users(id)
+    );
+
+    -- 4. Monthly Payroll Deductions
+    CREATE TABLE IF NOT EXISTS payroll_deductions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      payroll_period TEXT NOT NULL,
+      member_id INTEGER NOT NULL,
+      ledger_no TEXT,
+      staff_category TEXT NOT NULL CHECK (staff_category IN ('academic', 'admin')),
+      saving_amount REAL NOT NULL DEFAULT 0,
+      loan_repayment_amount REAL NOT NULL DEFAULT 0,
+      total_amount REAL NOT NULL DEFAULT 0,
+      remarks TEXT,
+      posted_to_ledger INTEGER NOT NULL DEFAULT 0,
+      recorded_by INTEGER,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (member_id) REFERENCES members(id),
+      FOREIGN KEY (recorded_by) REFERENCES users(id)
+    );
+
+    -- 5. Loans
+    CREATE TABLE IF NOT EXISTS loans (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      loan_code TEXT UNIQUE NOT NULL,
+      member_id INTEGER NOT NULL,
+      loan_type TEXT NOT NULL DEFAULT 'interest_15' CHECK (
+        loan_type IN ('interest_15', 'interest_free_service_10')
+      ),
+      requested_amount REAL NOT NULL,
+      approved_amount REAL,
+      annual_interest_rate REAL NOT NULL DEFAULT 15.0,
+      service_charge_rate REAL NOT NULL DEFAULT 0,
+      term_months INTEGER NOT NULL CHECK (term_months > 0),
+      purpose TEXT NOT NULL,
+      existing_debts_note TEXT,
+      collateral_type TEXT NOT NULL CHECK (
+        collateral_type IN ('self_capital', 'guarantor', 'house_map', 'mixed')
+      ),
+      collateral_details TEXT,
+      own_capital_at_application REAL NOT NULL,
+      max_eligible_amount REAL NOT NULL,
+      covered_by_own_capital REAL NOT NULL,
+      extra_guaranteed_amount REAL NOT NULL DEFAULT 0,
+      monthly_installment REAL NOT NULL DEFAULT 0,
+      total_payable REAL NOT NULL DEFAULT 0,
+      remaining_balance REAL NOT NULL DEFAULT 0,
+      spouse_name TEXT,
+      witness_1 TEXT,
+      witness_2 TEXT,
+      witness_3 TEXT,
+      status TEXT NOT NULL DEFAULT 'pending_committee' CHECK (
+        status IN ('pending_committee', 'committee_reviewed', 'approved', 'disbursed', 'rejected', 'completed', 'defaulted')
+      ),
+      reviewed_by INTEGER,
+      committee_note TEXT,
+      committee_members_names TEXT,
+      approved_by INTEGER,
+      chairperson_note TEXT,
+      disbursement_ref TEXT,
+      committee_request_docs TEXT,
+      followup_note TEXT,
+      start_date DATE,
+      disbursed_at DATETIME,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (member_id) REFERENCES members(id),
+      FOREIGN KEY (reviewed_by) REFERENCES users(id),
+      FOREIGN KEY (approved_by) REFERENCES users(id)
+    );
+
+    -- 6. Loan Amortization Schedule & Repayments
+    CREATE TABLE IF NOT EXISTS loan_schedule (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      loan_id INTEGER NOT NULL,
+      installment_no INTEGER NOT NULL,
+      due_date DATE NOT NULL,
+      beginning_balance REAL NOT NULL,
+      principal_amount REAL NOT NULL,
+      interest_amount REAL NOT NULL,
+      total_payment REAL NOT NULL,
+      ending_balance REAL NOT NULL,
+      cumulative_interest REAL NOT NULL,
+      is_paid INTEGER NOT NULL DEFAULT 0,
+      paid_at DATETIME,
+      payment_method TEXT,
+      recorded_by INTEGER,
+      FOREIGN KEY (loan_id) REFERENCES loans(id) ON DELETE CASCADE,
+      FOREIGN KEY (recorded_by) REFERENCES users(id)
+    );
+
+    -- 7. Loan Guarantors
+    CREATE TABLE IF NOT EXISTS loan_guarantors (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      loan_id INTEGER NOT NULL,
+      guarantor_member_id INTEGER,
+      guarantor_name TEXT NOT NULL,
+      guarantor_job TEXT,
+      guarantor_workplace TEXT,
+      guarantor_phone TEXT,
+      guarantor_office_phone TEXT,
+      guarantor_address TEXT,
+      guarantor_salary REAL DEFAULT 0,
+      guarantor_spouse_name TEXT,
+      guaranteed_amount REAL NOT NULL,
+      collateral_doc_ref TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (loan_id) REFERENCES loans(id) ON DELETE CASCADE,
+      FOREIGN KEY (guarantor_member_id) REFERENCES members(id)
+    );
+
+    -- 8. 3-Strike Warnings
+    CREATE TABLE IF NOT EXISTS warnings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL,
+      reason TEXT NOT NULL CHECK (reason IN ('missed_saving', 'missed_loan_repayment', 'other')),
+      warning_number INTEGER NOT NULL CHECK (warning_number IN (1, 2, 3)),
+      notes TEXT,
+      issued_by INTEGER,
+      issued_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (member_id) REFERENCES members(id),
+      FOREIGN KEY (issued_by) REFERENCES users(id)
+    );
+
+    -- 9. Income & Expense Ledger
+    CREATE TABLE IF NOT EXISTS financial_ledger (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      entry_type TEXT NOT NULL CHECK (entry_type IN ('income', 'expense')),
+      category TEXT NOT NULL,
+      amount REAL NOT NULL,
+      description TEXT,
+      bank_reference TEXT,
+      recorded_by INTEGER,
+      entry_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (recorded_by) REFERENCES users(id)
+    );
+
+    -- 10. Annual Dividend Distributions
+    CREATE TABLE IF NOT EXISTS dividend_distributions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      fiscal_year TEXT NOT NULL,
+      total_profit_pool REAL NOT NULL,
+      member_id INTEGER NOT NULL,
+      share_weight REAL NOT NULL,
+      dividend_amount REAL NOT NULL,
+      distributed_by INTEGER,
+      distributed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (member_id) REFERENCES members(id),
+      FOREIGN KEY (distributed_by) REFERENCES users(id)
+    );
+
+    -- 11. Configurable System Settings
+    CREATE TABLE IF NOT EXISTS system_settings (
+      setting_key TEXT PRIMARY KEY,
+      setting_value TEXT NOT NULL,
+      description TEXT
+    );
+
+    -- 12. Audit Logs
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER,
+      action TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_id INTEGER,
+      details TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+
+    -- 13. Auditor Inspection Findings
+    CREATE TABLE IF NOT EXISTS audit_findings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      severity TEXT NOT NULL DEFAULT 'warning' CHECK (severity IN ('info', 'warning', 'critical')),
+      target_type TEXT NOT NULL DEFAULT 'general',
+      description TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
+      created_by INTEGER,
+      resolved_by INTEGER,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      resolved_at DATETIME,
+      FOREIGN KEY (created_by) REFERENCES users(id),
+      FOREIGN KEY (resolved_by) REFERENCES users(id)
+    );
+  `);
+
+  // Safe columns migration for existing databases
+  try { db.exec('ALTER TABLE loans ADD COLUMN chairperson_note TEXT;'); } catch {}
+  try { db.exec('ALTER TABLE loans ADD COLUMN disbursement_ref TEXT;'); } catch {}
+  try { db.exec('ALTER TABLE loans ADD COLUMN committee_request_docs TEXT;'); } catch {}
+  try { db.exec('ALTER TABLE loans ADD COLUMN followup_note TEXT;'); } catch {}
+
+  // Default configurable system settings
+  const insertSetting = db.prepare(`
+    INSERT OR IGNORE INTO system_settings (setting_key, setting_value, description)
+    VALUES (?, ?, ?)
+  `);
+  insertSetting.run('registration_fee', '50', 'Non-refundable registration fee in ETB');
+  insertSetting.run('share_unit_price', '100', 'Price per single share in ETB');
+  insertSetting.run('saving_interest_rate', '7', 'Annual regular saving interest rate (%)');
+  insertSetting.run('loan_interest_rate', '15', 'Annual loan interest rate (%) - declining balance');
+  insertSetting.run('interest_free_service_charge', '10', 'Service charge (%) for interest-free loans');
+  insertSetting.run('loan_multiplier', '6', 'Loan multiplier of (regular saving + share)');
+  insertSetting.run('max_loan_cap', '500000', 'Maximum loan amount in ETB allowed by MAU SACCO');
+  insertSetting.run('min_membership_months_for_loan', '6', 'Minimum saving months required before borrowing');
+  insertSetting.run('min_loan_months', '1', 'Minimum loan period in months');
+  insertSetting.run('max_loan_months', '60', 'Maximum loan period in months (5 years)');
+  insertScanSettings = () => {};
+  insertSetting.run('max_warnings_before_dismissal', '3', 'Dismiss member on 3rd strike');
+  insertSetting.run('enable_regular_saving', '1', 'Enable Regular Saving type (1=Yes, 0=No)');
+  insertSetting.run('enable_non_regular_saving', '1', 'Enable Non-Regular Saving type (1=Yes, 0=No)');
+  insertSetting.run('enable_interest_15_loan', '1', 'Enable 15% Interest Loan type (1=Yes, 0=No)');
+  insertSetting.run('enable_interest_free_loan', '1', 'Enable 10% Interest-Free Loan type (1=Yes, 0=No)');
+
+  // Safe migration for old loans table constraints
+  const loansDef = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='loans'").get();
+  if (loansDef && loansDef.sql.includes('term_months BETWEEN 36 AND 60')) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN;');
+    const newLoansSql = loansDef.sql
+      .replace('CREATE TABLE loans', 'CREATE TABLE loans_new')
+      .replace('term_months BETWEEN 36 AND 60', 'term_months > 0');
+    db.exec(newLoansSql);
+    db.exec('INSERT INTO loans_new SELECT * FROM loans;');
+    db.exec('DROP TABLE loans;');
+    db.exec('ALTER TABLE loans_new RENAME TO loans;');
+    db.exec('COMMIT;');
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+
+  // Bootstrap Admin account (only if DB is empty)
+  const userCount = db.prepare('SELECT COUNT(*) AS count FROM users').get().count;
+  if (userCount === 0) {
+    const initialPassword = process.env.INIT_ADMIN_PASSWORD || 'admin123';
+    const hash = bcrypt.hashSync(initialPassword, 10);
+    db.prepare(`
+      INSERT INTO users (username, password_hash, full_name, role)
+      VALUES (?, ?, ?, ?)
+    `).run('admin', hash, 'System Administrator', 'admin');
+  }
+
+  console.log('MAU SACCO Database ready at:', dbPath);
+}
+
+initDatabase();
+
+module.exports = { db, initDatabase };

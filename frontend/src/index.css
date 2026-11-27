@@ -1,0 +1,17 @@
+@import "tailwindcss";
+
+@keyframes mau-shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-5px); }
+  40%, 80% { transform: translateX(5px); }
+}
+
+.mau-error-shake {
+  animation: mau-shake 0.4s ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mau-error-shake {
+    animation: none;
+  }
+}
