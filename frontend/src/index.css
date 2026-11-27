@@ -10,8 +10,40 @@
   animation: mau-shake 0.4s ease-in-out;
 }
 
+@keyframes mau-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.mau-password-dialog[open] {
+  animation: mau-dialog-in 0.2s ease-out;
+}
+
+.mau-password-dialog[open]::backdrop {
+  animation: mau-backdrop-in 0.2s ease-out;
+}
+
+@keyframes mau-backdrop-in {
+  from {
+    background-color: rgb(2 6 23 / 0);
+    backdrop-filter: blur(0);
+  }
+  to {
+    background-color: rgb(2 6 23 / 40%);
+    backdrop-filter: blur(4px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .mau-error-shake {
+  .mau-error-shake,
+  .mau-password-dialog[open],
+  .mau-password-dialog[open]::backdrop {
     animation: none;
   }
 }
