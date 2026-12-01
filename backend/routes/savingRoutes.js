@@ -18,7 +18,7 @@ router.get('/:memberId/passbook', authenticateToken, (req, res) => {
     return res.status(403).json({ error: 'You can only view your own passbook.' });
   }
 
-  const transactions = db
+  const savingTransactions = db
     .prepare(`
       SELECT pt.*, u.full_name AS recorded_by_name
       FROM passbook_transactions pt
@@ -27,6 +27,24 @@ router.get('/:memberId/passbook', authenticateToken, (req, res) => {
       ORDER BY pt.id DESC
     `)
     .all(memberId);
+
+  const registrationFeeTransactions = db.prepare(`
+    SELECT fl.id, fl.member_id, 'registration_fee' AS account_type,
+      'payment' AS tx_type, 0 AS unit_share_price, 0 AS share_qty,
+      fl.amount, NULL AS balance_after, 'system' AS payment_method,
+      NULL AS payroll_period, fl.bank_reference AS reference_no,
+      fl.description AS remarks, fl.recorded_by, fl.entry_date AS tx_date,
+      u.full_name AS recorded_by_name
+    FROM financial_ledger fl
+    LEFT JOIN users u ON fl.recorded_by = u.id
+    WHERE fl.member_id = ? AND fl.category = 'registration_fee' AND fl.entry_type = 'income'
+    ORDER BY fl.entry_date DESC, fl.id DESC
+  `).all(memberId).map((transaction) => ({
+    ...transaction,
+    id: `registration-fee-${transaction.id}`,
+  }));
+  const transactions = [...savingTransactions, ...registrationFeeTransactions]
+    .sort((a, b) => String(b.tx_date).localeCompare(String(a.tx_date)) || String(b.id).localeCompare(String(a.id)));
 
   res.json({ member, transactions });
 });

@@ -27,6 +27,17 @@ router.put('/', authenticateToken, authorizeRoles('admin'), (req, res) => {
       return res.status(400).json({ error: 'Minimum monthly salary must be a non-negative number.' });
     }
   }
+  if (Object.prototype.hasOwnProperty.call(updates, 'registration_fee')) {
+    const rawRegistrationFee = updates.registration_fee;
+    const registrationFee = Number(rawRegistrationFee);
+    if (
+      String(rawRegistrationFee).trim() === '' ||
+      !Number.isFinite(registrationFee) ||
+      registrationFee < 0
+    ) {
+      return res.status(400).json({ error: 'Registration fee must be a non-negative number.' });
+    }
+  }
   const stmt = db.prepare(`
     INSERT INTO system_settings (setting_key, setting_value)
     VALUES (?, ?)

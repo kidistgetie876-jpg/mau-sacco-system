@@ -44,6 +44,15 @@ function nextMemberCode() {
   return memberCode;
 }
 
+router.get('/registration-fee', (req, res) => {
+  const registrationFee = getSetting('registration_fee', 50);
+  if (!Number.isFinite(registrationFee) || registrationFee < 0) {
+    return res.status(500).json({ error: 'The registration fee setting is invalid.' });
+  }
+  res.set('Cache-Control', 'no-store');
+  res.json({ registration_fee: registrationFee });
+});
+
 router.post('/apply', (req, res) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const {
@@ -63,6 +72,7 @@ router.post('/apply', (req, res) => {
     id_card_photo,
     back_id_photo,
     selfie_photo,
+    registration_fee,
   } = body;
 
   const requiredValues = [full_name, employee_id, phone, department, username];
@@ -120,6 +130,20 @@ router.post('/apply', (req, res) => {
   const registrationFee = getSetting('registration_fee', 50);
   if (!Number.isFinite(registrationFee) || registrationFee < 0) {
     return res.status(500).json({ error: 'The registration fee setting is invalid.' });
+  }
+  const agreedRegistrationFee = Number(registration_fee);
+  if (
+    registration_fee == null ||
+    String(registration_fee).trim() === '' ||
+    !Number.isFinite(agreedRegistrationFee) ||
+    agreedRegistrationFee < 0
+  ) {
+    return res.status(400).json({ error: 'The current registration fee agreement is required.' });
+  }
+  if (agreedRegistrationFee !== registrationFee) {
+    return res.status(409).json({
+      error: 'The registration fee changed while completing your application. Close and reopen the form to review and agree to the current fee.',
+    });
   }
 
   db.exec('BEGIN IMMEDIATE');
@@ -366,9 +390,9 @@ router.post(
 
       if (status === 'active') {
         db.prepare(`
-          INSERT INTO financial_ledger (entry_type, category, amount, description, recorded_by)
-          VALUES ('income', 'registration_fee', ?, ?, ?)
-        `).run(regFee, `Registration fee for ${memberCode} (${full_name})`, req.user.id);
+          INSERT INTO financial_ledger (entry_type, category, amount, description, recorded_by, member_id)
+          VALUES ('income', 'registration_fee', ?, ?, ?, ?)
+        `).run(regFee, `Registration fee for ${memberCode} (${full_name})`, req.user.id, memberId);
       }
 
       db.exec('COMMIT');
@@ -562,6 +586,15 @@ router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson'), (
       return res.status(404).json({ error: 'Member not found.' });
     }
 
+    let agreedRegistrationFee;
+    if (member.status === 'pending' && status === 'active') {
+      agreedRegistrationFee = Number(member.registration_fee);
+      if (!Number.isFinite(agreedRegistrationFee) || agreedRegistrationFee < 0) {
+        db.exec('ROLLBACK');
+        return res.status(500).json({ error: 'The application registration fee is invalid.' });
+      }
+    }
+
     const reason = status === 'rejected' ? rejection_reason?.trim() || null : null;
     db.prepare(`
       UPDATE members
@@ -577,12 +610,13 @@ router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson'), (
 
     if (member.status === 'pending' && status === 'active') {
       db.prepare(`
-        INSERT INTO financial_ledger (entry_type, category, amount, description, recorded_by)
-        VALUES ('income', 'registration_fee', ?, ?, ?)
+        INSERT INTO financial_ledger (entry_type, category, amount, description, recorded_by, member_id)
+        VALUES ('income', 'registration_fee', ?, ?, ?, ?)
       `).run(
-        member.registration_fee,
+        agreedRegistrationFee,
         `Registration fee for ${member.member_code} (${member.full_name})`,
-        req.user.id
+        req.user.id,
+        memberId
       );
     }
     db.exec('COMMIT');

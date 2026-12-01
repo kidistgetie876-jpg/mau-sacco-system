@@ -65,11 +65,12 @@ router.get(
       JOIN members m ON m.id = p.member_id
       WHERE date(p.tx_date) = ?
       UNION ALL
-      SELECT id, entry_date AS transaction_date, 'ledger' AS source,
-        category, entry_type AS transaction_type, amount,
-        bank_reference AS reference, description, NULL AS full_name, NULL AS member_code
-      FROM financial_ledger
-      WHERE date(entry_date) = ?
+      SELECT f.id, f.entry_date AS transaction_date, 'ledger' AS source,
+        f.category, f.entry_type AS transaction_type, f.amount,
+        f.bank_reference AS reference, f.description, m.full_name, m.member_code
+      FROM financial_ledger f
+      LEFT JOIN members m ON m.id = f.member_id
+      WHERE date(f.entry_date) = ?
       UNION ALL
       SELECT l.id, l.disbursed_at AS transaction_date, 'loan_disbursement' AS source,
         'loan_principal' AS category, 'disbursement' AS transaction_type,

@@ -239,8 +239,10 @@ function initDatabase() {
       amount REAL NOT NULL,
       description TEXT,
       bank_reference TEXT,
+      member_id INTEGER,
       recorded_by INTEGER,
       entry_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (member_id) REFERENCES members(id),
       FOREIGN KEY (recorded_by) REFERENCES users(id)
     );
 
@@ -400,6 +402,31 @@ function initDatabase() {
       }
     }
   }
+
+  const financialLedgerColumns = new Set(
+    db.prepare('PRAGMA table_info(financial_ledger)').all().map((column) => column.name)
+  );
+  if (!financialLedgerColumns.has('member_id')) {
+    db.exec('ALTER TABLE financial_ledger ADD COLUMN member_id INTEGER REFERENCES members(id);');
+  }
+  db.exec(`
+    UPDATE financial_ledger
+    SET member_id = (
+      SELECT m.id
+      FROM members m
+      WHERE financial_ledger.description LIKE 'Registration fee for ' || m.member_code || ' (%'
+      LIMIT 1
+    )
+    WHERE financial_ledger.category = 'registration_fee'
+      AND financial_ledger.member_id IS NULL
+      AND EXISTS (
+        SELECT 1
+        FROM members m
+        WHERE financial_ledger.description LIKE 'Registration fee for ' || m.member_code || ' (%'
+      );
+    CREATE INDEX IF NOT EXISTS idx_financial_ledger_member_category
+      ON financial_ledger(member_id, category);
+  `);
 
   // Safe columns migration for existing databases
   try { db.exec('ALTER TABLE loans ADD COLUMN chairperson_note TEXT;'); } catch {}

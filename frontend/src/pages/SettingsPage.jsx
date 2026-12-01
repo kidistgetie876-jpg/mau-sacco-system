@@ -42,9 +42,9 @@ export default function SettingsPage({ settings, setSettings, onNotify }) {
                 </select>
               ) : (
                 <input
-                  type={s.setting_key === 'min_monthly_salary' ? 'number' : 'text'}
-                  min={s.setting_key === 'min_monthly_salary' ? '0' : undefined}
-                  step={s.setting_key === 'min_monthly_salary' ? '0.01' : undefined}
+                  type={['min_monthly_salary', 'registration_fee'].includes(s.setting_key) ? 'number' : 'text'}
+                  min={['min_monthly_salary', 'registration_fee'].includes(s.setting_key) ? '0' : undefined}
+                  step={['min_monthly_salary', 'registration_fee'].includes(s.setting_key) ? '0.01' : undefined}
                   value={s.setting_value}
                   onChange={(e) => updateSetting(idx, e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"

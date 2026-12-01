@@ -26,6 +26,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
   const [selectedMemberIds, setSelectedMemberIds] = useState([]);
   const [deletingMembers, setDeletingMembers] = useState(false);
   const [verifyingMember, setVerifyingMember] = useState(null);
+  const [expandedPhoto, setExpandedPhoto] = useState(null);
   const [loadingVerificationId, setLoadingVerificationId] = useState(null);
   const minSalary = Number(
     settings.find((s) => s.setting_key === 'min_monthly_salary')?.setting_value ?? 100
@@ -107,7 +108,10 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
         ...(status === 'rejected' ? { rejection_reason: rejectionReason.trim() } : {}),
       });
       onNotify('success', `Member status updated to ${status}.`);
-      if (verifyingMember?.id === id) setVerifyingMember(null);
+      if (verifyingMember?.id === id) {
+        setVerifyingMember(null);
+        setExpandedPhoto(null);
+      }
       onRefresh();
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Failed to update status.');
@@ -115,6 +119,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
   };
 
   const handleVerifyMember = async (member) => {
+    setExpandedPhoto(null);
     setLoadingVerificationId(member.id);
     try {
       const response = await api.get(`/members/${member.id}`);
@@ -361,7 +366,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                 <h3 id="verify-member-title" className="text-lg font-bold text-slate-900">Verify ID &amp; Details</h3>
                 <p className="text-sm text-slate-500">{verifyingMember.full_name} · {verifyingMember.employee_id || 'No employee ID'}</p>
               </div>
-              <button type="button" aria-label="Close verification details" onClick={() => setVerifyingMember(null)} className="text-slate-400 hover:text-slate-700">
+              <button type="button" aria-label="Close verification details" onClick={() => { setVerifyingMember(null); setExpandedPhoto(null); }} className="text-slate-400 hover:text-slate-700">
                 <X size={20} />
               </button>
             </div>
@@ -380,6 +385,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                     ['Staff category', verifyingMember.staff_category],
                     ['Employment type', verifyingMember.employment_type],
                     ['Monthly salary', `${Number(verifyingMember.monthly_salary || 0).toLocaleString()} ETB`],
+                    ['Agreed registration fee', `${Number(verifyingMember.registration_fee ?? regFee).toLocaleString()} ETB`],
                     ['Bank account', verifyingMember.bank_account],
                     ['Beneficiary', verifyingMember.beneficiary_name],
                     ['Beneficiary relation', verifyingMember.beneficiary_relation],
@@ -397,7 +403,17 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                 <section className="rounded-lg border border-slate-200 p-3">
                   <h5 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600">Front</h5>
                   {verifyingMember.id_card_photo ? (
-                    <img src={verifyingMember.id_card_photo} alt={`${verifyingMember.full_name} staff ID card front`} className="h-64 w-full rounded-lg bg-slate-50 object-contain" />
+                    <button
+                      type="button"
+                      onClick={() => setExpandedPhoto({
+                        src: verifyingMember.id_card_photo,
+                        alt: `${verifyingMember.full_name} staff ID card front`,
+                      })}
+                      aria-label="Enlarge front ID photo"
+                      className="block w-full cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600"
+                    >
+                      <img src={verifyingMember.id_card_photo} alt={`${verifyingMember.full_name} staff ID card front`} className="h-64 w-full rounded-lg bg-slate-50 object-contain" />
+                    </button>
                   ) : (
                     <p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">No front ID image was submitted.</p>
                   )}
@@ -405,7 +421,17 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                 <section className="rounded-lg border border-slate-200 p-3">
                   <h5 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600">Back</h5>
                   {verifyingMember.back_id_photo ? (
-                    <img src={verifyingMember.back_id_photo} alt={`${verifyingMember.full_name} staff ID card back`} className="h-64 w-full rounded-lg bg-slate-50 object-contain" />
+                    <button
+                      type="button"
+                      onClick={() => setExpandedPhoto({
+                        src: verifyingMember.back_id_photo,
+                        alt: `${verifyingMember.full_name} staff ID card back`,
+                      })}
+                      aria-label="Enlarge back ID photo"
+                      className="block w-full cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600"
+                    >
+                      <img src={verifyingMember.back_id_photo} alt={`${verifyingMember.full_name} staff ID card back`} className="h-64 w-full rounded-lg bg-slate-50 object-contain" />
+                    </button>
                   ) : (
                     <p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">No back ID image was submitted.</p>
                   )}
@@ -413,7 +439,17 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                 <section className="rounded-lg border border-slate-200 p-3">
                   <h5 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600">Live selfie</h5>
                   {verifyingMember.selfie_photo ? (
-                    <img src={verifyingMember.selfie_photo} alt={`${verifyingMember.full_name} live selfie`} className="h-64 w-full rounded-lg bg-slate-50 object-contain" />
+                    <button
+                      type="button"
+                      onClick={() => setExpandedPhoto({
+                        src: verifyingMember.selfie_photo,
+                        alt: `${verifyingMember.full_name} live selfie`,
+                      })}
+                      aria-label="Enlarge live selfie"
+                      className="block w-full cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600"
+                    >
+                      <img src={verifyingMember.selfie_photo} alt={`${verifyingMember.full_name} live selfie`} className="h-64 w-full rounded-lg bg-slate-50 object-contain" />
+                    </button>
                   ) : (
                     <p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">No live selfie was submitted.</p>
                   )}
@@ -430,6 +466,34 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
               </button>
             </div>
           </div>
+          {expandedPhoto && (
+            <div
+              className="fixed inset-0 z-[70] flex items-center justify-center bg-black/90 p-4"
+              onClick={() => setExpandedPhoto(null)}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Expanded application photo"
+                className="relative flex max-h-full max-w-full items-center justify-center"
+                onClick={(event) => event.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  aria-label="Close enlarged photo"
+                  onClick={() => setExpandedPhoto(null)}
+                  className="absolute -right-2 -top-2 z-10 rounded-full bg-white p-2 text-slate-900 shadow-lg transition hover:bg-slate-200 sm:right-0 sm:top-0"
+                >
+                  <X size={20} />
+                </button>
+                <img
+                  src={expandedPhoto.src}
+                  alt={expandedPhoto.alt}
+                  className="max-h-[90vh] max-w-[92vw] rounded-lg bg-black object-contain shadow-2xl"
+                />
+              </div>
+            </div>
+          )}
         </div>
       )}
 

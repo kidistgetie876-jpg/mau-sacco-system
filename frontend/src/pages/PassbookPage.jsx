@@ -423,7 +423,9 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
                       {t.share_qty > 0 ? `${t.share_qty} × ${t.unit_share_price}` : '-'}
                     </td>
                     <td className="px-3 py-3 font-semibold">{t.amount.toLocaleString()}</td>
-                    <td className="px-3 py-3 font-bold text-blue-900">{t.balance_after.toLocaleString()}</td>
+                    <td className="px-3 py-3 font-bold text-blue-900">
+                      {t.balance_after == null ? '—' : t.balance_after.toLocaleString()}
+                    </td>
                     <td className="px-3 py-3 text-slate-600">
                       {t.payroll_period ? `[${t.payroll_period}] ` : ''}
                       {t.reference_no ? `${t.reference_no} · ` : ''}

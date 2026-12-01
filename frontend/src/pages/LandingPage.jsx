@@ -246,11 +246,13 @@ export default function LandingPage() {
   const [applicationForm, setApplicationForm] = useState(initialApplicationForm);
   const [applicationPhotos, setApplicationPhotos] = useState({ front: '', back: '', selfie: '' });
   const [applicationPhotoLoading, setApplicationPhotoLoading] = useState({ front: false, back: false, selfie: false });
+  const [applicationRegistrationFee, setApplicationRegistrationFee] = useState(null);
   const [applicationStep, setApplicationStep] = useState(1);
   const [applicationResult, setApplicationResult] = useState(null);
   const [applicationError, setApplicationError] = useState('');
   const [applicationSubmitting, setApplicationSubmitting] = useState(false);
   const applicationFormRef = useRef(null);
+  const registrationFeeRequestRef = useRef(0);
   const selfieVideoRef = useRef(null);
   const selfieCanvasRef = useRef(null);
   const selfieCameraStreamRef = useRef(null);
@@ -292,6 +294,7 @@ export default function LandingPage() {
     canContinueApplication &&
     canContinueIdPhotos &&
     Boolean(applicationPhotos.selfie) &&
+    applicationRegistrationFee !== null &&
     !selfieCameraActive &&
     !applicationSubmitting;
 
@@ -363,17 +366,38 @@ export default function LandingPage() {
   };
 
   const openApplicationModal = () => {
+    const requestId = registrationFeeRequestRef.current + 1;
+    registrationFeeRequestRef.current = requestId;
     setApplicationForm(initialApplicationForm);
     setApplicationPhotos({ front: '', back: '', selfie: '' });
     setApplicationPhotoLoading({ front: false, back: false, selfie: false });
+    setApplicationRegistrationFee(null);
     setApplicationStep(1);
     setApplicationResult(null);
     setApplicationError('');
     setApplicationModalOpen(true);
     setStatusModalOpen(false);
+    api.get('/members/registration-fee')
+      .then(({ data }) => {
+        if (registrationFeeRequestRef.current !== requestId) return;
+        const registrationFee = Number(data?.registration_fee);
+        if (!Number.isFinite(registrationFee) || registrationFee < 0) {
+          throw new Error('The current registration fee setting is invalid.');
+        }
+        setApplicationRegistrationFee(registrationFee);
+      })
+      .catch((error) => {
+        if (registrationFeeRequestRef.current !== requestId) return;
+        setApplicationError(
+          error.response?.data?.error ||
+            error.message ||
+            'Unable to load the current registration fee. Please try again.'
+        );
+      });
   };
 
   const openStatusModal = () => {
+    registrationFeeRequestRef.current += 1;
     setStatusQuery('');
     setStatusResult(null);
     setStatusError('');
@@ -382,6 +406,7 @@ export default function LandingPage() {
   };
 
   const closeApplicationModal = () => {
+    registrationFeeRequestRef.current += 1;
     setApplicationModalOpen(false);
   };
 
@@ -501,6 +526,10 @@ export default function LandingPage() {
       setApplicationError('Upload both sides of your MAU staff ID card and a live selfie before submitting.');
       return;
     }
+    if (applicationRegistrationFee === null) {
+      setApplicationError('The current registration fee has not loaded. Close and reopen the application before submitting.');
+      return;
+    }
     if (!canContinueApplication) {
       setApplicationError('Return to step 1 and complete all required fields with valid details.');
       setApplicationStep(1);
@@ -516,6 +545,7 @@ export default function LandingPage() {
         id_card_photo: applicationPhotos.front,
         back_id_photo: applicationPhotos.back,
         selfie_photo: applicationPhotos.selfie,
+        registration_fee: applicationRegistrationFee,
       });
       setApplicationResult(response.data);
     } catch (err) {
@@ -1199,6 +1229,13 @@ export default function LandingPage() {
                         <canvas ref={selfieCanvasRef} className="hidden" aria-hidden="true" />
                       </section>
                     </>
+                  )}
+                  {applicationStep === 3 && (
+                    <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm leading-5 text-blue-950">
+                      {applicationRegistrationFee === null
+                        ? 'Loading the current registration fee…'
+                        : `By submitting this application, you agree to the non-refundable registration fee of ${applicationRegistrationFee.toLocaleString()} ETB.`}
+                    </p>
                   )}
                   {applicationError && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{applicationError}</p>}
                   <div className="flex flex-wrap justify-between gap-2 border-t border-slate-200 pt-4">
