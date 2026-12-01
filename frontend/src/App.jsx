@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import api from './api/client';
 import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
@@ -35,10 +35,10 @@ export default function App() {
   const [notice, setNotice] = useState({ type: '', text: '' });
   const isLoginRoute = window.location.pathname === '/login';
 
-  const notify = (type, text) => {
+  const notify = useCallback((type, text) => {
     setNotice({ type, text });
     setTimeout(() => setNotice({ type: '', text: '' }), 6000);
-  };
+  }, []);
 
   const handleLogout = () => {
     localStorage.removeItem('mau_token');
@@ -188,6 +188,7 @@ export default function App() {
               reportSummary={reportSummary}
               settings={settings}
               onNavigate={setActiveTab}
+              onNotify={notify}
             />
           )}
 

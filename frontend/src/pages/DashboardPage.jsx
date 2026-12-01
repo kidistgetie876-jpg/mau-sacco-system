@@ -1,3 +1,6 @@
+import { useEffect, useState } from 'react';
+import api from '../api/client';
+
 export default function DashboardPage({
   user,
   memberProfile,
@@ -8,7 +11,49 @@ export default function DashboardPage({
   reportSummary,
   settings,
   onNavigate,
+  onNotify,
 }) {
+  const [savingWindow, setSavingWindow] = useState(null);
+  const [savingWindowBusy, setSavingWindowBusy] = useState(false);
+  const isChairperson = user.role === 'chairperson';
+  const canViewSavingWindow = isChairperson || user.role === 'accountant';
+
+  useEffect(() => {
+    if (!canViewSavingWindow) return undefined;
+
+    let active = true;
+    const loadSavingWindow = async () => {
+      try {
+        const response = await api.get('/savings/window');
+        if (active) setSavingWindow(response.data);
+      } catch (error) {
+        if (active) {
+          onNotify('error', error.response?.data?.error || 'Could not load regular saving window status.');
+        }
+      }
+    };
+
+    loadSavingWindow();
+    const intervalId = window.setInterval(loadSavingWindow, 60000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [canViewSavingWindow, onNotify]);
+
+  const handleSavingWindowChange = async (action) => {
+    setSavingWindowBusy(true);
+    try {
+      const response = await api.post(`/savings/window/${action}`);
+      setSavingWindow(response.data.window);
+      onNotify('success', response.data.message);
+    } catch (error) {
+      onNotify('error', error.response?.data?.error || 'Could not update regular saving window.');
+    } finally {
+      setSavingWindowBusy(false);
+    }
+  };
+
   const totalRegularSavings = membersList.reduce((sum, m) => sum + (m.regular_saving_balance || 0), 0);
   const totalShares = membersList.reduce((sum, m) => sum + (m.share_balance || 0), 0);
 
@@ -82,6 +127,49 @@ export default function DashboardPage({
       {/* 2. CHAIRPERSON DASHBOARD */}
       {user.role === 'chairperson' && reportSummary && (
         <>
+          <div className="rounded-xl border border-blue-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h3 className="font-bold text-slate-800">Monthly Regular Saving Window</h3>
+                <p className="mt-1 text-sm text-slate-600">
+                  {savingWindow
+                    ? `Period: ${savingWindow.period}. Opens during the first ${savingWindow.window_days} days of the month and closes automatically at the end of that window.`
+                    : 'Loading current window status...'}
+                </p>
+                {savingWindow && (
+                  <p className={`mt-2 text-sm font-semibold ${savingWindow.is_open ? 'text-emerald-700' : 'text-amber-700'}`}>
+                    {savingWindow.is_open
+                      ? `OPEN until ${savingWindow.closes_at}`
+                      : `CLOSED${savingWindow.closed_at ? ` since ${savingWindow.closed_at}` : ''}`}
+                  </p>
+                )}
+              </div>
+              {savingWindow?.is_open ? (
+                <button
+                  type="button"
+                  disabled={savingWindowBusy}
+                  onClick={() => handleSavingWindowChange('close')}
+                  className="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                >
+                  {savingWindowBusy ? 'Updating...' : 'Close Monthly Window'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={savingWindowBusy || !savingWindow?.can_open}
+                  onClick={() => handleSavingWindowChange('open')}
+                  className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {savingWindowBusy ? 'Updating...' : `Open ${savingWindow?.period || 'Monthly'} Window`}
+                </button>
+              )}
+            </div>
+            {savingWindow && !savingWindow.is_open && !savingWindow.can_open && (
+              <p className="mt-2 text-xs text-slate-500">
+                This month’s window is unavailable; it can only be opened once during the first {savingWindow.window_days} days.
+              </p>
+            )}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
               <p className="text-xs font-medium text-slate-500 uppercase">Total Members</p>
@@ -137,6 +225,17 @@ export default function DashboardPage({
             </div>
           </div>
         </>
+      )}
+
+      {user.role === 'accountant' && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h3 className="font-bold text-slate-800">Monthly Regular Saving Window</h3>
+          <p className="mt-1 text-sm text-slate-600">
+            {savingWindow
+              ? `Window for ${savingWindow.period} is ${savingWindow.is_open ? `OPEN until ${savingWindow.closes_at}` : 'CLOSED'}. The Chairperson controls this window.`
+              : 'Loading current window status...'}
+          </p>
+        </div>
       )}
 
       {/* 3. LOAN COMMITTEE DASHBOARD (Separate New vs Pending + Overdue) */}

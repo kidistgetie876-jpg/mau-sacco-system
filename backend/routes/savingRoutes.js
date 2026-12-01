@@ -4,6 +4,111 @@ const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/a
 const { getSetting } = require('../utils/settingsHelper');
 
 const router = express.Router();
+const regularSavingWindowDays = 5;
+
+function getRegularSavingWindow() {
+  const current = db.prepare(`
+    SELECT strftime('%Y-%m', 'now', 'localtime') AS period,
+           CAST(strftime('%d', 'now', 'localtime') AS INTEGER) AS day_of_month,
+           datetime('now', 'localtime') AS now_at,
+           datetime('now', 'localtime', 'start of month', '+${regularSavingWindowDays} days') AS monthly_close_at
+  `).get();
+  const window = db.prepare('SELECT * FROM saving_windows WHERE period = ?').get(current.period);
+  const isOpen = Boolean(
+    window &&
+    !window.closed_at &&
+    current.now_at < window.closes_at
+  );
+
+  return {
+    period: current.period,
+    is_open: isOpen,
+    can_open: !window && current.day_of_month <= regularSavingWindowDays,
+    opens_at: window?.opens_at || null,
+    closes_at: window?.closes_at || current.monthly_close_at,
+    closed_at: window?.closed_at || null,
+    opened_by: window?.opened_by || null,
+    closed_by: window?.closed_by || null,
+    window_days: regularSavingWindowDays,
+  };
+}
+
+router.get(
+  '/window',
+  authenticateToken,
+  authorizeRoles('chairperson', 'accountant', 'member'),
+  (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(getRegularSavingWindow());
+  }
+);
+
+router.post('/window/open', authenticateToken, authorizeRoles('chairperson'), (req, res) => {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const window = getRegularSavingWindow();
+    if (!window.can_open) {
+      db.exec('ROLLBACK');
+      return res.status(400).json({
+        error: window.opens_at || window.closed_at
+          ? `The monthly saving window for ${window.period} has already been opened and cannot be reopened.`
+          : `The monthly saving window can only be opened during the first ${regularSavingWindowDays} days of the month.`,
+      });
+    }
+
+    db.prepare(`
+      INSERT INTO saving_windows (period, opens_at, closes_at, opened_by)
+      VALUES (?, datetime('now', 'localtime'), ?, ?)
+    `).run(window.period, window.closes_at, req.user.id);
+    logAudit(
+      req.user.id,
+      'OPEN_REGULAR_SAVING_WINDOW',
+      'saving_windows',
+      null,
+      `Opened regular saving window for ${window.period}; closes ${window.closes_at}`
+    );
+    db.exec('COMMIT');
+    res.status(201).json({
+      message: `Regular saving window opened for ${window.period}. It closes automatically after the first ${regularSavingWindowDays} days of the month.`,
+      window: getRegularSavingWindow(),
+    });
+  } catch (error) {
+    db.exec('ROLLBACK');
+    res.status(500).json({ error: error.message });
+  }
+});
+
+router.post('/window/close', authenticateToken, authorizeRoles('chairperson'), (req, res) => {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const window = getRegularSavingWindow();
+    if (!window.is_open) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({ error: 'There is no active regular saving window to close.' });
+    }
+
+    db.prepare(`
+      UPDATE saving_windows
+      SET closed_at = datetime('now', 'localtime'), closed_by = ?
+      WHERE period = ? AND closed_at IS NULL
+    `).run(req.user.id, window.period);
+    logAudit(
+      req.user.id,
+      'CLOSE_REGULAR_SAVING_WINDOW',
+      'saving_windows',
+      null,
+      `Closed regular saving window for ${window.period}`
+    );
+    db.exec('COMMIT');
+    res.json({
+      message: `Regular saving window for ${window.period} is now closed.`,
+      window: getRegularSavingWindow(),
+    });
+  } catch (error) {
+    db.exec('ROLLBACK');
+    res.status(500).json({ error: error.message });
+  }
+});
 
 router.get('/:memberId/passbook', authenticateToken, (req, res) => {
   if (req.user.role === 'admin') {
@@ -46,7 +151,7 @@ router.get('/:memberId/passbook', authenticateToken, (req, res) => {
   const transactions = [...savingTransactions, ...registrationFeeTransactions]
     .sort((a, b) => String(b.tx_date).localeCompare(String(a.tx_date)) || String(b.id).localeCompare(String(a.id)));
 
-  res.json({ member, transactions });
+  res.json({ member, transactions, saving_window: getRegularSavingWindow() });
 });
 
 router.post('/transaction', authenticateToken, authorizeRoles('accountant', 'member'), (req, res) => {
@@ -64,18 +169,18 @@ router.post('/transaction', authenticateToken, authorizeRoles('accountant', 'mem
   if (!['deposit', 'withdrawal'].includes(tx_type)) {
     return res.status(400).json({ error: 'Transaction type must be deposit or withdrawal.' });
   }
-  if (
-    req.user.role === 'member' &&
-    (account_type !== 'share' || tx_type !== 'deposit')
-  ) {
-    return res.status(403).json({ error: 'Members can only purchase shares through this endpoint.' });
+  if (req.user.role === 'member' && (
+    (account_type === 'share' && tx_type !== 'deposit') ||
+    !['share', 'regular_saving', 'non_regular_saving'].includes(account_type)
+  )) {
+    return res.status(403).json({ error: 'Members can only deposit shares or transact on their savings accounts.' });
   }
   const method = payment_method || 'payroll_deduction';
   if (!['payroll_deduction', 'bank_transfer', 'system'].includes(method)) {
     return res.status(400).json({ error: 'Invalid payment method.' });
   }
   if (req.user.role === 'member' && method !== 'bank_transfer') {
-    return res.status(400).json({ error: 'Member share purchases must use bank transfer.' });
+    return res.status(400).json({ error: 'Member-initiated transactions must use bank transfer.' });
   }
   const savingSetting = {
     regular_saving: 'enable_regular_saving',
@@ -94,22 +199,24 @@ router.post('/transaction', authenticateToken, authorizeRoles('accountant', 'mem
     }
     if (req.user.role === 'member' && Number(member.user_id) !== Number(req.user.id)) {
       db.exec('ROLLBACK');
-      return res.status(403).json({ error: 'You can only purchase shares for your own account.' });
+      return res.status(403).json({ error: 'You can only transact on your own account.' });
     }
     if (member.status !== 'active') {
       db.exec('ROLLBACK');
       return res.status(400).json({ error: 'Member is not active.' });
     }
+    const regularWindow =
+      account_type === 'regular_saving' ? getRegularSavingWindow() : null;
+    if (regularWindow && !regularWindow.is_open) {
+      db.exec('ROLLBACK');
+      return res.status(423).json({
+        error: 'Monthly regular saving window is currently closed. Please wait for the chairperson to open this month’s window.',
+      });
+    }
     if (account_type === 'regular_saving' && tx_type === 'deposit' && member.share_count < 1) {
       db.exec('ROLLBACK');
       return res.status(400).json({
         error: 'Member must purchase at least 1 share before starting regular saving.',
-      });
-    }
-    if (account_type === 'regular_saving' && tx_type === 'withdrawal') {
-      db.exec('ROLLBACK');
-      return res.status(400).json({
-        error: 'Regular saving cannot be withdrawn while membership is active.',
       });
     }
 
@@ -169,7 +276,7 @@ router.post('/transaction', authenticateToken, authorizeRoles('accountant', 'mem
       txAmount,
       newBalance,
       method,
-      payroll_period || null,
+      payroll_period || regularWindow?.period || null,
       reference_no || null,
       remarks || null,
       req.user.id
@@ -189,7 +296,13 @@ router.post('/transaction', authenticateToken, authorizeRoles('accountant', 'mem
       );
     }
 
-    logAudit(req.user.id, 'PASSBOOK_TX', 'members', member.id, `${account_type} ${tx_type}: ${txAmount}`);
+    logAudit(
+      req.user.id,
+      'PASSBOOK_TX',
+      'members',
+      member.id,
+      `${account_type} ${tx_type}: ${txAmount}${regularWindow ? ` during saving window ${regularWindow.period}` : ''}`
+    );
     db.exec('COMMIT');
     res.status(201).json({ message: 'Transaction recorded.', amount: txAmount, balance_after: newBalance });
   } catch (err) {
@@ -258,6 +371,14 @@ router.patch(
         db.exec('ROLLBACK');
         return res.status(400).json({ error: 'This saving type is disabled in system settings.' });
       }
+      const regularWindow =
+        savingType === 'regular_saving' ? getRegularSavingWindow() : null;
+      if (regularWindow && !regularWindow.is_open) {
+        db.exec('ROLLBACK');
+        return res.status(423).json({
+          error: 'Monthly regular saving window is currently closed. Please wait for the chairperson to open this month’s window.',
+        });
+      }
       if (savingType === 'regular_saving' && member.share_count < 1) {
         db.exec('ROLLBACK');
         return res.status(400).json({
@@ -278,13 +399,14 @@ router.patch(
       db.prepare(`
         INSERT INTO passbook_transactions (
           member_id, account_type, tx_type, amount, balance_after,
-          payment_method, remarks, recorded_by
-        ) VALUES (?, ?, 'deposit', ?, ?, 'system', ?, ?)
+          payment_method, payroll_period, remarks, recorded_by
+        ) VALUES (?, ?, 'deposit', ?, ?, 'system', ?, ?, ?)
       `).run(
         memberId,
         savingType,
         savingAmount,
         balanceAfter,
+        regularWindow?.period || null,
         'Monthly saving plan contribution',
         req.user.id
       );

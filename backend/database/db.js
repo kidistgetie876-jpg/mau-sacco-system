@@ -116,6 +116,17 @@ function initDatabase() {
       FOREIGN KEY (recorded_by) REFERENCES users(id)
     );
 
+    CREATE TABLE IF NOT EXISTS saving_windows (
+      period TEXT PRIMARY KEY,
+      opens_at TEXT NOT NULL,
+      closes_at TEXT NOT NULL,
+      closed_at TEXT,
+      opened_by INTEGER NOT NULL,
+      closed_by INTEGER,
+      FOREIGN KEY (opened_by) REFERENCES users(id),
+      FOREIGN KEY (closed_by) REFERENCES users(id)
+    );
+
     -- 4. Monthly Payroll Deductions
     CREATE TABLE IF NOT EXISTS payroll_deductions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
