@@ -106,6 +106,43 @@ function initDatabase() {
       FOREIGN KEY (recorded_by) REFERENCES users(id)
     );
 
+    CREATE TABLE IF NOT EXISTS member_transaction_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL,
+      request_type TEXT NOT NULL DEFAULT 'transaction' CHECK (
+        request_type IN ('transaction', 'saving_plan')
+      ),
+      account_type TEXT NOT NULL CHECK (
+        account_type IN ('regular_saving', 'non_regular_saving', 'share')
+      ),
+      tx_type TEXT NOT NULL CHECK (tx_type IN ('deposit', 'withdrawal')),
+      amount REAL NOT NULL,
+      unit_share_price REAL NOT NULL DEFAULT 0,
+      share_qty INTEGER NOT NULL DEFAULT 0,
+      payment_method TEXT NOT NULL DEFAULT 'bank_transfer' CHECK (
+        payment_method IN ('bank_transfer', 'system')
+      ),
+      payroll_period TEXT,
+      reference_no TEXT,
+      remarks TEXT,
+      monthly_regular_saving REAL,
+      interest_preference TEXT CHECK (
+        interest_preference IS NULL OR interest_preference IN ('conventional', 'interest_free')
+      ),
+      requested_by INTEGER,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+      reviewed_by INTEGER,
+      reviewed_at DATETIME,
+      rejection_reason TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
+      FOREIGN KEY (requested_by) REFERENCES users(id) ON DELETE SET NULL,
+      FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_member_transaction_requests_status
+      ON member_transaction_requests(status, created_at);
+
     -- One interest posting per payroll period
     CREATE TABLE IF NOT EXISTS saving_interest_runs (
       payroll_period TEXT PRIMARY KEY,
@@ -127,6 +164,23 @@ function initDatabase() {
       FOREIGN KEY (closed_by) REFERENCES users(id)
     );
 
+    CREATE TABLE IF NOT EXISTS monthly_windows (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      month_name TEXT NOT NULL CHECK (
+        month_name IN (
+          'January', 'February', 'March', 'April', 'May', 'June',
+          'July', 'August', 'September', 'October', 'November', 'December'
+        )
+      ),
+      budget_year INTEGER NOT NULL CHECK (budget_year BETWEEN 1 AND 9999),
+      status TEXT NOT NULL DEFAULT 'closed' CHECK (status IN ('open', 'closed')),
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (month_name, budget_year)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_monthly_windows_year_month
+      ON monthly_windows(budget_year, month_name);
+
     -- 4. Monthly Payroll Deductions
     CREATE TABLE IF NOT EXISTS payroll_deductions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -144,6 +198,48 @@ function initDatabase() {
       FOREIGN KEY (member_id) REFERENCES members(id),
       FOREIGN KEY (recorded_by) REFERENCES users(id)
     );
+
+    CREATE TABLE IF NOT EXISTS payroll_approval_batches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      payroll_period TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+      member_count INTEGER NOT NULL DEFAULT 0,
+      total_amount REAL NOT NULL DEFAULT 0,
+      requested_by INTEGER,
+      reviewed_by INTEGER,
+      rejection_reason TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      reviewed_at DATETIME,
+      FOREIGN KEY (requested_by) REFERENCES users(id) ON DELETE SET NULL,
+      FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_payroll_approval_batches_status
+      ON payroll_approval_batches(status, created_at);
+
+    CREATE TABLE IF NOT EXISTS payroll_approval_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      batch_id INTEGER NOT NULL,
+      member_id INTEGER NOT NULL,
+      ledger_no TEXT,
+      staff_category TEXT NOT NULL CHECK (staff_category IN ('academic', 'admin')),
+      saving_account_type TEXT NOT NULL CHECK (
+        saving_account_type IN ('regular_saving', 'non_regular_saving')
+      ),
+      saving_amount REAL NOT NULL DEFAULT 0,
+      loan_repayment_amount REAL NOT NULL DEFAULT 0,
+      loan_id INTEGER,
+      loan_schedule_id INTEGER,
+      total_amount REAL NOT NULL DEFAULT 0,
+      remarks TEXT,
+      FOREIGN KEY (batch_id) REFERENCES payroll_approval_batches(id) ON DELETE CASCADE,
+      FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
+      FOREIGN KEY (loan_id) REFERENCES loans(id) ON DELETE SET NULL,
+      FOREIGN KEY (loan_schedule_id) REFERENCES loan_schedule(id) ON DELETE SET NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_payroll_approval_items_batch
+      ON payroll_approval_items(batch_id, member_id);
 
     -- 5. Loans
     CREATE TABLE IF NOT EXISTS loans (
@@ -313,6 +409,61 @@ function initDatabase() {
     );
   `);
 
+  const monthlyWindowsDefinition = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'monthly_windows'")
+    .get();
+  if (monthlyWindowsDefinition && !monthlyWindowsDefinition.sql.includes("'January'")) {
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS monthly_windows_ethiopian_archive (
+          id INTEGER PRIMARY KEY,
+          month_name TEXT NOT NULL,
+          budget_year INTEGER NOT NULL,
+          status TEXT NOT NULL,
+          updated_at DATETIME NOT NULL
+        );
+        INSERT OR IGNORE INTO monthly_windows_ethiopian_archive (
+          id, month_name, budget_year, status, updated_at
+        )
+        SELECT id, month_name, budget_year, status, updated_at
+        FROM monthly_windows;
+        DROP TABLE monthly_windows;
+        CREATE TABLE monthly_windows (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          month_name TEXT NOT NULL CHECK (
+            month_name IN (
+              'January', 'February', 'March', 'April', 'May', 'June',
+              'July', 'August', 'September', 'October', 'November', 'December'
+            )
+          ),
+          budget_year INTEGER NOT NULL CHECK (budget_year BETWEEN 1 AND 9999),
+          status TEXT NOT NULL DEFAULT 'closed' CHECK (status IN ('open', 'closed')),
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE (month_name, budget_year)
+        );
+        CREATE INDEX IF NOT EXISTS idx_monthly_windows_year_month
+          ON monthly_windows(budget_year, month_name);
+      `);
+      db.exec('COMMIT;');
+    } catch (error) {
+      db.exec('ROLLBACK;');
+      throw error;
+    }
+  }
+
+  const calendarMonths = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+  const seedMonthlyWindow = db.prepare(`
+    INSERT OR IGNORE INTO monthly_windows (month_name, budget_year)
+    VALUES (?, ?)
+  `);
+  for (const monthName of calendarMonths) {
+    seedMonthlyWindow.run(monthName, new Date().getFullYear());
+  }
+
   const membersDefinition = db
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'members'")
     .get();
@@ -437,6 +588,12 @@ function initDatabase() {
   const financialLedgerColumns = new Set(
     db.prepare('PRAGMA table_info(financial_ledger)').all().map((column) => column.name)
   );
+  const memberTransactionRequestColumns = new Set(
+    db.prepare('PRAGMA table_info(member_transaction_requests)').all().map((column) => column.name)
+  );
+  if (!memberTransactionRequestColumns.has('unit_share_price')) {
+    db.exec('ALTER TABLE member_transaction_requests ADD COLUMN unit_share_price REAL NOT NULL DEFAULT 0;');
+  }
   if (!financialLedgerColumns.has('member_id')) {
     db.exec('ALTER TABLE financial_ledger ADD COLUMN member_id INTEGER REFERENCES members(id);');
   }

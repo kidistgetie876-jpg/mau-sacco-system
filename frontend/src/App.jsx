@@ -15,6 +15,7 @@ import UsersPage from './pages/UsersPage';
 import SettingsPage from './pages/SettingsPage';
 import BackupPage from './pages/BackupPage';
 import ActivityLogsPage from './pages/ActivityLogsPage';
+import SavingMonthlyManagementPage from './pages/SavingMonthlyManagementPage';
 
 export default function App() {
   const [user, setUser] = useState(() => {
@@ -149,6 +150,7 @@ export default function App() {
   const canSeePayroll = ['accountant', 'chairperson', 'auditor'].includes(user.role);
   const canSeeLedger = ['accountant', 'chairperson', 'auditor'].includes(user.role);
   const canSeeReports = ['chairperson', 'accountant', 'auditor'].includes(user.role);
+  const canManageMonthlyWindows = ['chairperson', 'admin'].includes(user.role);
 
   return (
     <div className="min-h-screen flex bg-slate-100 text-slate-900">
@@ -188,8 +190,13 @@ export default function App() {
               reportSummary={reportSummary}
               settings={settings}
               onNavigate={setActiveTab}
+              onRefresh={() => loadData(user)}
               onNotify={notify}
             />
+          )}
+
+          {activeTab === 'saving_monthly_management' && canManageMonthlyWindows && (
+            <SavingMonthlyManagementPage onNotify={notify} />
           )}
 
           {activeTab === 'users' && isAdmin && (

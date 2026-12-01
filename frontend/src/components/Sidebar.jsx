@@ -4,6 +4,7 @@ import {
   BookOpen,
   Banknote,
   CalendarCheck,
+  CalendarDays,
   FileSpreadsheet,
   BarChart3,
   Settings,
@@ -16,6 +17,7 @@ import {
 
 export default function Sidebar({ user, activeTab, setActiveTab, onLogout, isOpen, onClose }) {
   const isAdmin = user.role === 'admin';
+  const canManageSavingWindows = ['chairperson', 'admin'].includes(user.role);
   const canSeeMembers = ['chairperson', 'accountant', 'loan_committee', 'auditor'].includes(user.role);
   const canSeePassbook = !isAdmin;
   const canSeeLoans = !isAdmin;
@@ -60,6 +62,15 @@ export default function Sidebar({ user, activeTab, setActiveTab, onLogout, isOpe
           <button onClick={() => handleSelect('dashboard')} className={navClass('dashboard')}>
             <LayoutDashboard size={18} /> Dashboard
           </button>
+
+          {canManageSavingWindows && (
+            <button
+              onClick={() => handleSelect('saving_monthly_management')}
+              className={navClass('saving_monthly_management')}
+            >
+              <CalendarDays size={18} /> Saving Monthly Management
+            </button>
+          )}
 
           {isAdmin && (
             <>

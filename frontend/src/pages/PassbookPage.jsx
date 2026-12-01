@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BookOpen, Sparkles } from 'lucide-react';
 import api from '../api/client';
+import { CALENDAR_MONTHS, getCurrentCalendarPeriod } from '../utils/calendar';
 
 export default function PassbookPage({ user, memberProfile, membersList, settings = [], onRefresh, onNotify }) {
   const isMember = user.role === 'member';
@@ -30,7 +31,9 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
     ? memberProfile?.status === 'active'
     : selectedMember?.status === 'active';
   const [passbook, setPassbook] = useState(null);
-  const [savingWindow, setSavingWindow] = useState(null);
+  const [monthlyWindows, setMonthlyWindows] = useState([]);
+  const [monthlyWindowsLoading, setMonthlyWindowsLoading] = useState(true);
+  const [targetPeriod, setTargetPeriod] = useState(() => getCurrentCalendarPeriod());
   const currentPassbookMember =
     passbook && String(passbook.member.id) === selectedMemberId ? passbook.member : null;
   const selectedMemberData = currentPassbookMember || (isMember ? memberProfile : selectedMember);
@@ -47,9 +50,16 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
     Number(selectedMemberData?.share_balance ?? 0)
   ).toFixed(2));
   const selectedMemberShareCount = Number(selectedMemberData?.share_count ?? 0);
+  const selectedMemberHasInitialShares =
+    selectedMemberShareCount > 0 && Number(selectedMemberData?.share_balance ?? 0) > 0;
+  const savingsLockedForMember = isMember && !selectedMemberHasInitialShares;
   const canManageSavingPlan = ['accountant', 'member'].includes(user.role);
   const canManageTransactions = ['accountant', 'member'].includes(user.role);
-  const regularSavingWindowOpen = savingWindow?.is_open === true;
+  const regularSavingWindow = monthlyWindows.find((month) =>
+    month.month_name === targetPeriod.month_name &&
+    Number(month.budget_year) === Number(targetPeriod.budget_year)
+  );
+  const regularSavingWindowOpen = regularSavingWindow?.status === 'open';
   const [savingPlanAmount, setSavingPlanAmount] = useState('');
   const [savingPlanType, setSavingPlanType] = useState('regular_saving');
   const [interestPreference, setInterestPreference] = useState('conventional');
@@ -74,15 +84,55 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
     reference_no: '',
     remarks: '',
   });
+  const transactionAccountType = isMember ? 'non_regular_saving' : txForm.account_type;
+  const selectedSavingsBalance = transactionAccountType === 'regular_saving'
+    ? Number(selectedMemberData?.regular_saving_balance ?? 0)
+    : Number(selectedMemberData?.non_regular_saving_balance ?? 0);
+  const transactionUsesRegularSaving =
+    transactionAccountType === 'regular_saving' ||
+    (txForm.tx_type === 'withdrawal' && Number(txForm.amount) > selectedSavingsBalance);
+  const selectedSavingTypeEnabled =
+    savingPlanType === 'regular_saving' ? regularSavingEnabled : nonRegularSavingEnabled;
+  const showSavingPlanFields = !isMember || savingPlanType === 'regular_saving';
+  const showSavingsTransactionCard = !isMember || savingPlanType === 'non_regular_saving';
 
   const loadPassbook = async (id) => {
     if (!id) return;
     try {
       const res = await api.get(`/savings/${id}/passbook`);
       setPassbook(res.data);
-      setSavingWindow(res.data.saving_window);
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Could not load passbook.');
+    }
+  };
+
+  const refreshTargetMonthlyWindow = async () => {
+    setMonthlyWindowsLoading(true);
+    try {
+      const response = await api.get('/savings/monthly-windows', {
+        params: { budget_year: targetPeriod.budget_year },
+      });
+      setMonthlyWindows(response.data);
+      return response.data.some(
+        (month) =>
+          month.month_name === targetPeriod.month_name &&
+          Number(month.budget_year) === Number(targetPeriod.budget_year) &&
+          month.status === 'open'
+      );
+    } finally {
+      setMonthlyWindowsLoading(false);
+    }
+  };
+
+  const handleRefreshTargetWindow = async () => {
+    try {
+      const isOpen = await refreshTargetMonthlyWindow();
+      onNotify(
+        'success',
+        `Window for ${targetPeriod.month_name}/${targetPeriod.budget_year} is ${isOpen ? 'open' : 'closed'}.`
+      );
+    } catch (error) {
+      onNotify('error', error.response?.data?.error || 'Could not refresh monthly window status.');
     }
   };
 
@@ -103,7 +153,9 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
       setShareQuantity('1');
       onNotify(
         'success',
-        `Purchased ${requestedShareQuantity} share${requestedShareQuantity === 1 ? '' : 's'} for ${Number(response.data.amount).toLocaleString()} ETB.`
+        response.data.status === 'pending'
+          ? `Share purchase submitted for approval: ${Number(response.data.amount).toLocaleString()} ETB.`
+          : `Purchased ${requestedShareQuantity} share${requestedShareQuantity === 1 ? '' : 's'} for ${Number(response.data.amount).toLocaleString()} ETB.`
       );
       await loadPassbook(selectedMemberId);
       onRefresh();
@@ -155,7 +207,6 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
         const response = await api.get(`/savings/${selectedMemberId}/passbook`);
         if (active) {
           setPassbook(response.data);
-          setSavingWindow(response.data.saving_window);
           failureNotified = false;
         }
       } catch (error) {
@@ -172,6 +223,37 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
       window.clearInterval(intervalId);
     };
   }, [selectedMemberId, onNotify]);
+
+  useEffect(() => {
+    if (!['member', 'accountant', 'chairperson'].includes(user.role)) {
+      setMonthlyWindowsLoading(false);
+      return undefined;
+    }
+    let active = true;
+    const loadMonthlyWindows = async () => {
+      try {
+        const response = await api.get('/savings/monthly-windows', {
+          params: { budget_year: targetPeriod.budget_year },
+        });
+        if (active) {
+          setMonthlyWindows(response.data);
+          setMonthlyWindowsLoading(false);
+        }
+      } catch (error) {
+        if (active) {
+          setMonthlyWindowsLoading(false);
+          onNotify('error', error.response?.data?.error || 'Could not load monthly saving windows.');
+        }
+      }
+    };
+    setMonthlyWindowsLoading(true);
+    loadMonthlyWindows();
+    const intervalId = window.setInterval(loadMonthlyWindows, 60000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [targetPeriod.budget_year, user.role, onNotify]);
 
   useEffect(() => {
     if (selectedMemberData?.monthly_regular_saving != null) {
@@ -204,50 +286,42 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
     }
   }, [savingPlanType, regularSavingEnabled, nonRegularSavingEnabled]);
 
-  useEffect(() => {
-    if (
-      isMember &&
-      passbook &&
-      String(passbook.member.id) === selectedMemberId &&
-      txForm.account_type === 'regular_saving' &&
-      !regularSavingWindowOpen &&
-      nonRegularSavingEnabled
-    ) {
-      setTxForm((previous) => ({ ...previous, account_type: 'non_regular_saving' }));
-    }
-  }, [
-    isMember,
-    passbook,
-    selectedMemberId,
-    txForm.account_type,
-    regularSavingWindowOpen,
-    nonRegularSavingEnabled,
-  ]);
-
   const handleTransaction = async (e) => {
     e.preventDefault();
-    if (isMember && txForm.account_type === 'regular_saving' && !regularSavingWindowOpen) {
-      onNotify(
-        'error',
-        'Monthly regular saving window is currently closed. Please wait for the chairperson to open this month’s window.'
-      );
+    if (savingsLockedForMember) {
+      onNotify('error', 'Please purchase your initial share(s) first before starting savings.');
       return;
     }
     if (
-      txForm.account_type === 'regular_saving' &&
+      transactionAccountType === 'regular_saving' &&
       txForm.tx_type === 'deposit' &&
-      selectedMemberShareCount < 1
+      !selectedMemberHasInitialShares
     ) {
       onNotify('error', 'Member must purchase at least 1 share before starting regular saving.');
       return;
     }
     try {
-      await api.post('/savings/transaction', {
+      if (transactionUsesRegularSaving && !(await refreshTargetMonthlyWindow())) {
+        onNotify(
+          'error',
+          `The regular saving window for ${targetPeriod.month_name}/${targetPeriod.budget_year} is currently closed.`
+        );
+        return;
+      }
+      const response = await api.post('/savings/transaction', {
         ...txForm,
+        account_type: transactionAccountType,
         payment_method: isMember ? 'bank_transfer' : txForm.payment_method,
+        month_name: targetPeriod.month_name,
+        budget_year: Number(targetPeriod.budget_year),
         member_id: Number(selectedMemberId),
       });
-      onNotify('success', 'Passbook transaction recorded.');
+      onNotify(
+        'success',
+        response.data.status === 'pending'
+          ? response.data.message
+          : 'Passbook transaction recorded.'
+      );
       setTxForm({ ...txForm, amount: '', share_qty: '', reference_no: '', remarks: '' });
       await Promise.all([loadPassbook(selectedMemberId), onRefresh()]);
     } catch (err) {
@@ -257,22 +331,34 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
 
   const handleSavingPlanUpdate = async (e) => {
     e.preventDefault();
+    if (savingsLockedForMember) {
+      onNotify('error', 'Please purchase your initial share(s) first before starting savings.');
+      return;
+    }
     const monthlyRegularSaving = Number(savingPlanAmount);
     if (!Number.isFinite(monthlyRegularSaving) || monthlyRegularSaving < 100) {
       onNotify('error', 'Monthly saving plan must be at least 100 ETB.');
       return;
     }
-    if (savingPlanType === 'regular_saving' && selectedMemberShareCount < 1) {
+    if (savingPlanType === 'regular_saving' && !selectedMemberHasInitialShares) {
       onNotify('error', 'Member must purchase at least 1 share before starting a regular saving plan.');
       return;
     }
-
     setSavingPlanSubmitting(true);
     try {
+      if (savingPlanType === 'regular_saving' && !(await refreshTargetMonthlyWindow())) {
+        onNotify(
+          'error',
+          `The regular saving window for ${targetPeriod.month_name}/${targetPeriod.budget_year} is currently closed.`
+        );
+        return;
+      }
       const res = await api.patch(`/savings/${selectedMemberId}/saving-plan`, {
         monthly_regular_saving: monthlyRegularSaving,
         account_type: savingPlanType,
         interest_preference: interestPreference,
+        month_name: targetPeriod.month_name,
+        budget_year: Number(targetPeriod.budget_year),
       });
       onNotify('success', res.data.message);
       await Promise.all([loadPassbook(selectedMemberId), onRefresh()]);
@@ -284,7 +370,7 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
   };
 
   const handleRunInterest = async () => {
-    const period = window.prompt('Enter Payroll Period (e.g. Hidar/2019):', '');
+    const period = window.prompt('Enter Payroll Period (e.g. January/2026):', '');
     if (period === null) return;
     try {
       const res = await api.post('/savings/run-monthly-interest', { payroll_period: period });
@@ -324,8 +410,10 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
           );
           const balanceKey = accountBalanceKeys[transaction.account_type];
           const amount = Number(transaction.amount ?? 0);
-          const transactionEffect =
-            transaction.tx_type === 'withdrawal'
+          const transactionEffect = transaction.approval_status &&
+            transaction.approval_status !== 'approved'
+            ? 0
+            : transaction.tx_type === 'withdrawal'
               ? -amount
               : ['deposit', 'interest', 'dividend'].includes(transaction.tx_type)
                 ? amount
@@ -434,28 +522,27 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
         </div>
       )}
 
-      {isMember && selectedMemberId && savingWindow && !regularSavingWindowOpen && (
+      {(canManageSavingPlan || canManageTransactions) &&
+        selectedMemberId &&
+        !regularSavingWindowOpen &&
+        ((canManageSavingPlan && savingPlanType === 'regular_saving') ||
+          (showSavingsTransactionCard && transactionUsesRegularSaving)) && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-900">
-          Monthly regular saving window is currently closed. Please wait for the chairperson to open this month’s window.
-          Non-Regular Savings remain available for deposits and withdrawals.
+          {monthlyWindowsLoading
+            ? `Checking the regular saving window for ${targetPeriod.month_name}/${targetPeriod.budget_year}...`
+            : `The regular saving window for ${targetPeriod.month_name}/${targetPeriod.budget_year} is currently closed.`}
+          {!monthlyWindowsLoading && ' Regular saving plan changes and transactions that use Regular savings are locked.'}
+          {isMember && ' Non-Regular deposits and withdrawals that stay within the Non-Regular balance remain available.'}
         </div>
       )}
 
-      {selectedMemberId &&
-        selectedMemberData &&
-        savingPlanType === 'regular_saving' &&
-        selectedMemberShareCount < 1 && (
-          <div className="p-3.5 rounded-lg border border-amber-200 bg-amber-50 text-sm text-amber-800">
-            Before starting Monthly Saving, purchase at least 1 share ({sharePrice} ETB/share).
-            {isMember
-              ? ' Use the Buy Share form below.'
-              : canPost
-                ? ' Record a Share Capital deposit below.'
-                : ' Please ask an accountant to record the share purchase.'}
-          </div>
-        )}
+      {isMember && selectedMemberId && selectedMemberIsActive && !selectedMemberHasInitialShares && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-900">
+          Please purchase your initial share(s) first before starting savings.
+        </div>
+      )}
 
-      {isMember && selectedMemberId && selectedMemberIsActive && selectedMemberShareCount < 1 && (
+      {isMember && selectedMemberId && selectedMemberIsActive && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
           <h3 className="text-lg font-bold text-slate-800">Buy Share / Share Capital</h3>
           <p className="mt-1 text-sm text-slate-600">
@@ -495,126 +582,227 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
         </div>
       )}
 
-      {canManageSavingPlan &&
-        (regularSavingEnabled || nonRegularSavingEnabled) &&
-        selectedMemberId &&
-        selectedMemberIsActive && (
+      {canManageSavingPlan && selectedMemberId && selectedMemberIsActive && (
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
             <h3 className="text-lg font-bold text-slate-800 mb-3">
-              Start / Update Monthly Saving Plan (ETB/mo)
+              {isMember && savingPlanType === 'non_regular_saving'
+                ? 'Savings Type'
+                : 'Start / Update Monthly Saving Plan (ETB/mo)'}
             </h3>
-            <p className="mb-3 text-sm text-slate-600">
-              {savingPlanType === 'non_regular_saving'
-                ? 'Non-Regular savings earn 0% interest.'
-                : interestPreference === 'interest_free'
-                  ? 'Interest-Free preference applies 0% interest to Regular savings.'
-                  : `Conventional Regular savings earn ${savingRate}% annual interest.`}{' '}
-              {interestPreference === 'interest_free' &&
-                'The 15% interest loan is unavailable; the current 10% service-charge loan remains available.'}{' '}
-              Submitting posts this amount as a deposit now and sets it for future payroll deductions.
-            </p>
-            <form onSubmit={handleSavingPlanUpdate} className="flex flex-col lg:flex-row lg:items-end gap-3">
-              <div className="w-full sm:max-w-xs">
-                <label htmlFor="monthly-saving-type" className="block text-xs font-semibold text-slate-600 mb-1">
-                  Savings type
-                </label>
-                <select
-                  id="monthly-saving-type"
-                  value={savingPlanType}
-                  onChange={(e) => setSavingPlanType(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-                >
-                  {regularSavingEnabled && <option value="regular_saving">Regular Saving</option>}
-                  {nonRegularSavingEnabled && <option value="non_regular_saving">Non-Regular Saving</option>}
-                </select>
-              </div>
-              <div className="w-full sm:max-w-xs">
-                <label htmlFor="savings-interest-preference" className="block text-xs font-semibold text-slate-600 mb-1">
-                  Interest preference
-                </label>
-                <select
-                  id="savings-interest-preference"
-                  value={interestPreference}
-                  onChange={(e) => setInterestPreference(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-                >
-                  <option value="conventional">Conventional (with interest)</option>
-                  <option value="interest_free">Interest-Free / Sharia-Compliant</option>
-                </select>
-              </div>
-              <div className="w-full sm:max-w-xs">
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Monthly saving (minimum 100 ETB)
-                </label>
-                {savingPlanType === 'regular_saving' && selectedMemberShareCount < 1 && (
-                  <p className="mb-1 text-xs text-amber-700">Purchase at least one share to activate this plan.</p>
-                )}
-                {savingPlanType === 'regular_saving' && !regularSavingWindowOpen && (
-                  <p className="mb-1 text-xs text-amber-700">
-                    The monthly window is closed; regular plan changes and deposits are locked.
-                  </p>
-                )}
-                <input
-                  type="number"
-                  min="100"
-                  step="0.01"
-                  required
-                  disabled={
-                    savingPlanType === 'regular_saving' &&
-                    (selectedMemberShareCount < 1 || !regularSavingWindowOpen)
-                  }
-                  value={savingPlanAmount}
-                  onChange={(e) => setSavingPlanAmount(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={
-                  savingPlanSubmitting ||
-                  (savingPlanType === 'regular_saving' &&
-                    (selectedMemberShareCount < 1 || !regularSavingWindowOpen))
-                }
-                className="px-4 py-2 bg-blue-900 hover:bg-blue-800 disabled:opacity-50 text-white text-sm font-semibold rounded-lg cursor-pointer"
+            <div className="w-full sm:max-w-xs">
+              <label htmlFor="monthly-saving-type" className="block text-xs font-semibold text-slate-600 mb-1">
+                Savings type
+              </label>
+              <select
+                id="monthly-saving-type"
+                value={savingPlanType}
+                onChange={(e) => setSavingPlanType(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
               >
-                {savingPlanSubmitting ? 'Saving...' : 'Save Monthly Plan'}
-              </button>
-            </form>
+                <option value="regular_saving" disabled={!regularSavingEnabled}>
+                  Regular Saving
+                </option>
+                <option value="non_regular_saving" disabled={!nonRegularSavingEnabled}>
+                  Non-Regular Saving
+                </option>
+              </select>
+            </div>
+            {showSavingPlanFields && (
+              <>
+                <p className="mt-3 mb-3 text-sm text-slate-600">
+                  {savingPlanType === 'non_regular_saving'
+                    ? 'Non-Regular savings earn 0% interest.'
+                    : interestPreference === 'interest_free'
+                      ? 'Interest-Free preference applies 0% interest to Regular savings.'
+                      : `Conventional Regular savings earn ${savingRate}% annual interest.`}{' '}
+                  {interestPreference === 'interest_free' &&
+                    'The 15% interest loan is unavailable; the current 10% service-charge loan remains available.'}{' '}
+                  {isMember
+                    ? 'This plan and initial contribution require approval before being posted; approved plans are included in future payroll deductions.'
+                    : 'Submitting posts this amount as a deposit now and sets it for future payroll deductions.'}
+                </p>
+                <form onSubmit={handleSavingPlanUpdate}>
+                  <fieldset
+                    disabled={savingsLockedForMember || !selectedSavingTypeEnabled}
+                    className="flex flex-col lg:flex-row lg:flex-wrap lg:items-end gap-3"
+                  >
+                    {savingPlanType === 'regular_saving' && (
+                      <>
+                        <div className="w-full sm:max-w-xs">
+                          <label htmlFor="regular-saving-month" className="block text-xs font-semibold text-slate-600 mb-1">
+                            Target month
+                          </label>
+                          <select
+                            id="regular-saving-month"
+                            value={targetPeriod.month_name}
+                            onChange={(event) =>
+                              setTargetPeriod((current) => ({
+                                ...current,
+                                month_name: event.target.value,
+                              }))
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                          >
+                            {CALENDAR_MONTHS.map((monthName) => (
+                              <option key={monthName} value={monthName}>{monthName}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="w-full sm:max-w-[8rem]">
+                          <label htmlFor="regular-saving-year" className="block text-xs font-semibold text-slate-600 mb-1">
+                            Budget year
+                          </label>
+                          <input
+                            id="regular-saving-year"
+                            type="number"
+                            min="1"
+                            max="9999"
+                            step="1"
+                            value={targetPeriod.budget_year}
+                            onChange={(event) => {
+                              const year = Number(event.target.value);
+                              if (Number.isInteger(year) && year >= 1 && year <= 9999) {
+                                setTargetPeriod((current) => ({
+                                  ...current,
+                                  budget_year: year,
+                                }));
+                              }
+                            }}
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                          />
+                        </div>
+                      </>
+                    )}
+                    {savingPlanType === 'regular_saving' && (
+                      <div className="flex items-center gap-2 text-xs">
+                        <p className={`font-semibold ${
+                          regularSavingWindowOpen ? 'text-emerald-700' : 'text-amber-700'
+                        }`}>
+                          {monthlyWindowsLoading
+                            ? 'Checking monthly window status...'
+                            : `Window for ${targetPeriod.month_name}/${targetPeriod.budget_year} is ${regularSavingWindowOpen ? 'open' : 'closed'}.`}
+                        </p>
+                        <button
+                          type="button"
+                          disabled={monthlyWindowsLoading}
+                          onClick={handleRefreshTargetWindow}
+                          className="font-semibold text-blue-800 underline disabled:opacity-50"
+                        >
+                          Refresh
+                        </button>
+                      </div>
+                    )}
+                    <div className="w-full sm:max-w-xs">
+                      <label htmlFor="savings-interest-preference" className="block text-xs font-semibold text-slate-600 mb-1">
+                        Interest preference
+                      </label>
+                      <select
+                        id="savings-interest-preference"
+                        value={interestPreference}
+                        disabled={savingPlanType === 'regular_saving' && !regularSavingWindowOpen}
+                        onChange={(e) => setInterestPreference(e.target.value)}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
+                      >
+                        <option value="conventional">Conventional (with interest)</option>
+                        <option value="interest_free">Interest-Free / Sharia-Compliant</option>
+                      </select>
+                    </div>
+                    <div className="w-full sm:max-w-xs">
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                        Monthly saving (minimum 100 ETB)
+                      </label>
+                      {savingPlanType === 'regular_saving' &&
+                        !selectedMemberHasInitialShares &&
+                        !isMember && (
+                          <p className="mb-1 text-xs text-amber-700">Purchase at least one share to activate this plan.</p>
+                        )}
+                      {savingPlanType === 'regular_saving' && !regularSavingWindowOpen && (
+                        <p className="mb-1 text-xs text-amber-700">
+                          The {targetPeriod.month_name}/{targetPeriod.budget_year} window is closed; regular plan changes and deposits are locked.
+                        </p>
+                      )}
+                      <input
+                        type="number"
+                        min="100"
+                        step="0.01"
+                        required
+                        disabled={
+                          savingPlanType === 'regular_saving' &&
+                          (!selectedMemberHasInitialShares || !regularSavingWindowOpen)
+                        }
+                        value={savingPlanAmount}
+                        onChange={(e) => setSavingPlanAmount(e.target.value)}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={
+                        savingsLockedForMember ||
+                        !selectedSavingTypeEnabled ||
+                        savingPlanSubmitting ||
+                        (savingPlanType === 'regular_saving' &&
+                          (!selectedMemberHasInitialShares || !regularSavingWindowOpen))
+                      }
+                      className="px-4 py-2 bg-blue-900 hover:bg-blue-800 disabled:opacity-50 text-white text-sm font-semibold rounded-lg cursor-pointer"
+                    >
+                      {savingPlanSubmitting ? 'Saving...' : 'Save Monthly Plan'}
+                    </button>
+                  </fieldset>
+                </form>
+              </>
+            )}
           </div>
         )}
 
-      {canManageTransactions && selectedMemberId && selectedMemberIsActive && (
+      {canManageTransactions &&
+        selectedMemberId &&
+        selectedMemberIsActive &&
+        showSavingsTransactionCard && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
           <h3 className="text-lg font-bold text-slate-800 mb-4">
             {isMember ? 'Deposit / Withdraw Savings' : 'Record Saving / Share Transaction'}
           </h3>
-          <form onSubmit={handleTransaction} className="space-y-4">
+          <form onSubmit={handleTransaction}>
+            <fieldset
+              disabled={savingsLockedForMember || (isMember && !nonRegularSavingEnabled)}
+              className="block w-full space-y-4"
+            >
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Account Type</label>
-                <select
-                  value={txForm.account_type}
-                  onChange={(e) => {
-                    const accountType = e.target.value;
-                    setTxForm({
-                      ...txForm,
-                      account_type: accountType,
-                      tx_type: accountType === 'regular_saving' ? 'deposit' : txForm.tx_type,
-                    });
-                  }}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-                >
-                  {regularSavingEnabled && (
-                    <option value="regular_saving" disabled={isMember && !regularSavingWindowOpen}>
-                      Regular Saving (መደበኛ ቁጠባ){isMember && !regularSavingWindowOpen ? ' — Window Closed' : ''}
-                    </option>
-                  )}
-                  {nonRegularSavingEnabled && (
-                    <option value="non_regular_saving">Non-Regular Saving</option>
-                  )}
-                  {canPost && <option value="share">Share Capital (ዕጣ)</option>}
-                </select>
-              </div>
+              {isMember ? (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Account Type</label>
+                  <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                    Non-Regular Saving
+                  </p>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Account Type</label>
+                  <select
+                    value={txForm.account_type}
+                    onChange={(e) => {
+                      const accountType = e.target.value;
+                      setTxForm({
+                        ...txForm,
+                        account_type: accountType,
+                        tx_type: accountType === 'regular_saving' ? 'deposit' : txForm.tx_type,
+                      });
+                    }}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
+                  >
+                    {regularSavingEnabled && (
+                      <option value="regular_saving">
+                        Regular Saving (መደበኛ ቁጠባ)
+                      </option>
+                    )}
+                    {nonRegularSavingEnabled && (
+                      <option value="non_regular_saving">Non-Regular Saving</option>
+                    )}
+                    {canPost && <option value="share">Share Capital (ዕጣ)</option>}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Transaction Type</label>
                 <select
@@ -623,12 +811,12 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
                 >
                   <option value="deposit">Deposit (ገቢ)</option>
-                  <option value="withdrawal" disabled={txForm.account_type === 'share'}>
+                  <option value="withdrawal" disabled={transactionAccountType === 'share'}>
                     Withdrawal (ወጪ)
                   </option>
                 </select>
               </div>
-              {txForm.account_type === 'share' ? (
+              {transactionAccountType === 'share' ? (
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Share Qty (የዕጣ ብዛት)</label>
                   <input
@@ -673,21 +861,68 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
                   </p>
                 </div>
               )}
-              <div>
+              {(transactionAccountType === 'regular_saving' || txForm.tx_type === 'withdrawal') && (
+                <>
+                  <div>
+                    <label htmlFor="transaction-target-month" className="block text-xs font-semibold text-slate-600 mb-1">
+                      Target month
+                    </label>
+                    <select
+                      id="transaction-target-month"
+                      value={targetPeriod.month_name}
+                      onChange={(event) =>
+                        setTargetPeriod((current) => ({
+                          ...current,
+                          month_name: event.target.value,
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      {CALENDAR_MONTHS.map((monthName) => (
+                        <option key={monthName} value={monthName}>{monthName}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="transaction-target-year" className="block text-xs font-semibold text-slate-600 mb-1">
+                      Budget year
+                    </label>
+                    <input
+                      id="transaction-target-year"
+                      type="number"
+                      min="1"
+                      max="9999"
+                      step="1"
+                      value={targetPeriod.budget_year}
+                      onChange={(event) => {
+                        const year = Number(event.target.value);
+                        if (Number.isInteger(year) && year >= 1 && year <= 9999) {
+                          setTargetPeriod((current) => ({
+                            ...current,
+                            budget_year: year,
+                          }));
+                        }
+                      }}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                </>
+              )}
+              {transactionAccountType !== 'regular_saving' && <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Payroll Period</label>
                 <input
                   value={txForm.payroll_period}
                   required={
                     !isMember &&
-                    txForm.account_type !== 'share' &&
+                    transactionAccountType !== 'share' &&
                     txForm.tx_type === 'deposit' &&
                     txForm.payment_method === 'payroll_deduction'
                   }
                   onChange={(e) => setTxForm({ ...txForm, payroll_period: e.target.value })}
-                  placeholder="e.g. Tikimt/2019"
+                  placeholder="e.g. January/2026"
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                 />
-              </div>
+              </div>}
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Bank Reference</label>
                 <input
@@ -708,15 +943,16 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
             <button
               type="submit"
               disabled={
-                (txForm.account_type === 'regular_saving' && !regularSavingWindowOpen) ||
-                (txForm.account_type === 'regular_saving' &&
+                savingsLockedForMember ||
+                (transactionAccountType === 'regular_saving' &&
                   txForm.tx_type === 'deposit' &&
-                  selectedMemberShareCount < 1)
+                  !selectedMemberHasInitialShares)
               }
               className="px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg cursor-pointer"
             >
               Post Transaction
             </button>
+            </fieldset>
           </form>
         </div>
       )}
@@ -781,16 +1017,24 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
                     <td className="px-3 py-3">
                       <span
                         className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-                          t.tx_type === 'withdrawal'
+                          t.approval_status === 'pending'
+                            ? 'bg-amber-100 text-amber-800'
+                            : t.approval_status === 'rejected'
+                            ? 'bg-slate-200 text-slate-700'
+                            : t.tx_type === 'withdrawal'
                             ? 'bg-red-100 text-red-700'
                             : t.tx_type === 'interest'
                             ? 'bg-teal-100 text-teal-800'
                             : 'bg-emerald-100 text-emerald-800'
                         }`}
                       >
-                        {t.tx_type === 'deposit' && t.payment_method === 'payroll_deduction'
-                          ? 'Payroll Deposit'
-                          : t.tx_type.charAt(0).toUpperCase() + t.tx_type.slice(1)}
+                        {t.approval_status === 'pending'
+                          ? 'Pending Approval'
+                          : t.approval_status === 'rejected'
+                            ? 'Rejected'
+                            : t.tx_type === 'deposit' && t.payment_method === 'payroll_deduction'
+                              ? 'Payroll Deposit'
+                              : t.tx_type.charAt(0).toUpperCase() + t.tx_type.slice(1)}
                       </span>
                     </td>
                     <td className="px-3 py-3">

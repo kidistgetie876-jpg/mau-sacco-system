@@ -68,7 +68,7 @@ export default function PayrollPage({ user, onRefresh, onNotify }) {
                 required
                 value={newPeriod}
                 onChange={(e) => setNewPeriod(e.target.value)}
-                placeholder="e.g. Hidar/2019"
+                placeholder="e.g. January/2026"
                 className="px-3.5 py-2 border border-slate-300 rounded-lg text-sm w-64"
               />
             </div>
@@ -76,7 +76,7 @@ export default function PayrollPage({ user, onRefresh, onNotify }) {
               type="submit"
               className="px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg cursor-pointer"
             >
-              Generate & Post Monthly Deductions
+              Submit Payroll for Approval
             </button>
           </form>
         </div>
@@ -89,6 +89,7 @@ export default function PayrollPage({ user, onRefresh, onNotify }) {
             <thead className="bg-slate-50 text-slate-600 uppercase text-xs">
               <tr>
                 <th className="px-3 py-3">Period</th>
+                <th className="px-3 py-3">Status</th>
                 <th className="px-3 py-3">Members</th>
                 <th className="px-3 py-3">Total Savings (ቁጠባ)</th>
                 <th className="px-3 py-3">Total Loan Repay (ብ/ተመላሽ)</th>
@@ -99,14 +100,25 @@ export default function PayrollPage({ user, onRefresh, onNotify }) {
             <tbody className="divide-y divide-slate-200">
               {batches.length === 0 && (
                 <tr>
-                  <td colSpan="6" className="px-4 py-6 text-center text-slate-400">
+                  <td colSpan="7" className="px-4 py-6 text-center text-slate-400">
                     No monthly payroll processed yet.
                   </td>
                 </tr>
               )}
               {batches.map((b) => (
-                <tr key={b.payroll_period}>
+                <tr key={b.batch_id || b.payroll_period}>
                   <td className="px-3 py-3 font-semibold">{b.payroll_period}</td>
+                  <td className="px-3 py-3">
+                    <span className={`rounded-full px-2 py-1 text-xs font-semibold ${
+                      b.status === 'pending'
+                        ? 'bg-amber-100 text-amber-800'
+                        : b.status === 'rejected'
+                          ? 'bg-red-100 text-red-700'
+                          : 'bg-emerald-100 text-emerald-800'
+                    }`}>
+                      {b.status || 'approved'}
+                    </span>
+                  </td>
                   <td className="px-3 py-3">{b.member_count}</td>
                   <td className="px-3 py-3">{b.total_saving.toLocaleString()} ETB</td>
                   <td className="px-3 py-3">{b.total_loan.toLocaleString()} ETB</td>
@@ -139,6 +151,15 @@ export default function PayrollPage({ user, onRefresh, onNotify }) {
               <Printer size={14} /> Print Sheet
             </button>
           </div>
+          {sheetRows[0]?.batch_status && sheetRows[0].batch_status !== 'approved' && (
+            <p className={`mb-4 rounded-lg px-3 py-2 text-sm font-medium ${
+              sheetRows[0].batch_status === 'pending'
+                ? 'bg-amber-50 text-amber-800'
+                : 'bg-red-50 text-red-700'
+            }`}>
+              This payroll batch is {sheetRows[0].batch_status}; no savings or loan balances have been updated.
+            </p>
+          )}
 
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
