@@ -355,7 +355,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
 
       {verifyingMember && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div role="dialog" aria-modal="true" aria-labelledby="verify-member-title" className="max-h-[90vh] w-full max-w-3xl space-y-5 overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+          <div role="dialog" aria-modal="true" aria-labelledby="verify-member-title" className="max-h-[90vh] w-full max-w-6xl space-y-5 overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b pb-3">
               <div>
                 <h3 id="verify-member-title" className="text-lg font-bold text-slate-900">Verify ID &amp; Details</h3>
@@ -365,31 +365,35 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                 <X size={20} />
               </button>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {[
-                ['Member code', verifyingMember.member_code],
-                ['Employee ID', verifyingMember.employee_id],
-                ['Full name', verifyingMember.full_name],
-                ['Username', verifyingMember.username],
-                ['Phone', verifyingMember.phone],
-                ['Email', verifyingMember.email],
-                ['Department', verifyingMember.department],
-                ['Staff category', verifyingMember.staff_category],
-                ['Employment type', verifyingMember.employment_type],
-                ['Monthly salary', `${Number(verifyingMember.monthly_salary || 0).toLocaleString()} ETB`],
-                ['Bank account', verifyingMember.bank_account],
-                ['Beneficiary', verifyingMember.beneficiary_name],
-                ['Beneficiary relation', verifyingMember.beneficiary_relation],
-              ].map(([label, value]) => (
-                <div key={label} className="rounded-lg bg-slate-50 p-3">
-                  <p className="text-xs font-semibold text-slate-500">{label}</p>
-                  <p className="mt-1 break-words text-sm text-slate-900">{value || '—'}</p>
+            <div className="grid gap-5 lg:grid-cols-3">
+              <section className="space-y-3">
+                <h4 className="text-sm font-bold text-slate-700">Applicant details</h4>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
+                  {[
+                    ['Member code', verifyingMember.member_code],
+                    ['Employee ID', verifyingMember.employee_id],
+                    ['Full name', verifyingMember.full_name],
+                    ['Username', verifyingMember.username],
+                    ['Phone', verifyingMember.phone],
+                    ['Email', verifyingMember.email],
+                    ['Department', verifyingMember.department],
+                    ['Staff category', verifyingMember.staff_category],
+                    ['Employment type', verifyingMember.employment_type],
+                    ['Monthly salary', `${Number(verifyingMember.monthly_salary || 0).toLocaleString()} ETB`],
+                    ['Bank account', verifyingMember.bank_account],
+                    ['Beneficiary', verifyingMember.beneficiary_name],
+                    ['Beneficiary relation', verifyingMember.beneficiary_relation],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded-lg bg-slate-50 p-3">
+                      <p className="text-xs font-semibold text-slate-500">{label}</p>
+                      <p className="mt-1 break-words text-sm text-slate-900">{value || '—'}</p>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-            <div>
-              <h4 className="mb-2 text-sm font-bold text-slate-700">Uploaded MAU staff ID card</h4>
-              <div className="grid gap-3 sm:grid-cols-2">
+              </section>
+              <section className="lg:col-span-2">
+              <h4 className="mb-2 text-sm font-bold text-slate-700">Application photos</h4>
+              <div className="grid gap-3 sm:grid-cols-3">
                 <section className="rounded-lg border border-slate-200 p-3">
                   <h5 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600">Front</h5>
                   {verifyingMember.id_card_photo ? (
@@ -406,7 +410,16 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                     <p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">No back ID image was submitted.</p>
                   )}
                 </section>
+                <section className="rounded-lg border border-slate-200 p-3">
+                  <h5 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600">Live selfie</h5>
+                  {verifyingMember.selfie_photo ? (
+                    <img src={verifyingMember.selfie_photo} alt={`${verifyingMember.full_name} live selfie`} className="h-64 w-full rounded-lg bg-slate-50 object-contain" />
+                  ) : (
+                    <p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">No live selfie was submitted.</p>
+                  )}
+                </section>
               </div>
+              </section>
             </div>
             <div className="flex justify-end gap-2 border-t pt-4">
               <button type="button" onClick={() => handleStatusChange(verifyingMember.id, 'active')} className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">

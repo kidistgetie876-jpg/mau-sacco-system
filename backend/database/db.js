@@ -49,6 +49,7 @@ function initDatabase() {
       email TEXT,
       id_card_photo TEXT,
       back_id_photo TEXT,
+      selfie_photo TEXT,
       zone TEXT,
       woreda TEXT,
       town TEXT,
@@ -300,6 +301,7 @@ function initDatabase() {
   const employeeIdValue = memberColumns.has('employee_id') ? 'employee_id' : 'NULL';
   const idCardPhotoValue = memberColumns.has('id_card_photo') ? 'id_card_photo' : 'NULL';
   const backIdPhotoValue = memberColumns.has('back_id_photo') ? 'back_id_photo' : 'NULL';
+  const selfiePhotoValue = memberColumns.has('selfie_photo') ? 'selfie_photo' : 'NULL';
   const rejectionReasonValue = memberColumns.has('rejection_reason') ? 'rejection_reason' : 'NULL';
 
   if (membersDefinition && !membersDefinition.sql.includes("'rejected'")) {
@@ -324,6 +326,7 @@ function initDatabase() {
           email TEXT,
           id_card_photo TEXT,
           back_id_photo TEXT,
+          selfie_photo TEXT,
           zone TEXT,
           woreda TEXT,
           town TEXT,
@@ -359,7 +362,7 @@ function initDatabase() {
           monthly_regular_saving, registration_fee, bank_account, beneficiary_name,
           beneficiary_relation, regular_saving_balance, non_regular_saving_balance,
           share_count, share_balance, warning_count, status, approved_by, joined_at,
-          terminated_at, employee_id, id_card_photo, back_id_photo, rejection_reason
+          terminated_at, employee_id, id_card_photo, back_id_photo, selfie_photo, rejection_reason
         )
         SELECT
           id, user_id, ledger_no, member_code, full_name, marital_status, job_title,
@@ -368,7 +371,7 @@ function initDatabase() {
           monthly_regular_saving, registration_fee, bank_account, beneficiary_name,
           beneficiary_relation, regular_saving_balance, non_regular_saving_balance,
           share_count, share_balance, warning_count, status, approved_by, joined_at,
-          terminated_at, ${employeeIdValue}, ${idCardPhotoValue}, ${backIdPhotoValue}, ${rejectionReasonValue}
+          terminated_at, ${employeeIdValue}, ${idCardPhotoValue}, ${backIdPhotoValue}, ${selfiePhotoValue}, ${rejectionReasonValue}
         FROM members;
 
         DROP TABLE members;
@@ -386,6 +389,7 @@ function initDatabase() {
       ['employee_id', 'TEXT'],
       ['id_card_photo', 'TEXT'],
       ['back_id_photo', 'TEXT'],
+      ['selfie_photo', 'TEXT'],
       ['rejection_reason', 'TEXT'],
     ]) {
       if (memberColumns.has(column)) continue;

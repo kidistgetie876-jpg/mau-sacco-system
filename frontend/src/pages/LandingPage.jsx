@@ -244,13 +244,20 @@ export default function LandingPage() {
   const [formMessage, setFormMessage] = useState('');
   const [applicationModalOpen, setApplicationModalOpen] = useState(false);
   const [applicationForm, setApplicationForm] = useState(initialApplicationForm);
-  const [applicationPhotos, setApplicationPhotos] = useState({ front: '', back: '' });
-  const [applicationPhotoLoading, setApplicationPhotoLoading] = useState({ front: false, back: false });
+  const [applicationPhotos, setApplicationPhotos] = useState({ front: '', back: '', selfie: '' });
+  const [applicationPhotoLoading, setApplicationPhotoLoading] = useState({ front: false, back: false, selfie: false });
   const [applicationStep, setApplicationStep] = useState(1);
   const [applicationResult, setApplicationResult] = useState(null);
   const [applicationError, setApplicationError] = useState('');
   const [applicationSubmitting, setApplicationSubmitting] = useState(false);
   const applicationFormRef = useRef(null);
+  const selfieVideoRef = useRef(null);
+  const selfieCanvasRef = useRef(null);
+  const selfieCameraStreamRef = useRef(null);
+  const [selfieCameraActive, setSelfieCameraActive] = useState(false);
+  const [selfieCameraError, setSelfieCameraError] = useState('');
+  const [selfieCameraUnavailable, setSelfieCameraUnavailable] = useState(false);
+  const [selfieCameraAttempt, setSelfieCameraAttempt] = useState(0);
   const [statusModalOpen, setStatusModalOpen] = useState(false);
   const [statusQuery, setStatusQuery] = useState('');
   const [statusResult, setStatusResult] = useState(null);
@@ -276,12 +283,16 @@ export default function LandingPage() {
     applicationForm.employee_id.trim().length <= 64 &&
     !hasControlCharacters(applicationForm.employee_id) &&
     /^(?:0|\+?251)[79]\d{8}$/.test(normalizedApplicantPhone);
-  const canSubmitApplication =
-    canContinueApplication &&
+  const canContinueIdPhotos =
     Boolean(applicationPhotos.front) &&
     Boolean(applicationPhotos.back) &&
     !applicationPhotoLoading.front &&
-    !applicationPhotoLoading.back &&
+    !applicationPhotoLoading.back;
+  const canSubmitApplication =
+    canContinueApplication &&
+    canContinueIdPhotos &&
+    Boolean(applicationPhotos.selfie) &&
+    !selfieCameraActive &&
     !applicationSubmitting;
 
   useEffect(() => {
@@ -290,6 +301,56 @@ export default function LandingPage() {
     }, 5000);
     return () => window.clearInterval(timer);
   }, [carouselTimerReset, slideCount]);
+
+  useEffect(() => {
+    if (!applicationModalOpen || applicationStep !== 3 || applicationPhotos.selfie) return undefined;
+
+    let cancelled = false;
+    let stream;
+    const videoElement = selfieVideoRef.current;
+    setSelfieCameraError('');
+    setSelfieCameraUnavailable(false);
+    setSelfieCameraActive(false);
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setSelfieCameraUnavailable(true);
+      return undefined;
+    }
+
+    navigator.mediaDevices.getUserMedia({ video: true })
+      .then((cameraStream) => {
+        if (cancelled) {
+          cameraStream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
+        stream = cameraStream;
+        selfieCameraStreamRef.current = cameraStream;
+        if (videoElement) videoElement.srcObject = cameraStream;
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        console.error('Unable to access the applicant camera:', error);
+        if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
+          setSelfieCameraUnavailable(true);
+          return;
+        }
+        setSelfieCameraError(
+          error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError'
+            ? 'Camera permission was denied. Allow camera access in your browser settings, then try again.'
+            : 'Could not start the camera. Check that a camera is connected and not being used by another app.'
+        );
+      });
+
+    return () => {
+      cancelled = true;
+      if (stream) {
+        stream.getTracks().forEach((track) => track.stop());
+        if (selfieCameraStreamRef.current === stream) selfieCameraStreamRef.current = null;
+        if (videoElement?.srcObject === stream) videoElement.srcObject = null;
+      }
+    };
+  }, [applicationModalOpen, applicationStep, applicationPhotos.selfie, selfieCameraAttempt]);
 
   const moveSlide = (offset) => {
     setActiveSlide((current) => (current + offset + slideCount) % slideCount);
@@ -303,8 +364,8 @@ export default function LandingPage() {
 
   const openApplicationModal = () => {
     setApplicationForm(initialApplicationForm);
-    setApplicationPhotos({ front: '', back: '' });
-    setApplicationPhotoLoading({ front: false, back: false });
+    setApplicationPhotos({ front: '', back: '', selfie: '' });
+    setApplicationPhotoLoading({ front: false, back: false, selfie: false });
     setApplicationStep(1);
     setApplicationResult(null);
     setApplicationError('');
@@ -324,8 +385,9 @@ export default function LandingPage() {
     setApplicationModalOpen(false);
   };
 
-  const handleIdPhotoChange = (event, side) => {
+  const handleApplicationPhotoChange = (event, side) => {
     const file = event.target.files?.[0];
+    const photoLabel = side === 'selfie' ? 'selfie image' : 'ID card image';
     setApplicationPhotos((photos) => ({ ...photos, [side]: '' }));
     setApplicationError('');
     if (!file) {
@@ -343,7 +405,7 @@ export default function LandingPage() {
     reader.onload = () => {
       setApplicationPhotoLoading((loading) => ({ ...loading, [side]: false }));
       if (typeof reader.result !== 'string') {
-        setApplicationError('The selected ID card image could not be read.');
+        setApplicationError(`The selected ${photoLabel} could not be read.`);
         event.target.value = '';
         return;
       }
@@ -352,34 +414,76 @@ export default function LandingPage() {
     };
     reader.onerror = () => {
       setApplicationPhotoLoading((loading) => ({ ...loading, [side]: false }));
-      setApplicationError('The selected ID card image could not be read.');
+      setApplicationError(`The selected ${photoLabel} could not be read.`);
       event.target.value = '';
     };
     reader.readAsDataURL(file);
   };
 
+  const handleCaptureSelfie = () => {
+    const video = selfieVideoRef.current;
+    const canvas = selfieCanvasRef.current;
+    if (!video || !canvas || !video.videoWidth || !video.videoHeight) {
+      setSelfieCameraError('Wait for the camera preview to appear, then capture your photo.');
+      return;
+    }
+
+    const maxDimension = 1280;
+    const scale = Math.min(1, maxDimension / Math.max(video.videoWidth, video.videoHeight));
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    const context = canvas.getContext('2d');
+    if (!context) {
+      setSelfieCameraError('The selfie could not be captured. Please try again.');
+      return;
+    }
+
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const selfiePhoto = canvas.toDataURL('image/jpeg', 0.88);
+    const stream = selfieCameraStreamRef.current;
+    if (stream) stream.getTracks().forEach((track) => track.stop());
+    selfieCameraStreamRef.current = null;
+    video.srcObject = null;
+    setSelfieCameraActive(false);
+    setSelfieCameraError('');
+    setApplicationPhotos((photos) => ({ ...photos, selfie: selfiePhoto }));
+  };
+
+  const handleRetakeSelfie = () => {
+    setApplicationPhotos((photos) => ({ ...photos, selfie: '' }));
+    setSelfieCameraError('');
+  };
+
   const handleApplicationNext = () => {
     setApplicationError('');
-    if (!applicationFormRef.current?.reportValidity()) return;
-    const requiredFields = [
-      applicationForm.full_name,
-      applicationForm.employee_id,
-      applicationForm.phone,
-      applicationForm.department,
-      applicationForm.monthly_salary,
-      applicationForm.username,
-      applicationForm.password,
-    ];
-    if (requiredFields.some((value) => !value.trim())) {
-      setApplicationError('Complete all required fields before continuing.');
+    if (applicationStep === 1) {
+      if (!applicationFormRef.current?.reportValidity()) return;
+      const requiredFields = [
+        applicationForm.full_name,
+        applicationForm.employee_id,
+        applicationForm.phone,
+        applicationForm.department,
+        applicationForm.monthly_salary,
+        applicationForm.username,
+        applicationForm.password,
+      ];
+      if (requiredFields.some((value) => !value.trim())) {
+        setApplicationError('Complete all required fields before continuing.');
+        return;
+      }
+      const normalizedPhone = applicationForm.phone.trim().replace(/[\s().-]/g, '');
+      if (!/^(?:0|\+?251)[79]\d{8}$/.test(normalizedPhone)) {
+        setApplicationError('Enter a valid Ethiopian mobile phone number, such as 0912345678 or +251912345678.');
+        return;
+      }
+      setApplicationStep(2);
       return;
     }
-    const normalizedPhone = applicationForm.phone.trim().replace(/[\s().-]/g, '');
-    if (!/^(?:0|\+?251)[79]\d{8}$/.test(normalizedPhone)) {
-      setApplicationError('Enter a valid Ethiopian mobile phone number, such as 0912345678 or +251912345678.');
+    if (!canContinueIdPhotos) {
+      setApplicationError('Upload both the front and back of your MAU staff ID card before continuing.');
       return;
     }
-    setApplicationStep(2);
+    setApplicationStep(3);
   };
 
   const handleIdentityFieldChange = (field, value) => {
@@ -389,12 +493,12 @@ export default function LandingPage() {
 
   const handleApplicationSubmit = async (event) => {
     event.preventDefault();
-    if (applicationStep === 1) {
+    if (applicationStep < 3) {
       handleApplicationNext();
       return;
     }
-    if (!applicationPhotos.front || !applicationPhotos.back) {
-      setApplicationError('Upload both the front and back of your MAU staff ID card.');
+    if (!canContinueIdPhotos || !applicationPhotos.selfie || applicationPhotoLoading.selfie) {
+      setApplicationError('Upload both sides of your MAU staff ID card and a live selfie before submitting.');
       return;
     }
     if (!canContinueApplication) {
@@ -411,6 +515,7 @@ export default function LandingPage() {
         monthly_salary: Number(applicationForm.monthly_salary),
         id_card_photo: applicationPhotos.front,
         back_id_photo: applicationPhotos.back,
+        selfie_photo: applicationPhotos.selfie,
       });
       setApplicationResult(response.data);
     } catch (err) {
@@ -910,9 +1015,10 @@ export default function LandingPage() {
               </div>
             ) : (
               <>
-                <ol className="mb-5 grid grid-cols-2 gap-3 text-xs font-semibold sm:text-sm" aria-label="Membership application steps">
+                <ol className="mb-5 grid grid-cols-3 gap-3 text-xs font-semibold sm:text-sm" aria-label="Membership application steps">
                   <li className={`rounded-lg px-3 py-2 ${applicationStep === 1 ? 'bg-blue-950 text-white' : 'bg-slate-100 text-slate-500'}`}>1. Staff details &amp; phone</li>
                   <li className={`rounded-lg px-3 py-2 ${applicationStep === 2 ? 'bg-blue-950 text-white' : 'bg-slate-100 text-slate-500'}`}>2. Front &amp; back ID photos</li>
+                  <li className={`rounded-lg px-3 py-2 ${applicationStep === 3 ? 'bg-blue-950 text-white' : 'bg-slate-100 text-slate-500'}`}>3. Live selfie</li>
                 </ol>
                 <form ref={applicationFormRef} onSubmit={handleApplicationSubmit} className="space-y-4">
                   {applicationStep === 1 ? (
@@ -969,7 +1075,7 @@ export default function LandingPage() {
                         </label>
                       </div>
                     </>
-                  ) : (
+                  ) : applicationStep === 2 ? (
                     <>
                       <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-5 text-amber-950">
                         The Chairperson will review your ID photos against the staff details you submit.
@@ -1000,7 +1106,7 @@ export default function LandingPage() {
                               type="file"
                               accept="image/jpeg,image/png,image/webp"
                               aria-required="true"
-                              onChange={(event) => handleIdPhotoChange(event, side)}
+                              onChange={(event) => handleApplicationPhotoChange(event, side)}
                               className="mt-3 block w-full text-xs file:mr-3 file:rounded-md file:border-0 file:bg-blue-100 file:px-3 file:py-1.5 file:font-semibold file:text-blue-950"
                             />
                             {applicationPhotoLoading[side] && <span className="mt-2 block text-blue-800">Reading image…</span>}
@@ -1016,17 +1122,96 @@ export default function LandingPage() {
                       </div>
                       <p className="text-xs leading-5 text-slate-500">JPEG, PNG, or WebP images, up to 5 MB per side. Both images are required for verification.</p>
                     </>
+                  ) : (
+                    <>
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-5 text-amber-950">
+                        Take a clear, recent selfie in good lighting. Allow camera access when your browser prompts you.
+                      </div>
+                      <section className="mx-auto block max-w-lg rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs font-semibold text-slate-700">
+                        <span className="block text-sm font-bold text-blue-950">3. Live Photo / Selfie</span>
+                        <span className="mt-1 block font-normal leading-5 text-slate-600">Center your face in the live preview, then capture a clear photo.</span>
+                        {applicationPhotos.selfie && (
+                          <img
+                            src={applicationPhotos.selfie}
+                            alt="Applicant selfie preview"
+                            className="mx-auto mt-3 h-56 w-full rounded-lg border border-slate-200 bg-white object-contain"
+                          />
+                        )}
+                        {!applicationPhotos.selfie && !selfieCameraError && !selfieCameraUnavailable && (
+                          <>
+                            <video
+                              ref={selfieVideoRef}
+                              autoPlay
+                              muted
+                              playsInline
+                              onLoadedData={() => setSelfieCameraActive(true)}
+                              aria-label="Live selfie camera preview"
+                              className="mt-3 h-64 w-full rounded-lg border border-slate-200 bg-slate-950 object-contain"
+                            />
+                            {!selfieCameraActive && <p role="status" className="mt-2 text-center text-blue-800">Starting camera…</p>}
+                            <button
+                              type="button"
+                              onClick={handleCaptureSelfie}
+                              disabled={!selfieCameraActive}
+                              className="mt-3 w-full rounded-lg bg-emerald-700 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              Take Photo / Capture
+                            </button>
+                          </>
+                        )}
+                        {!applicationPhotos.selfie && selfieCameraUnavailable && (
+                          <div role="status" className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
+                            <p>No webcam detected on this device. Please upload or select a selfie image.</p>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              aria-label="Upload or select a selfie image"
+                              onChange={(event) => handleApplicationPhotoChange(event, 'selfie')}
+                              className="mt-3 block w-full text-xs file:mr-3 file:rounded-md file:border-0 file:bg-emerald-100 file:px-3 file:py-1.5 file:font-semibold file:text-emerald-950"
+                            />
+                            {applicationPhotoLoading.selfie && <p className="mt-2">Reading selfie image…</p>}
+                          </div>
+                        )}
+                        {selfieCameraError && (
+                          <div role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                            <p>{selfieCameraError}</p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelfieCameraError('');
+                                setSelfieCameraAttempt((attempt) => attempt + 1);
+                              }}
+                              className="mt-2 rounded-md border border-red-300 bg-white px-3 py-1.5 font-semibold hover:bg-red-100"
+                            >
+                              Try camera again
+                            </button>
+                          </div>
+                        )}
+                        {applicationPhotos.selfie && (
+                          <button
+                            type="button"
+                            onClick={handleRetakeSelfie}
+                            className="mt-3 w-full rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
+                          >
+                            Retake
+                          </button>
+                        )}
+                        <canvas ref={selfieCanvasRef} className="hidden" aria-hidden="true" />
+                      </section>
+                    </>
                   )}
                   {applicationError && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{applicationError}</p>}
                   <div className="flex flex-wrap justify-between gap-2 border-t border-slate-200 pt-4">
                     <div className="flex gap-2">
-                      {applicationStep === 2 && (
-                        <button type="button" onClick={() => { setApplicationStep(1); setApplicationError(''); }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Back</button>
+                      {applicationStep > 1 && (
+                        <button type="button" onClick={() => { setApplicationStep(applicationStep - 1); setApplicationError(''); }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Back</button>
                       )}
                       <button type="button" onClick={closeApplicationModal} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
                     </div>
                     {applicationStep === 1 ? (
                       <button type="button" onClick={handleApplicationNext} disabled={!canContinueApplication} className="rounded-lg bg-blue-950 px-5 py-2 text-sm font-bold text-white transition hover:bg-blue-900 disabled:cursor-not-allowed disabled:opacity-50">Next</button>
+                    ) : applicationStep === 2 ? (
+                      <button type="button" onClick={handleApplicationNext} disabled={!canContinueIdPhotos} className="rounded-lg bg-blue-950 px-5 py-2 text-sm font-bold text-white transition hover:bg-blue-900 disabled:cursor-not-allowed disabled:opacity-50">Next</button>
                     ) : (
                       <button type="submit" disabled={!canSubmitApplication} className="rounded-lg bg-blue-950 px-5 py-2 text-sm font-bold text-white transition hover:bg-blue-900 disabled:cursor-not-allowed disabled:opacity-60">
                         {applicationSubmitting ? 'Submitting…' : 'Submit Application'}

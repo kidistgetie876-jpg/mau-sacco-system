@@ -6,9 +6,9 @@ const { getSetting } = require('../utils/settingsHelper');
 const { deleteMemberRecords, normalizeIds } = require('../utils/deletionHelpers');
 
 const router = express.Router();
-const maxIdImageSize = 5 * 1024 * 1024;
+const maxApplicationImageSize = 5 * 1024 * 1024;
 
-function isValidIdImage(dataUrl) {
+function isValidApplicationImage(dataUrl) {
   if (typeof dataUrl !== 'string') return false;
   const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/i.exec(dataUrl);
   if (!match) return false;
@@ -16,7 +16,7 @@ function isValidIdImage(dataUrl) {
   const image = Buffer.from(match[2], 'base64');
   if (
     image.length === 0 ||
-    image.length > maxIdImageSize ||
+    image.length > maxApplicationImageSize ||
     image.toString('base64') !== match[2]
   ) {
     return false;
@@ -62,6 +62,7 @@ router.post('/apply', (req, res) => {
     beneficiary_relation,
     id_card_photo,
     back_id_photo,
+    selfie_photo,
   } = body;
 
   const requiredValues = [full_name, employee_id, phone, department, username];
@@ -106,9 +107,13 @@ router.post('/apply', (req, res) => {
       error: `Monthly salary must be at least ${minSalary} ETB.`,
     });
   }
-  if (!isValidIdImage(id_card_photo) || !isValidIdImage(back_id_photo)) {
+  if (
+    !isValidApplicationImage(id_card_photo) ||
+    !isValidApplicationImage(back_id_photo) ||
+    !isValidApplicationImage(selfie_photo)
+  ) {
     return res.status(400).json({
-      error: 'Both front and back ID card photos must be valid JPEG, PNG, or WebP images no larger than 5 MB each.',
+      error: 'Front and back ID card photos and a live selfie must be valid JPEG, PNG, or WebP images no larger than 5 MB each.',
     });
   }
 
@@ -144,8 +149,8 @@ router.post('/apply', (req, res) => {
         user_id, employee_id, member_code, full_name, phone, email, department,
         staff_category, employment_type, monthly_salary, monthly_regular_saving,
         registration_fee, bank_account, beneficiary_name, beneficiary_relation,
-        status, id_card_photo, back_id_photo
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'pending', ?, ?)
+        status, id_card_photo, back_id_photo, selfie_photo
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'pending', ?, ?, ?)
     `).run(
       userId,
       cleanEmployeeId,
@@ -162,7 +167,8 @@ router.post('/apply', (req, res) => {
       beneficiary_name?.trim() || null,
       beneficiary_relation?.trim() || null,
       id_card_photo,
-      back_id_photo
+      back_id_photo,
+      selfie_photo
     );
 
     db.exec('COMMIT');
