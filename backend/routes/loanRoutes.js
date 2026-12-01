@@ -215,6 +215,11 @@ router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'),
     return res.status(400).json({ error: 'Invalid loan type.' });
   }
   const selectedType = loan_type === 'interest_free_service_10' ? 'interest_free_service_10' : 'interest_15';
+  if (member.interest_preference === 'interest_free' && selectedType === 'interest_15') {
+    return res.status(400).json({
+      error: 'Members with an Interest-Free preference cannot apply for the 15% interest loan.',
+    });
+  }
   const loanTypeSetting =
     selectedType === 'interest_15' ? 'enable_interest_15_loan' : 'enable_interest_free_loan';
   if (getSetting(loanTypeSetting, 1) !== 1) {

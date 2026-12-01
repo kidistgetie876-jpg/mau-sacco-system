@@ -36,6 +36,7 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
   const canManageSavingPlan = ['accountant', 'member'].includes(user.role);
   const [savingPlanAmount, setSavingPlanAmount] = useState('');
   const [savingPlanType, setSavingPlanType] = useState('regular_saving');
+  const [interestPreference, setInterestPreference] = useState('conventional');
   const [savingPlanSubmitting, setSavingPlanSubmitting] = useState(false);
   const [shareQuantity, setShareQuantity] = useState('1');
   const [sharePurchaseSubmitting, setSharePurchaseSubmitting] = useState(false);
@@ -136,10 +137,14 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
         ? 'non_regular_saving'
         : 'regular_saving'
     );
+    setInterestPreference(
+      selectedMemberData?.interest_preference === 'interest_free' ? 'interest_free' : 'conventional'
+    );
   }, [
     selectedMemberId,
     selectedMemberData?.monthly_regular_saving,
     selectedMemberData?.monthly_saving_type,
+    selectedMemberData?.interest_preference,
   ]);
 
   useEffect(() => {
@@ -171,7 +176,7 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
       });
       onNotify('success', 'Passbook transaction recorded.');
       setTxForm({ ...txForm, amount: '', share_qty: '', reference_no: '', remarks: '' });
-      loadPassbook(selectedMemberId);
+      await loadPassbook(selectedMemberId);
       onRefresh();
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Transaction failed.');
@@ -195,6 +200,7 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
       const res = await api.patch(`/savings/${selectedMemberId}/saving-plan`, {
         monthly_regular_saving: monthlyRegularSaving,
         account_type: savingPlanType,
+        interest_preference: interestPreference,
       });
       onNotify('success', res.data.message);
       await loadPassbook(selectedMemberId);
@@ -324,12 +330,16 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
               Start / Update Monthly Saving Plan (ETB/mo)
             </h3>
             <p className="mb-3 text-sm text-slate-600">
-              {savingPlanType === 'regular_saving'
-                ? `Regular savings earn ${savingRate}% annual interest.`
-                : 'Non-Regular savings earn 0% interest.'}{' '}
+              {savingPlanType === 'non_regular_saving'
+                ? 'Non-Regular savings earn 0% interest.'
+                : interestPreference === 'interest_free'
+                  ? 'Interest-Free preference applies 0% interest to Regular savings.'
+                  : `Conventional Regular savings earn ${savingRate}% annual interest.`}{' '}
+              {interestPreference === 'interest_free' &&
+                'The 15% interest loan is unavailable; the current 10% service-charge loan remains available.'}{' '}
               Submitting posts this amount as a deposit now and sets it for future payroll deductions.
             </p>
-            <form onSubmit={handleSavingPlanUpdate} className="flex flex-col sm:flex-row sm:items-end gap-3">
+            <form onSubmit={handleSavingPlanUpdate} className="flex flex-col lg:flex-row lg:items-end gap-3">
               <div className="w-full sm:max-w-xs">
                 <label htmlFor="monthly-saving-type" className="block text-xs font-semibold text-slate-600 mb-1">
                   Savings type
@@ -342,6 +352,20 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
                 >
                   {regularSavingEnabled && <option value="regular_saving">Regular Saving</option>}
                   {nonRegularSavingEnabled && <option value="non_regular_saving">Non-Regular Saving</option>}
+                </select>
+              </div>
+              <div className="w-full sm:max-w-xs">
+                <label htmlFor="savings-interest-preference" className="block text-xs font-semibold text-slate-600 mb-1">
+                  Interest preference
+                </label>
+                <select
+                  id="savings-interest-preference"
+                  value={interestPreference}
+                  onChange={(e) => setInterestPreference(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
+                >
+                  <option value="conventional">Conventional (with interest)</option>
+                  <option value="interest_free">Interest-Free / Sharia-Compliant</option>
                 </select>
               </div>
               <div className="w-full sm:max-w-xs">

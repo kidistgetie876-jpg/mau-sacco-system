@@ -226,6 +226,8 @@ router.patch(
       const rawSavingPlan = req.body.monthly_regular_saving;
       const monthlyRegularSaving = Number(rawSavingPlan);
       const savingType = req.body.account_type || 'regular_saving';
+      const interestPreference =
+        req.body.interest_preference ?? member.interest_preference ?? 'conventional';
       const balanceColumns = {
         regular_saving: 'regular_saving_balance',
         non_regular_saving: 'non_regular_saving_balance',
@@ -243,6 +245,10 @@ router.patch(
       if (!balanceColumn) {
         db.exec('ROLLBACK');
         return res.status(400).json({ error: 'Invalid saving type.' });
+      }
+      if (!['conventional', 'interest_free'].includes(interestPreference)) {
+        db.exec('ROLLBACK');
+        return res.status(400).json({ error: 'Invalid savings interest preference.' });
       }
       const savingSetting = {
         regular_saving: 'enable_regular_saving',
@@ -265,9 +271,10 @@ router.patch(
       const balanceAfter = Number((member[balanceColumn] + savingAmount).toFixed(2));
       db.prepare(`
         UPDATE members
-        SET monthly_regular_saving = ?, monthly_saving_type = ?, ${balanceColumn} = ?
+        SET monthly_regular_saving = ?, monthly_saving_type = ?, interest_preference = ?,
+            ${balanceColumn} = ?
         WHERE id = ?
-      `).run(savingAmount, savingType, balanceAfter, memberId);
+      `).run(savingAmount, savingType, interestPreference, balanceAfter, memberId);
       db.prepare(`
         INSERT INTO passbook_transactions (
           member_id, account_type, tx_type, amount, balance_after,
@@ -286,13 +293,14 @@ router.patch(
         'UPDATE_SAVING_PLAN',
         'members',
         memberId,
-        `Monthly ${savingTypeLabel} plan set to ${savingAmount} ETB; contribution posted`
+        `Monthly ${savingTypeLabel} plan set to ${savingAmount} ETB; contribution posted; interest preference: ${interestPreference}`
       );
       db.exec('COMMIT');
       res.json({
         message: `Monthly saving plan updated and ${savingAmount} ETB deposited to ${savingTypeLabel}.`,
         monthly_regular_saving: savingAmount,
         monthly_saving_type: savingType,
+        interest_preference: interestPreference,
         amount: savingAmount,
         balance_after: balanceAfter,
       });
@@ -333,6 +341,7 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
     let totalInterestPaid = 0;
     let membersCredited = 0;
     for (const m of activeMembers) {
+      if (m.interest_preference === 'interest_free') continue;
       const interest = Number((m.regular_saving_balance * monthlyRate).toFixed(2));
       if (interest <= 0) continue;
       const newBal = Number((m.regular_saving_balance + interest).toFixed(2));
