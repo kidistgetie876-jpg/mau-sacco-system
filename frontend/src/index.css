@@ -1,5 +1,64 @@
 @import "tailwindcss";
 
+@keyframes kenBurns {
+  0% {
+    opacity: 0;
+    transform: scale(1.015);
+  }
+  12% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+
+.animate-ken-burns {
+  animation: kenBurns 4s ease-out both;
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-9px);
+  }
+}
+
+.animate-floatSlow {
+  animation: floatSlow 6.5s ease-in-out infinite;
+}
+
+@keyframes floatDelayed {
+  0%, 100% {
+    transform: translateY(-2px);
+  }
+  50% {
+    transform: translateY(9px);
+  }
+}
+
+.animate-floatDelayed {
+  animation: floatDelayed 7.5s ease-in-out infinite;
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    translate: 0 18px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+.animate-fadeInUp {
+  animation: fadeInUp 700ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
 @keyframes mau-shake {
   0%, 100% { transform: translateX(0); }
   20%, 60% { transform: translateX(-5px); }
@@ -43,7 +102,11 @@
 @media (prefers-reduced-motion: reduce) {
   .mau-error-shake,
   .mau-password-dialog[open],
-  .mau-password-dialog[open]::backdrop {
+  .mau-password-dialog[open]::backdrop,
+  .animate-ken-burns,
+  .animate-floatSlow,
+  .animate-floatDelayed,
+  .animate-fadeInUp {
     animation: none;
   }
 }

@@ -40,25 +40,26 @@ router.get(
 );
 
 router.post('/process', authenticateToken, authorizeRoles('accountant'), (req, res) => {
-  const { payroll_period } = req.body;
-  if (!payroll_period) {
+  const payrollPeriod = String(req.body.payroll_period || '').trim();
+  if (!payrollPeriod) {
     return res.status(400).json({ error: 'payroll_period (e.g. Hidar/2019) is required.' });
   }
 
-  const existing = db
-    .prepare('SELECT id FROM payroll_deductions WHERE payroll_period = ? LIMIT 1')
-    .get(payroll_period.trim());
-  if (existing) {
-    return res.status(409).json({ error: `Payroll for ${payroll_period} already processed.` });
-  }
-
-  const activeMembers = db.prepare("SELECT * FROM members WHERE status = 'active'").all();
-  if (activeMembers.length === 0) {
-    return res.status(400).json({ error: 'No active members found.' });
-  }
-
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
+    const existing = db
+      .prepare('SELECT id FROM payroll_deductions WHERE payroll_period = ? LIMIT 1')
+      .get(payrollPeriod);
+    if (existing) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({ error: `Payroll for ${payrollPeriod} already processed.` });
+    }
+
+    const activeMembers = db.prepare("SELECT * FROM members WHERE status = 'active'").all();
+    if (activeMembers.length === 0) {
+      db.exec('ROLLBACK');
+      return res.status(400).json({ error: 'No active members found.' });
+    }
     let grandTotal = 0;
 
     for (const m of activeMembers) {
@@ -90,12 +91,15 @@ router.post('/process', authenticateToken, authorizeRoles('accountant'), (req, r
             activeLoan.id
           );
 
+          const incomeCategory =
+            activeLoan.loan_type === 'interest_free_service_10' ? 'service_charge' : 'loan_interest';
           db.prepare(`
             INSERT INTO financial_ledger (entry_type, category, amount, description, recorded_by)
-            VALUES ('income', 'loan_interest', ?, ?, ?)
+            VALUES ('income', ?, ?, ?, ?)
           `).run(
+            incomeCategory,
             nextInst.interest_amount,
-            `Payroll ${payroll_period} - ${activeLoan.loan_code} #${nextInst.installment_no}`,
+            `Payroll ${payrollPeriod} - ${activeLoan.loan_code} #${nextInst.installment_no}`,
             req.user.id
           );
         }
@@ -109,7 +113,7 @@ router.post('/process', authenticateToken, authorizeRoles('accountant'), (req, r
             member_id, account_type, tx_type, amount, balance_after,
             payment_method, payroll_period, remarks, recorded_by
           ) VALUES (?, 'regular_saving', 'deposit', ?, ?, 'payroll_deduction', ?, 'Monthly payroll saving', ?)
-        `).run(m.id, savingAmt, newSavingBal, payroll_period.trim(), req.user.id);
+        `).run(m.id, savingAmt, newSavingBal, payrollPeriod, req.user.id);
       }
 
       const total = Number((savingAmt + loanAmt).toFixed(2));
@@ -122,28 +126,28 @@ router.post('/process', authenticateToken, authorizeRoles('accountant'), (req, r
           remarks, posted_to_ledger, recorded_by
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
       `).run(
-        payroll_period.trim(),
+        payrollPeriod,
         m.id,
         m.ledger_no || null,
         m.staff_category,
         savingAmt,
         loanAmt,
         total,
-        payroll_period.trim(),
+        payrollPeriod,
         req.user.id
       );
     }
 
-    db.exec('COMMIT');
     logAudit(
       req.user.id,
       'PROCESS_PAYROLL',
       'payroll_deductions',
       null,
-      `Processed ${payroll_period} for ${activeMembers.length} members (${grandTotal} ETB)`
+      `Processed ${payrollPeriod} for ${activeMembers.length} members (${grandTotal} ETB)`
     );
+    db.exec('COMMIT');
     res.status(201).json({
-      message: `Payroll for ${payroll_period} processed and posted to passbooks & loans.`,
+      message: `Payroll for ${payrollPeriod} processed and posted to passbooks & loans.`,
       members_processed: activeMembers.length,
       grand_total: Number(grandTotal.toFixed(2)),
     });

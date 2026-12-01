@@ -2,6 +2,12 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { db } = require('../database/db');
 const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/auth');
+const {
+  deleteMemberRecords,
+  insertAuditLog,
+  normalizeIds,
+  unlinkUserReferences,
+} = require('../utils/deletionHelpers');
 
 const router = express.Router();
 const ALLOWED_ROLES = ['admin', 'chairperson', 'loan_committee', 'accountant', 'auditor', 'member'];
@@ -72,6 +78,68 @@ router.patch('/:id/reset-password', authenticateToken, authorizeRoles('admin'), 
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, userId);
   logAudit(req.user.id, 'ADMIN_RESET_PASSWORD', 'users', userId, 'Admin reset forgotten password');
   res.json({ message: 'Password reset successfully.' });
+});
+
+function deleteUsersTransaction(ids, actorUserId) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const userId of ids) {
+      const targetUser = db.prepare('SELECT id, username FROM users WHERE id = ?').get(userId);
+      if (!targetUser) {
+        const error = new Error(`User ${userId} not found.`);
+        error.status = 404;
+        throw error;
+      }
+      if (Number(userId) === Number(actorUserId) || targetUser.username === 'admin') {
+        const error = new Error('You cannot delete the current admin or the bootstrap admin account.');
+        error.status = 400;
+        throw error;
+      }
+
+      const linkedMember = db.prepare('SELECT id FROM members WHERE user_id = ?').get(userId);
+      if (linkedMember) {
+        deleteMemberRecords(linkedMember.id, actorUserId, { deleteLinkedUser: false });
+      }
+
+      unlinkUserReferences(userId);
+      db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+      insertAuditLog(
+        actorUserId,
+        'DELETE_USER',
+        'users',
+        userId,
+        `Deleted user account: ${targetUser.username}`
+      );
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+router.delete('/:id', authenticateToken, authorizeRoles('admin'), (req, res) => {
+  const ids = normalizeIds([req.params.id]);
+  if (!ids) return res.status(400).json({ error: 'A valid user ID is required.' });
+
+  try {
+    deleteUsersTransaction(ids, req.user.id);
+    res.json({ message: 'User deleted successfully.', deleted: ids.length });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+router.post('/bulk-delete', authenticateToken, authorizeRoles('admin'), (req, res) => {
+  const ids = normalizeIds(req.body?.ids);
+  if (!ids) return res.status(400).json({ error: 'A non-empty list of valid user IDs is required.' });
+
+  try {
+    deleteUsersTransaction(ids, req.user.id);
+    res.json({ message: `${ids.length} user(s) deleted successfully.`, deleted: ids.length });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
 });
 
 module.exports = router;

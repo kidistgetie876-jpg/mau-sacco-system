@@ -14,15 +14,28 @@ router.post('/login', (req, res) => {
 
   const cleanUsername = username.trim();
   const user = db.prepare('SELECT * FROM users WHERE username = ?').get(cleanUsername);
-  if (!user || !user.is_active) {
-    logAudit(user?.id || null, 'LOGIN_FAILED', 'users', user?.id || null, `Failed login for "${cleanUsername}" (inactive or unknown)`);
-    return res.status(401).json({ error: 'Invalid credentials or inactive account.' });
+  if (!user) {
+    logAudit(null, 'LOGIN_FAILED', 'users', null, `Failed login for "${cleanUsername}" (unknown username)`);
+    return res.status(401).json({ error: 'Invalid credentials.' });
   }
 
   const valid = bcrypt.compareSync(password, user.password_hash);
   if (!valid) {
     logAudit(user.id, 'LOGIN_FAILED', 'users', user.id, `Wrong password attempt for "${cleanUsername}"`);
     return res.status(401).json({ error: 'Invalid credentials.' });
+  }
+
+  if (!user.is_active) {
+    const membership = user.role === 'member'
+      ? db.prepare('SELECT status FROM members WHERE user_id = ?').get(user.id)
+      : null;
+    const error = membership?.status === 'pending'
+      ? 'Your membership application is pending Chairperson approval. You can log in after it is approved.'
+      : membership?.status === 'rejected'
+        ? 'Your membership application was rejected. Please contact the SACCO Chairperson.'
+        : 'Your account is inactive. Please contact the system administrator.';
+    logAudit(user.id, 'LOGIN_FAILED', 'users', user.id, `Failed login for "${cleanUsername}" (inactive account)`);
+    return res.status(403).json({ error });
   }
 
   const token = jwt.sign(

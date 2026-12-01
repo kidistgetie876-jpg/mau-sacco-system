@@ -1,6 +1,7 @@
 const express = require('express');
 const { db } = require('../database/db');
 const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/auth');
+const { getSetting } = require('../utils/settingsHelper');
 
 const router = express.Router();
 
@@ -16,20 +17,43 @@ router.get(
 
 router.post('/ledger', authenticateToken, authorizeRoles('accountant'), (req, res) => {
   const { entry_type, category, amount, description, bank_reference } = req.body;
-  if (!['income', 'expense'].includes(entry_type) || !category || !amount) {
+  const numericAmount = Number(amount);
+  const roundedAmount = Number(numericAmount.toFixed(2));
+  const normalizedCategory = typeof category === 'string' ? category.trim() : '';
+  if (
+    !['income', 'expense'].includes(entry_type) ||
+    !normalizedCategory ||
+    !Number.isFinite(numericAmount) ||
+    numericAmount <= 0 ||
+    roundedAmount <= 0
+  ) {
     return res.status(400).json({ error: 'entry_type, category, and amount are required.' });
   }
 
-  const result = db
-    .prepare(`
-      INSERT INTO financial_ledger (entry_type, category, amount, description, bank_reference, recorded_by)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `)
-    .run(entry_type, category, Number(amount), description || null, bank_reference || null, req.user.id);
+  db.exec('BEGIN');
+  try {
+    const result = db
+      .prepare(`
+        INSERT INTO financial_ledger (entry_type, category, amount, description, bank_reference, recorded_by)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        entry_type,
+        normalizedCategory,
+        roundedAmount,
+        typeof description === 'string' && description.trim() ? description.trim() : null,
+        typeof bank_reference === 'string' && bank_reference.trim() ? bank_reference.trim() : null,
+        req.user.id
+      );
 
-  const newId = Number(result.lastInsertRowid);
-  logAudit(req.user.id, 'LEDGER_ENTRY', 'financial_ledger', newId, `${entry_type}: ${amount}`);
-  res.status(201).json({ id: newId, message: 'Ledger entry recorded.' });
+    const newId = Number(result.lastInsertRowid);
+    logAudit(req.user.id, 'LEDGER_ENTRY', 'financial_ledger', newId, `${entry_type}: ${numericAmount}`);
+    db.exec('COMMIT');
+    res.status(201).json({ id: newId, message: 'Ledger entry recorded.' });
+  } catch (err) {
+    db.exec('ROLLBACK');
+    res.status(500).json({ error: err.message });
+  }
 });
 
 router.get('/audit-logs', authenticateToken, authorizeRoles('auditor', 'chairperson'), (req, res) => {
@@ -184,32 +208,53 @@ router.post(
   authorizeRoles('accountant', 'chairperson'),
   (req, res) => {
     const { fiscal_year, total_profit_pool } = req.body;
-    const pool = Number(total_profit_pool);
-    if (!fiscal_year || !pool || pool <= 0) {
+    const fiscalYear = typeof fiscal_year === 'string' ? fiscal_year.trim() : '';
+    const poolAmount = Number(total_profit_pool);
+    if (!fiscalYear || !Number.isFinite(poolAmount) || poolAmount <= 0) {
       return res.status(400).json({ error: 'Fiscal year and positive profit pool amount are required.' });
     }
-
-    const exists = db
-      .prepare('SELECT id FROM dividend_distributions WHERE fiscal_year = ? LIMIT 1')
-      .get(fiscal_year.trim());
-    if (exists) {
-      return res.status(409).json({ error: `Dividend for ${fiscal_year} has already been distributed.` });
+    const poolCents = Math.round(poolAmount * 100);
+    if (poolCents <= 0) {
+      return res.status(400).json({ error: 'Dividend pool must be at least 0.01 ETB.' });
     }
+    const pool = poolCents / 100;
 
-    const eligibleMembers = db
-      .prepare("SELECT * FROM members WHERE status = 'active' AND share_balance > 0")
-      .all();
-    if (eligibleMembers.length === 0) {
-      return res.status(400).json({ error: 'No active shareholders found for dividend distribution.' });
-    }
-
-    const totalShareCapital = eligibleMembers.reduce((sum, m) => sum + m.share_balance, 0);
-
-    db.exec('BEGIN');
+    db.exec('BEGIN IMMEDIATE');
     try {
-      for (const m of eligibleMembers) {
-        const weight = m.share_balance / totalShareCapital;
-        const payout = Number((pool * weight).toFixed(2));
+      const exists = db
+        .prepare('SELECT id FROM dividend_distributions WHERE fiscal_year = ? LIMIT 1')
+        .get(fiscalYear);
+      if (exists) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: `Dividend for ${fiscalYear} has already been distributed.` });
+      }
+
+      const eligibleMembers = db
+        .prepare("SELECT * FROM members WHERE status = 'active' AND share_count > 0")
+        .all();
+      if (eligibleMembers.length === 0) {
+        db.exec('ROLLBACK');
+        return res.status(400).json({ error: 'No active shareholders found for dividend distribution.' });
+      }
+
+      const totalShares = eligibleMembers.reduce((sum, member) => sum + member.share_count, 0);
+      const allocations = eligibleMembers.map((member) => {
+        const weight = member.share_count / totalShares;
+        const exactCents = poolCents * weight;
+        const baseCents = Math.floor(exactCents);
+        return { member, weight, cents: baseCents, remainder: exactCents - baseCents };
+      });
+      const remainingCents = poolCents - allocations.reduce((sum, allocation) => sum + allocation.cents, 0);
+      const remainderOrder = [...allocations].sort(
+        (a, b) => b.remainder - a.remainder || a.member.id - b.member.id
+      );
+      for (let i = 0; i < remainingCents; i += 1) {
+        remainderOrder[i].cents += 1;
+      }
+
+      for (const allocation of allocations) {
+        const { member: m, weight } = allocation;
+        const payout = allocation.cents / 100;
         if (payout <= 0) continue;
 
         const newRegBal = Number((m.regular_saving_balance + payout).toFixed(2));
@@ -220,24 +265,24 @@ router.post(
             member_id, account_type, tx_type, amount, balance_after,
             payment_method, payroll_period, remarks, recorded_by
           ) VALUES (?, 'regular_saving', 'dividend', ?, ?, 'system', ?, ?, ?)
-        `).run(m.id, payout, newRegBal, fiscal_year.trim(), `Annual dividend (${fiscal_year.trim()})`, req.user.id);
+        `).run(m.id, payout, newRegBal, fiscalYear, `Annual dividend (${fiscalYear})`, req.user.id);
 
         db.prepare(`
           INSERT INTO dividend_distributions (
             fiscal_year, total_profit_pool, member_id, share_weight, dividend_amount, distributed_by
           ) VALUES (?, ?, ?, ?, ?, ?)
-        `).run(fiscal_year.trim(), pool, m.id, Number((weight * 100).toFixed(2)), payout, req.user.id);
+        `).run(fiscalYear, pool, m.id, Number((weight * 100).toFixed(2)), payout, req.user.id);
       }
 
       db.prepare(`
         INSERT INTO financial_ledger (entry_type, category, amount, description, recorded_by)
         VALUES ('expense', 'dividend_payout', ?, ?, ?)
-      `).run(pool, `Annual profit dividend distribution (${fiscal_year.trim()})`, req.user.id);
+      `).run(pool, `Annual profit dividend distribution (${fiscalYear})`, req.user.id);
 
+      logAudit(req.user.id, 'DISTRIBUTE_DIVIDEND', 'dividend_distributions', null, `${fiscalYear}: ${pool} ETB`);
       db.exec('COMMIT');
-      logAudit(req.user.id, 'DISTRIBUTE_DIVIDEND', 'dividend_distributions', null, `${fiscal_year}: ${pool} ETB`);
       res.status(201).json({
-        message: `Distributed ${pool.toLocaleString()} ETB dividend across ${eligibleMembers.length} members.`,
+        message: `Distributed ${pool.toLocaleString()} ETB dividend across ${allocations.filter((allocation) => allocation.cents > 0).length} members.`,
       });
     } catch (err) {
       db.exec('ROLLBACK');
@@ -268,6 +313,9 @@ router.get(
         FROM members
       `)
       .get();
+    memberStats.total_share_capital = Number(
+      (memberStats.total_shares_count * getSetting('share_unit_price', 100)).toFixed(2)
+    );
 
     const loanStats = db
       .prepare(`
@@ -280,7 +328,7 @@ router.get(
           COALESCE(SUM(CASE WHEN status = 'disbursed' THEN 1 ELSE 0 END), 0) AS active_disbursed_loans,
           COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0) AS completed_loans,
           COALESCE(SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END), 0) AS rejected_loans,
-          COALESCE(SUM(CASE WHEN status IN ('disbursed', 'completed') THEN approved_amount ELSE 0 END), 0) AS total_disbursed_amount,
+          COALESCE(SUM(CASE WHEN disbursed_at IS NOT NULL THEN COALESCE(approved_amount, requested_amount) ELSE 0 END), 0) AS total_disbursed_amount,
           COALESCE(SUM(CASE WHEN status = 'disbursed' THEN remaining_balance ELSE 0 END), 0) AS total_outstanding_balance
         FROM loans
       `)

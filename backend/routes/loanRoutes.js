@@ -3,6 +3,7 @@ const { db } = require('../database/db');
 const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/auth');
 const { getSetting } = require('../utils/settingsHelper');
 const { generateLoanSchedule } = require('../utils/loanCalculator');
+const { insertAuditLog, normalizeIds } = require('../utils/deletionHelpers');
 
 const router = express.Router();
 
@@ -72,6 +73,61 @@ router.get('/:id', authenticateToken, (req, res) => {
 
   res.json({ loan, guarantors, schedule });
 });
+
+function deleteLoansTransaction(ids, actorUserId) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const placeholders = ids.map(() => '?').join(', ');
+    const existingLoans = db
+      .prepare(`SELECT id FROM loans WHERE id IN (${placeholders})`)
+      .all(...ids);
+    if (existingLoans.length !== ids.length) {
+      const error = new Error('One or more selected loans were not found.');
+      error.status = 404;
+      throw error;
+    }
+
+    db.prepare(`DELETE FROM loan_schedule WHERE loan_id IN (${placeholders})`).run(...ids);
+    db.prepare(`DELETE FROM loan_guarantors WHERE loan_id IN (${placeholders})`).run(...ids);
+    db.prepare(`DELETE FROM loans WHERE id IN (${placeholders})`).run(...ids);
+    for (const loanId of ids) {
+      insertAuditLog(actorUserId, 'DELETE_LOAN', 'loans', loanId, `Deleted loan ID ${loanId}`);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+router.delete('/:id', authenticateToken, authorizeRoles('chairperson', 'loan_committee'), (req, res) => {
+  const ids = normalizeIds([req.params.id]);
+  if (!ids) return res.status(400).json({ error: 'A valid loan ID is required.' });
+
+  try {
+    deleteLoansTransaction(ids, req.user.id);
+    res.json({ message: 'Loan deleted successfully.', deleted: ids.length });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+router.post(
+  '/bulk-delete',
+  authenticateToken,
+  authorizeRoles('chairperson', 'loan_committee'),
+  (req, res) => {
+    const ids = normalizeIds(req.body?.ids);
+    if (!ids) return res.status(400).json({ error: 'A non-empty list of valid loan IDs is required.' });
+
+    try {
+      deleteLoansTransaction(ids, req.user.id);
+      res.json({ message: `${ids.length} loan(s) deleted successfully.`, deleted: ids.length });
+    } catch (error) {
+      res.status(error.status || 500).json({ error: error.message });
+    }
+  }
+);
 
 router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'), (req, res) => {
   const {
@@ -155,7 +211,15 @@ router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'),
 
   const annualRate = getSetting('loan_interest_rate', 15);
   const serviceRate = getSetting('interest_free_service_charge', 10);
+  if (loan_type && !['interest_15', 'interest_free_service_10'].includes(loan_type)) {
+    return res.status(400).json({ error: 'Invalid loan type.' });
+  }
   const selectedType = loan_type === 'interest_free_service_10' ? 'interest_free_service_10' : 'interest_15';
+  const loanTypeSetting =
+    selectedType === 'interest_15' ? 'enable_interest_15_loan' : 'enable_interest_free_loan';
+  if (getSetting(loanTypeSetting, 1) !== 1) {
+    return res.status(400).json({ error: 'This loan type is disabled in system settings.' });
+  }
 
   const preview = generateLoanSchedule({
     principal: reqAmount,
@@ -361,6 +425,13 @@ router.patch(
   (req, res) => {
     const loanId = Number(req.params.id);
     const { start_date, disbursement_ref } = req.body;
+    const bankReference = String(disbursement_ref || '').trim();
+    if (!bankReference) {
+      return res.status(400).json({ error: 'CBE bank disbursement reference is required.' });
+    }
+    if (bankReference.length > 100) {
+      return res.status(400).json({ error: 'CBE bank reference must be 100 characters or fewer.' });
+    }
     const loan = db.prepare('SELECT * FROM loans WHERE id = ?').get(loanId);
     if (!loan) return res.status(404).json({ error: 'Loan not found.' });
     if (loan.status !== 'approved') {
@@ -371,9 +442,16 @@ router.patch(
     if (borrower && borrower.user_id === req.user.id) {
       return res.status(403).json({ error: 'Accountant cannot disburse their own loan.' });
     }
-
     const finalPrincipal = Number(loan.approved_amount || loan.requested_amount);
     const loanStart = start_date || new Date().toISOString().slice(0, 10);
+    const parsedStartDate = new Date(`${loanStart}T00:00:00.000Z`);
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(loanStart) ||
+      Number.isNaN(parsedStartDate.getTime()) ||
+      parsedStartDate.toISOString().slice(0, 10) !== loanStart
+    ) {
+      return res.status(400).json({ error: 'start_date must be a valid YYYY-MM-DD date.' });
+    }
 
     const calc = generateLoanSchedule({
       principal: finalPrincipal,
@@ -384,21 +462,33 @@ router.patch(
       startDate: loanStart,
     });
 
-    db.exec('BEGIN');
+    db.exec('BEGIN IMMEDIATE');
     try {
-      db.prepare(`
+      const duplicateReference = db.prepare(
+        'SELECT id FROM loans WHERE disbursement_ref = ? AND id != ?'
+      ).get(bankReference, loanId);
+      if (duplicateReference) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'This CBE bank reference is already linked to another loan.' });
+      }
+
+      const disbursementUpdate = db.prepare(`
         UPDATE loans SET status = 'disbursed', approved_amount = ?, monthly_installment = ?,
         total_payable = ?, remaining_balance = ?, start_date = ?, disbursement_ref = ?,
-        disbursed_at = CURRENT_TIMESTAMP WHERE id = ?
+        disbursed_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'approved'
       `).run(
         finalPrincipal,
         calc.monthlyInstallment,
         calc.totalPayable,
         finalPrincipal,
         loanStart,
-        disbursement_ref || null,
+        bankReference,
         loanId
       );
+      if (disbursementUpdate.changes !== 1) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'Loan status changed before disbursement could be posted.' });
+      }
 
       const insertRow = db.prepare(`
         INSERT INTO loan_schedule (
@@ -421,14 +511,14 @@ router.patch(
         );
       }
 
-      db.exec('COMMIT');
       logAudit(
         req.user.id,
         'LOAN_DISBURSED',
         'loans',
         loanId,
-        `Disbursed ${finalPrincipal} ETB (Ref: ${disbursement_ref || 'CBE'})`
+        `Disbursed ${finalPrincipal} ETB (CBE Ref: ${bankReference})`
       );
+      db.exec('COMMIT');
       res.json({
         message: 'Loan disbursed and repayment schedule generated.',
         monthly_installment: calc.monthlyInstallment,
@@ -442,7 +532,15 @@ router.patch(
 
 router.post('/:id/repay', authenticateToken, authorizeRoles('accountant'), (req, res) => {
   const loanId = Number(req.params.id);
-  const { payment_method } = req.body;
+  const { payment_method, payment_reference } = req.body;
+  const method = payment_method || 'payroll_deduction';
+  const paymentReference = String(payment_reference || '').trim();
+  if (!['payroll_deduction', 'bank_transfer'].includes(method)) {
+    return res.status(400).json({ error: 'Invalid loan repayment method.' });
+  }
+  if (method === 'bank_transfer' && !paymentReference) {
+    return res.status(400).json({ error: 'Bank transfer reference is required for this repayment.' });
+  }
   const loan = db.prepare('SELECT * FROM loans WHERE id = ?').get(loanId);
   if (!loan || loan.status !== 'disbursed') {
     return res.status(400).json({ error: 'Loan is not active for repayment.' });
@@ -455,12 +553,16 @@ router.post('/:id/repay', authenticateToken, authorizeRoles('accountant'), (req,
     return res.status(400).json({ error: 'All installments are already paid.' });
   }
 
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
-    db.prepare(`
+    const paymentUpdate = db.prepare(`
       UPDATE loan_schedule SET is_paid = 1, paid_at = CURRENT_TIMESTAMP,
-      payment_method = ?, recorded_by = ? WHERE id = ?
-    `).run(payment_method || 'payroll_deduction', req.user.id, nextInstallment.id);
+      payment_method = ?, payment_reference = ?, recorded_by = ? WHERE id = ? AND is_paid = 0
+    `).run(method, paymentReference || null, req.user.id, nextInstallment.id);
+    if (paymentUpdate.changes !== 1) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({ error: 'This installment has already been recorded.' });
+    }
 
     const newRemaining = nextInstallment.ending_balance;
     const newStatus = newRemaining <= 0 ? 'completed' : 'disbursed';
@@ -471,17 +573,20 @@ router.post('/:id/repay', authenticateToken, authorizeRoles('accountant'), (req,
       loanId
     );
 
+    const incomeCategory =
+      loan.loan_type === 'interest_free_service_10' ? 'service_charge' : 'loan_interest';
     db.prepare(`
       INSERT INTO financial_ledger (entry_type, category, amount, description, recorded_by)
-      VALUES ('income', 'loan_interest', ?, ?, ?)
+      VALUES ('income', ?, ?, ?, ?)
     `).run(
+      incomeCategory,
       nextInstallment.interest_amount,
       `Loan ${loan.loan_code} installment #${nextInstallment.installment_no}`,
       req.user.id
     );
 
-    db.exec('COMMIT');
     logAudit(req.user.id, 'LOAN_REPAYMENT', 'loans', loanId, `Installment #${nextInstallment.installment_no}`);
+    db.exec('COMMIT');
     res.json({
       message: `Installment #${nextInstallment.installment_no} recorded.`,
       remaining_balance: newRemaining,

@@ -11,12 +11,32 @@ router.get('/', authenticateToken, (req, res) => {
 
 router.put('/', authenticateToken, authorizeRoles('admin'), (req, res) => {
   const updates = req.body;
-  const stmt = db.prepare('UPDATE system_settings SET setting_value = ? WHERE setting_key = ?');
+  for (const [key, value] of Object.entries(updates)) {
+    if (key.startsWith('enable_') && !['0', '1'].includes(String(value))) {
+      return res.status(400).json({ error: `${key} must be 1 (enabled) or 0 (disabled).` });
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(updates, 'min_monthly_salary')) {
+    const rawMinimumSalary = updates.min_monthly_salary;
+    const minimumSalary = Number(rawMinimumSalary);
+    if (
+      String(rawMinimumSalary).trim() === '' ||
+      !Number.isFinite(minimumSalary) ||
+      minimumSalary < 0
+    ) {
+      return res.status(400).json({ error: 'Minimum monthly salary must be a non-negative number.' });
+    }
+  }
+  const stmt = db.prepare(`
+    INSERT INTO system_settings (setting_key, setting_value)
+    VALUES (?, ?)
+    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
+  `);
 
   db.exec('BEGIN');
   try {
     for (const [key, value] of Object.entries(updates)) {
-      stmt.run(String(value), key);
+      stmt.run(key, String(value));
     }
     db.exec('COMMIT');
     logAudit(req.user.id, 'UPDATE_SETTINGS', 'system_settings', null, JSON.stringify(updates));

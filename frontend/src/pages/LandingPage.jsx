@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowDown,
   ArrowRight,
   ArrowUpRight,
   BadgeCheck,
   CalendarCheck,
-  Check,
+  CheckCircle,
+  ChevronLeft,
   ChevronRight,
   HandCoins,
   HeartHandshake,
@@ -15,16 +15,17 @@ import {
   Menu,
   MessageCircle,
   Phone,
+  Search,
   Share2,
   Scale,
   ShieldCheck,
   Sparkles,
   TrendingUp,
-  Users,
   Wallet,
   Workflow,
   X,
 } from 'lucide-react';
+import api from '../api/client';
 
 const navigation = [
   { label: 'Home', href: '#home' },
@@ -77,6 +78,85 @@ const services = [
   },
 ];
 
+const heroSlides = [
+  {
+    badge: 'SECURE PAYROLL SAVINGS',
+    headlineLead: 'Empowering ',
+    headlineAccent: 'Financial Growth',
+    headlineTail: ' for Mekdela Amba University Staff',
+    subtitle: 'Automated monthly payroll deductions earning 7% annual interest with complete passbook transparency.',
+    sources: [
+      '/images/birr.jpg',
+      '/images/hero-1.jpg',
+      'https://images.unsplash.com/photo-1526304640581-d334cdbbf45e?w=1920&q=85&auto=format&fit=crop',
+    ],
+    alt: 'Cash and savings representing cooperative financial security',
+  },
+  {
+    badge: 'AFFORDABLE CREDIT SOLUTIONS',
+    headlineLead: 'Medium-Term Loans Designed for ',
+    headlineAccent: 'Your Life Goals',
+    headlineTail: '',
+    subtitle: 'Borrow up to 6x your accumulated capital (up to 500,000 ETB) with flexible 15% declining balance or 10% interest-free service charge.',
+    sources: [
+      '/images/hero-4.jpg',
+      'https://images.unsplash.com/photo-1560518883-ce09059eeffa?w=1920&q=85&auto=format&fit=crop',
+    ],
+    alt: 'A welcoming home representing member investment support',
+  },
+  {
+    badge: 'MEMBER-OWNED COOPERATIVE',
+    headlineLead: 'Build Your Wealth with ',
+    headlineAccent: 'Shared Ownership & Annual Dividends',
+    headlineTail: '',
+    subtitle: 'Purchase cooperative shares at 100 ETB/share and receive proportional annual profit distributions.',
+    sources: [
+      '/images/hero-5.jpg',
+      'https://images.unsplash.com/photo-1529156069898-49953e39b3ac?w=1920&q=85&auto=format&fit=crop',
+    ],
+    alt: 'A happy community celebrating shared progress',
+  },
+  {
+    badge: 'TRANSPARENT GOVERNANCE',
+    headlineLead: '',
+    headlineAccent: 'Digital Integrity',
+    headlineTail: ' Across Six Dedicated Cooperative Roles',
+    subtitle: 'From Chairperson approvals to automated Auditor reconciliation checks—your funds are protected.',
+    sources: [
+      '/images/hero-3.jpg',
+      'https://images.unsplash.com/photo-1554224155-6726b3ff858f?w=1920&q=85&auto=format&fit=crop',
+    ],
+    alt: 'Financial documents and calculator representing careful audit work',
+  },
+];
+
+const galleryImages = [
+  {
+    title: 'Savings that grow together',
+    sources: [
+      '/images/birr.jpg',
+      'https://images.unsplash.com/photo-1526304640581-d334cdbbf45e?auto=format&fit=crop&w=900&q=80',
+    ],
+    alt: 'Cash savings set aside for the future',
+  },
+  {
+    title: 'A passbook for every step',
+    sources: [
+      '/images/hero-3.jpg',
+      'https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?auto=format&fit=crop&w=900&q=80',
+    ],
+    alt: 'A customer using digital financial services',
+  },
+  {
+    title: 'A stronger staff community',
+    sources: [
+      '/images/hero-2.jpg',
+      'https://images.unsplash.com/photo-1521737711867-e3b97375f902?auto=format&fit=crop&w=900&q=80',
+    ],
+    alt: 'Colleagues collaborating on shared goals',
+  },
+];
+
 const loanChecks = [
   {
     icon: CalendarCheck,
@@ -105,10 +185,268 @@ const values = ['Transparency', 'Self-reliance', 'Democratic governance', 'Digit
 const currentYear = new Date().getFullYear();
 const supportPhone = '0995015403';
 const supportEmail = 'kidistgetie876@gmail.com';
+const initialApplicationForm = {
+  full_name: '',
+  employee_id: '',
+  username: '',
+  password: '',
+  phone: '',
+  email: '',
+  department: '',
+  staff_category: 'academic',
+  employment_type: 'permanent',
+  monthly_salary: '',
+  bank_account: '',
+  beneficiary_name: '',
+  beneficiary_relation: '',
+};
+const modalInputClass = 'mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15';
+const hasControlCharacters = (value) => Array.from(value).some((character) => {
+  const characterCode = character.charCodeAt(0);
+  return characterCode < 32 || characterCode === 127;
+});
+const fallbackImage = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(`
+  <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800">
+    <defs>
+      <linearGradient id="bg" x1="0" x2="1" y1="0" y2="1">
+        <stop offset="0" stop-color="#1e3a8a"/>
+        <stop offset="1" stop-color="#0f766e"/>
+      </linearGradient>
+    </defs>
+    <rect width="1200" height="800" fill="url(#bg)"/>
+    <circle cx="950" cy="170" r="220" fill="#6ee7b7" opacity=".18"/>
+    <circle cx="230" cy="690" r="260" fill="#bfdbfe" opacity=".14"/>
+    <rect x="390" y="240" width="420" height="320" rx="36" fill="#ffffff" opacity=".12" stroke="#ffffff" stroke-opacity=".5" stroke-width="8"/>
+    <path d="M470 470l100-95 75 55 95-115" fill="none" stroke="#a7f3d0" stroke-linecap="round" stroke-linejoin="round" stroke-width="22"/>
+    <circle cx="740" cy="315" r="20" fill="#a7f3d0"/>
+    <text x="600" y="625" text-anchor="middle" fill="#ffffff" font-family="Arial,sans-serif" font-size="44" font-weight="700">MAU SACCO</text>
+    <text x="600" y="675" text-anchor="middle" fill="#dbeafe" font-family="Arial,sans-serif" font-size="22">Growing together</text>
+  </svg>
+`)}`;
+
+function SafeImage({ sources, alt, className, loading = 'lazy' }) {
+  const [sourceIndex, setSourceIndex] = useState(0);
+  const source = sources[sourceIndex] || fallbackImage;
+
+  return (
+    <img
+      src={source}
+      alt={alt}
+      loading={loading}
+      className={className}
+      onError={() => setSourceIndex((index) => Math.min(index + 1, sources.length))}
+    />
+  );
+}
 
 export default function LandingPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [formMessage, setFormMessage] = useState('');
+  const [applicationModalOpen, setApplicationModalOpen] = useState(false);
+  const [applicationForm, setApplicationForm] = useState(initialApplicationForm);
+  const [applicationPhotos, setApplicationPhotos] = useState({ front: '', back: '' });
+  const [applicationPhotoLoading, setApplicationPhotoLoading] = useState({ front: false, back: false });
+  const [applicationStep, setApplicationStep] = useState(1);
+  const [applicationResult, setApplicationResult] = useState(null);
+  const [applicationError, setApplicationError] = useState('');
+  const [applicationSubmitting, setApplicationSubmitting] = useState(false);
+  const applicationFormRef = useRef(null);
+  const [statusModalOpen, setStatusModalOpen] = useState(false);
+  const [statusQuery, setStatusQuery] = useState('');
+  const [statusResult, setStatusResult] = useState(null);
+  const [statusError, setStatusError] = useState('');
+  const [statusLoading, setStatusLoading] = useState(false);
+  const [activeSlide, setActiveSlide] = useState(0);
+  const [carouselTimerReset, setCarouselTimerReset] = useState(0);
+  const slideCount = heroSlides.length;
+  const requiredApplicationFields = [
+    applicationForm.full_name,
+    applicationForm.employee_id,
+    applicationForm.phone,
+    applicationForm.department,
+    applicationForm.monthly_salary,
+    applicationForm.username,
+    applicationForm.password,
+  ];
+  const normalizedApplicantPhone = applicationForm.phone.trim().replace(/[\s().-]/g, '');
+  const canContinueApplication =
+    requiredApplicationFields.every((value) => value.trim()) &&
+    Number.isFinite(Number(applicationForm.monthly_salary)) &&
+    Number(applicationForm.monthly_salary) >= 0 &&
+    applicationForm.employee_id.trim().length <= 64 &&
+    !hasControlCharacters(applicationForm.employee_id) &&
+    /^(?:0|\+?251)[79]\d{8}$/.test(normalizedApplicantPhone);
+  const canSubmitApplication =
+    canContinueApplication &&
+    Boolean(applicationPhotos.front) &&
+    Boolean(applicationPhotos.back) &&
+    !applicationPhotoLoading.front &&
+    !applicationPhotoLoading.back &&
+    !applicationSubmitting;
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setActiveSlide((current) => (current + 1) % slideCount);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [carouselTimerReset, slideCount]);
+
+  const moveSlide = (offset) => {
+    setActiveSlide((current) => (current + offset + slideCount) % slideCount);
+    setCarouselTimerReset((current) => current + 1);
+  };
+
+  const selectSlide = (index) => {
+    setActiveSlide(index);
+    setCarouselTimerReset((current) => current + 1);
+  };
+
+  const openApplicationModal = () => {
+    setApplicationForm(initialApplicationForm);
+    setApplicationPhotos({ front: '', back: '' });
+    setApplicationPhotoLoading({ front: false, back: false });
+    setApplicationStep(1);
+    setApplicationResult(null);
+    setApplicationError('');
+    setApplicationModalOpen(true);
+    setStatusModalOpen(false);
+  };
+
+  const openStatusModal = () => {
+    setStatusQuery('');
+    setStatusResult(null);
+    setStatusError('');
+    setStatusModalOpen(true);
+    setApplicationModalOpen(false);
+  };
+
+  const closeApplicationModal = () => {
+    setApplicationModalOpen(false);
+  };
+
+  const handleIdPhotoChange = (event, side) => {
+    const file = event.target.files?.[0];
+    setApplicationPhotos((photos) => ({ ...photos, [side]: '' }));
+    setApplicationError('');
+    if (!file) {
+      setApplicationPhotoLoading((loading) => ({ ...loading, [side]: false }));
+      return;
+    }
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
+      setApplicationPhotoLoading((loading) => ({ ...loading, [side]: false }));
+      setApplicationError('Choose a JPEG, PNG, or WebP image no larger than 5 MB.');
+      event.target.value = '';
+      return;
+    }
+    setApplicationPhotoLoading((loading) => ({ ...loading, [side]: true }));
+    const reader = new FileReader();
+    reader.onload = () => {
+      setApplicationPhotoLoading((loading) => ({ ...loading, [side]: false }));
+      if (typeof reader.result !== 'string') {
+        setApplicationError('The selected ID card image could not be read.');
+        event.target.value = '';
+        return;
+      }
+      setApplicationPhotos((photos) => ({ ...photos, [side]: reader.result }));
+      setApplicationError('');
+    };
+    reader.onerror = () => {
+      setApplicationPhotoLoading((loading) => ({ ...loading, [side]: false }));
+      setApplicationError('The selected ID card image could not be read.');
+      event.target.value = '';
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleApplicationNext = () => {
+    setApplicationError('');
+    if (!applicationFormRef.current?.reportValidity()) return;
+    const requiredFields = [
+      applicationForm.full_name,
+      applicationForm.employee_id,
+      applicationForm.phone,
+      applicationForm.department,
+      applicationForm.monthly_salary,
+      applicationForm.username,
+      applicationForm.password,
+    ];
+    if (requiredFields.some((value) => !value.trim())) {
+      setApplicationError('Complete all required fields before continuing.');
+      return;
+    }
+    const normalizedPhone = applicationForm.phone.trim().replace(/[\s().-]/g, '');
+    if (!/^(?:0|\+?251)[79]\d{8}$/.test(normalizedPhone)) {
+      setApplicationError('Enter a valid Ethiopian mobile phone number, such as 0912345678 or +251912345678.');
+      return;
+    }
+    setApplicationStep(2);
+  };
+
+  const handleIdentityFieldChange = (field, value) => {
+    setApplicationForm((form) => ({ ...form, [field]: value }));
+    setApplicationError('');
+  };
+
+  const handleApplicationSubmit = async (event) => {
+    event.preventDefault();
+    if (applicationStep === 1) {
+      handleApplicationNext();
+      return;
+    }
+    if (!applicationPhotos.front || !applicationPhotos.back) {
+      setApplicationError('Upload both the front and back of your MAU staff ID card.');
+      return;
+    }
+    if (!canContinueApplication) {
+      setApplicationError('Return to step 1 and complete all required fields with valid details.');
+      setApplicationStep(1);
+      return;
+    }
+    setApplicationSubmitting(true);
+    setApplicationError('');
+    setApplicationResult(null);
+    try {
+      const response = await api.post('/members/apply', {
+        ...applicationForm,
+        monthly_salary: Number(applicationForm.monthly_salary),
+        id_card_photo: applicationPhotos.front,
+        back_id_photo: applicationPhotos.back,
+      });
+      setApplicationResult(response.data);
+    } catch (err) {
+      const responseData = err.response?.data;
+      const backendMessage = typeof responseData === 'string'
+        ? responseData
+        : responseData?.error || responseData?.message;
+      setApplicationError(
+        (typeof backendMessage === 'string' && backendMessage) ||
+          err.message ||
+          'Unable to submit your application. Please try again.'
+      );
+    } finally {
+      setApplicationSubmitting(false);
+    }
+  };
+
+  const handleStatusCheck = async (event) => {
+    event.preventDefault();
+    const query = statusQuery.trim();
+    if (!query) {
+      setStatusError('Enter your employee ID, phone number, or member code.');
+      return;
+    }
+    setStatusLoading(true);
+    setStatusError('');
+    setStatusResult(null);
+    try {
+      const response = await api.get('/members/application-status', { params: { q: query } });
+      setStatusResult(response.data);
+    } catch (error) {
+      setStatusError(error.response?.data?.error || 'Unable to check application status. Please try again.');
+    } finally {
+      setStatusLoading(false);
+    }
+  };
 
   const handleContactSubmit = (event) => {
     event.preventDefault();
@@ -123,38 +461,41 @@ export default function LandingPage() {
 
   return (
     <div className="min-h-screen bg-white font-sans text-slate-800">
-      <header className="absolute inset-x-0 top-0 z-30">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-5 sm:px-8 lg:px-10">
+      <header className="sticky top-0 z-50 w-full border-b border-blue-800/80 bg-blue-900 text-white shadow-md">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-8 lg:px-10">
           <a href="#home" className="flex items-center gap-3" aria-label="MAU SACCO home">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/10 text-emerald-300 ring-1 ring-white/20 backdrop-blur">
+            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/10 text-teal-300 ring-1 ring-white/25">
               <Landmark size={23} strokeWidth={1.8} />
             </span>
             <span>
               <span className="block text-base font-extrabold tracking-[0.12em] text-white">MAU SACCO</span>
-              <span className="block text-[10px] font-medium tracking-[0.16em] text-blue-100/80">GROWING TOGETHER</span>
+              <span className="block text-[10px] font-semibold tracking-[0.16em] text-teal-200">GROWING TOGETHER</span>
             </span>
           </a>
 
           <nav className="hidden items-center gap-8 lg:flex" aria-label="Main navigation">
             {navigation.map((item) => (
-              <a key={item.label} href={item.href} className="text-sm font-medium text-blue-50/90 transition hover:text-emerald-300">
+              <a key={item.label} href={item.href} className="cursor-pointer text-sm font-semibold text-white transition-colors hover:text-teal-300">
                 {item.label}
               </a>
             ))}
           </nav>
 
           <div className="hidden items-center gap-3 lg:flex">
-            <a href="/login" className="rounded-full px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-white/10">
+            <a href="/login" className="rounded-lg border border-white/40 px-3.5 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-white/10">
               Staff Portal Login
             </a>
-            <a href="#contact" className="rounded-full bg-emerald-400 px-5 py-2.5 text-sm font-bold text-blue-950 shadow-lg shadow-emerald-950/20 transition hover:bg-emerald-300">
+            <button type="button" onClick={openStatusModal} className="rounded-lg border border-white/40 px-3.5 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-white/10">
+              Track Status
+            </button>
+            <button type="button" onClick={openApplicationModal} className="rounded-lg bg-teal-500 px-4 py-1.5 text-sm font-bold text-slate-950 shadow-md transition-colors hover:bg-teal-400">
               Join SACCO <ArrowUpRight className="ml-1 inline" size={16} />
-            </a>
+            </button>
           </div>
 
           <button
             type="button"
-            className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/20 text-white lg:hidden"
+            className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/30 text-white transition-colors hover:bg-white/10 lg:hidden"
             aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen((open) => !open)}
@@ -164,95 +505,163 @@ export default function LandingPage() {
         </div>
 
         {menuOpen && (
-          <nav className="mx-4 rounded-2xl border border-white/10 bg-blue-950/95 p-4 shadow-xl backdrop-blur lg:hidden" aria-label="Mobile navigation">
+          <nav className="mx-4 mb-3 rounded-2xl border border-white/10 bg-blue-950/95 p-4 shadow-xl backdrop-blur lg:hidden" aria-label="Mobile navigation">
             {navigation.map((item) => (
               <a
                 key={item.label}
                 href={item.href}
                 onClick={() => setMenuOpen(false)}
-                className="block rounded-lg px-3 py-3 text-sm font-medium text-blue-50 hover:bg-white/10"
+                className="block rounded-lg px-3 py-3 text-sm font-semibold text-white transition-colors hover:bg-white/10 hover:text-teal-300"
               >
                 {item.label}
               </a>
             ))}
             <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/10 pt-3">
-              <a href="/login" className="rounded-full border border-white/20 px-3 py-2.5 text-center text-sm font-semibold text-white">Staff Portal Login</a>
-              <a href="#contact" onClick={() => setMenuOpen(false)} className="rounded-full bg-emerald-400 px-3 py-2.5 text-center text-sm font-bold text-blue-950">Join SACCO</a>
+              <a href="/login" className="col-span-2 rounded-lg border border-white/40 px-3 py-2.5 text-center text-sm font-semibold text-white transition-colors hover:bg-white/10">Staff Portal Login</a>
+              <button type="button" onClick={() => { setMenuOpen(false); openStatusModal(); }} className="rounded-lg border border-white/40 px-2 py-2.5 text-center text-xs font-semibold text-white transition-colors hover:bg-white/10">Track Status</button>
+              <button type="button" onClick={() => { setMenuOpen(false); openApplicationModal(); }} className="rounded-lg bg-teal-500 px-2 py-2.5 text-center text-xs font-bold text-slate-950 transition-colors hover:bg-teal-400">Join SACCO</button>
             </div>
           </nav>
         )}
       </header>
 
       <main>
-        <section id="home" className="relative isolate min-h-[760px] overflow-hidden bg-blue-950">
-          <div className="absolute inset-0 -z-20 bg-[url('https://images.unsplash.com/photo-1521737711867-e3b97375f902?auto=format&fit=crop&w=2200&q=85')] bg-cover bg-center" />
-          <div className="absolute inset-0 -z-10 bg-gradient-to-r from-blue-950 via-blue-950/95 to-blue-950/60" />
-          <div className="absolute -right-36 top-28 -z-10 h-96 w-96 rounded-full bg-emerald-400/10 blur-3xl" />
-
-          <div className="mx-auto grid min-h-[760px] max-w-7xl items-center gap-14 px-5 pb-20 pt-32 sm:px-8 lg:grid-cols-[1.05fr_0.95fr] lg:px-10 lg:pb-24 lg:pt-36">
-            <div className="max-w-2xl">
-              <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-emerald-300/25 bg-white/5 px-4 py-2 text-xs font-semibold tracking-wide text-emerald-200 backdrop-blur">
-                <Sparkles size={15} /> A stronger future, built together
-              </div>
-              <h1 className="text-4xl font-semibold leading-[1.12] tracking-tight text-white sm:text-5xl lg:text-6xl">
-                Mekdela Amba University <span className="text-emerald-300">Staff Saving &amp; Credit Cooperative Society</span>
-              </h1>
-              <p className="mt-6 max-w-xl text-base leading-7 text-blue-100/80 sm:text-lg sm:leading-8">
-                Secure digital passbooks, monthly payroll deduction batches, medium-term loans, and transparent audit trails—all in one cooperative system for MAU staff.
-              </p>
-              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-                <a href="/login" className="inline-flex items-center justify-center gap-2 rounded-full bg-emerald-400 px-7 py-3.5 text-sm font-bold text-blue-950 shadow-xl shadow-emerald-950/30 transition hover:-translate-y-0.5 hover:bg-emerald-300">
-                  Access Portal <ArrowRight size={17} />
-                </a>
-                <a href="#about" className="inline-flex items-center justify-center gap-2 rounded-full border border-white/25 bg-white/5 px-7 py-3.5 text-sm font-semibold text-white backdrop-blur transition hover:bg-white/10">
-                  Learn More <ChevronRight size={17} />
-                </a>
-              </div>
-              <div className="mt-10 flex flex-wrap items-center gap-x-7 gap-y-3 text-xs font-medium text-blue-100/80">
-                <span className="inline-flex items-center gap-2"><ShieldCheck size={16} className="text-emerald-300" /> Member-focused support</span>
-                <span className="inline-flex items-center gap-2"><Check size={16} className="text-emerald-300" /> Transparent terms</span>
-              </div>
-            </div>
-
-            <div className="relative mx-auto w-full max-w-[500px]">
-              <div className="absolute -right-4 -top-5 h-24 w-24 rounded-full border border-emerald-200/20" />
-              <div className="absolute -bottom-5 -left-5 h-24 w-24 rounded-full border border-emerald-200/20" />
-              <div className="relative overflow-hidden rounded-[2rem] border border-white/20 bg-white/10 p-2 shadow-2xl shadow-black/30 backdrop-blur-sm">
-                <img
-                  src="https://images.unsplash.com/photo-1521737711867-e3b97375f902?auto=format&fit=crop&w=1100&q=85"
-                  alt="Colleagues working together around a table"
-                  className="h-[390px] w-full rounded-[1.5rem] object-cover sm:h-[440px]"
+        <section id="home" className="relative isolate min-h-[calc(100vh-68px)] overflow-hidden bg-blue-950">
+          <div className="absolute inset-0">
+            {heroSlides.map((slide, index) => (
+              <div
+                key={slide.badge}
+                className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${
+                  index === activeSlide ? 'opacity-100' : 'pointer-events-none opacity-0'
+                }`}
+                aria-hidden="true"
+              >
+                <SafeImage
+                  sources={slide.sources}
+                  alt=""
+                  loading={index === activeSlide ? 'eager' : 'lazy'}
+                  className={`h-full w-full object-cover brightness-105 contrast-105 saturate-110 ${
+                    index === activeSlide ? 'animate-ken-burns' : ''
+                  }`}
                 />
-                <div className="absolute inset-x-5 bottom-5 rounded-2xl border border-white/30 bg-white/90 p-5 shadow-lg backdrop-blur-md sm:inset-x-7 sm:bottom-7">
-                  <div className="flex items-center justify-between gap-4">
-                    <div>
-                      <p className="text-xs font-semibold uppercase tracking-[0.15em] text-emerald-800">Together, we grow</p>
-                      <p className="mt-1 text-lg font-bold text-blue-950">Your savings. Your future.</p>
-                    </div>
-                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-800"><TrendingUp size={23} /></span>
+              </div>
+            ))}
+            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-slate-950/30" />
+          </div>
+
+          <div className="relative z-10 mx-auto flex min-h-[calc(100vh-68px)] max-w-7xl flex-col justify-center px-5 pb-16 pt-20 sm:px-8 sm:pb-20 sm:pt-28 lg:px-10">
+            <div className="relative min-h-[350px] sm:min-h-[340px] lg:min-h-[290px]">
+              {heroSlides.map((slide, index) => (
+                <div
+                  key={slide.badge}
+                  aria-hidden={index !== activeSlide}
+                  className={`pointer-events-none absolute inset-0 flex items-center px-6 transition-opacity duration-700 ease-in-out sm:px-12 ${
+                    index === activeSlide ? 'opacity-100' : 'opacity-0'
+                  }`}
+                >
+                  <div className={`max-w-3xl rounded-3xl border border-white/20 bg-slate-950/40 p-4 shadow-2xl backdrop-blur-md sm:p-10 ${index === activeSlide ? 'animate-fadeInUp' : ''}`}>
+                    <span className="mb-6 inline-flex items-center gap-2 rounded-full border border-emerald-200/30 bg-white/10 px-4 py-2 text-[10px] font-bold tracking-[0.18em] text-emerald-100 shadow-lg shadow-blue-950/20 backdrop-blur-md sm:text-xs">
+                      <Sparkles size={14} aria-hidden="true" />
+                      {slide.badge}
+                    </span>
+                    <h1 className="text-2xl font-extrabold leading-[1.12] tracking-tight text-white drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)] sm:text-5xl lg:text-6xl xl:text-7xl">
+                      {slide.headlineLead}
+                      <span className="font-extrabold text-teal-400">{slide.headlineAccent}</span>
+                      {slide.headlineTail}
+                    </h1>
+                    <p className="mt-5 max-w-3xl text-sm leading-6 text-white/95 drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)] sm:text-lg sm:leading-8">
+                      {slide.subtitle}
+                    </p>
                   </div>
                 </div>
-              </div>
-              <div className="absolute -left-8 top-12 hidden items-center gap-3 rounded-2xl border border-white/40 bg-white px-4 py-3 shadow-xl sm:flex">
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-800"><Users size={20} /></span>
-                <span><span className="block text-xs text-slate-500">A community that</span><span className="block text-sm font-bold text-slate-900">moves forward together</span></span>
-              </div>
+              ))}
+            </div>
+
+            <div className="mt-4 flex flex-col gap-3 px-8 sm:mt-8 sm:flex-row sm:px-12">
+              <a
+                href="/login"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-emerald-400 px-4 py-2.5 text-center text-xs font-bold text-blue-950 shadow-xl shadow-emerald-950/30 ring-1 ring-white/20 backdrop-blur-md transition hover:-translate-y-0.5 hover:bg-emerald-300 sm:min-h-12 sm:px-7 sm:py-3.5 sm:text-sm"
+              >
+                Access Staff Portal <ArrowRight size={17} />
+              </a>
+              <button
+                type="button"
+                onClick={openApplicationModal}
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-white/30 bg-white/10 px-4 py-2.5 text-center text-xs font-semibold text-white shadow-xl shadow-blue-950/20 backdrop-blur-md transition hover:-translate-y-0.5 hover:bg-white/20 sm:min-h-12 sm:px-7 sm:py-3.5 sm:text-sm"
+              >
+                Apply for Membership / Join SACCO <ArrowUpRight size={17} />
+              </button>
+              <button
+                type="button"
+                onClick={openStatusModal}
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-emerald-200/50 bg-emerald-950/25 px-4 py-2.5 text-center text-xs font-semibold text-white shadow-xl shadow-blue-950/20 backdrop-blur-md transition hover:-translate-y-0.5 hover:bg-emerald-900/40 sm:min-h-12 sm:px-7 sm:py-3.5 sm:text-sm"
+              >
+                Track Status <Search size={16} />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-2 px-2 sm:mt-9 sm:flex sm:flex-wrap sm:gap-3 sm:px-12" aria-label="MAU SACCO financial highlights">
+              {[
+                { icon: Wallet, label: '7% Saving Interest' },
+                { icon: HandCoins, label: 'Up to 500K ETB Loan' },
+                { icon: CalendarCheck, label: '1–60 Months Repayment' },
+                { icon: BadgeCheck, label: '100 ETB Share Price' },
+              ].map(({ icon: Icon, label }) => (
+                <span
+                  key={label}
+                  className="inline-flex min-h-10 items-center justify-center gap-1 rounded-2xl border border-white/20 bg-white/10 px-2 py-2 text-center text-[9px] font-semibold text-white shadow-lg shadow-blue-950/20 backdrop-blur-md sm:min-h-11 sm:gap-2 sm:px-4 sm:text-xs"
+                >
+                  <Icon size={14} className="shrink-0 text-emerald-200 sm:h-4 sm:w-4" aria-hidden="true" />
+                  {label}
+                </span>
+              ))}
             </div>
           </div>
-          <a href="#services" aria-label="Scroll to services" className="absolute bottom-6 left-1/2 hidden -translate-x-1/2 text-white/60 transition hover:text-white sm:block"><ArrowDown size={20} /></a>
+
+          <button
+            type="button"
+            aria-label="Previous hero slide"
+            onClick={() => moveSlide(-1)}
+            className="absolute left-1 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/30 bg-blue-950/35 text-white shadow-lg backdrop-blur-md transition hover:bg-white/20 sm:left-5 sm:h-12 sm:w-12"
+          >
+            <ChevronLeft size={22} />
+          </button>
+          <button
+            type="button"
+            aria-label="Next hero slide"
+            onClick={() => moveSlide(1)}
+            className="absolute right-1 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/30 bg-blue-950/35 text-white shadow-lg backdrop-blur-md transition hover:bg-white/20 sm:right-5 sm:h-12 sm:w-12"
+          >
+            <ChevronRight size={22} />
+          </button>
+
+          <div className="absolute inset-x-0 bottom-5 z-20 flex justify-center gap-2" aria-label="Choose hero slide">
+            {heroSlides.map((slide, index) => (
+              <button
+                key={slide.badge}
+                type="button"
+                aria-label={`Show slide ${index + 1}: ${slide.badge}`}
+                aria-current={index === activeSlide ? 'true' : undefined}
+                onClick={() => selectSlide(index)}
+                className={`h-2.5 rounded-full border border-white/30 shadow transition-all duration-300 ${
+                  index === activeSlide ? 'w-8 bg-emerald-300' : 'w-2.5 bg-white/60 hover:bg-white'
+                }`}
+              />
+            ))}
+          </div>
         </section>
 
         <section className="relative z-10 mx-auto -mt-1 max-w-7xl px-5 sm:px-8 lg:px-10">
           <div className="grid gap-4 rounded-3xl border border-slate-100 bg-white p-6 shadow-[0_20px_60px_-35px_rgba(15,23,42,0.28)] sm:grid-cols-3 sm:p-8">
-            <div className="flex items-center gap-4 sm:border-r sm:border-slate-100">
+            <div className="animate-fadeInUp flex items-center gap-4 sm:border-r sm:border-slate-100">
               <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-800"><Wallet size={22} /></span>
               <div><p className="text-2xl font-bold text-blue-950">7%</p><p className="text-sm text-slate-500">Annual savings interest</p></div>
             </div>
-            <div className="flex items-center gap-4 sm:justify-center sm:border-r sm:border-slate-100">
+            <div className="animate-fadeInUp flex items-center gap-4 sm:justify-center sm:border-r sm:border-slate-100" style={{ animationDelay: '100ms' }}>
               <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-800"><HandCoins size={22} /></span>
               <div><p className="text-2xl font-bold text-blue-950">Up to 500K ETB</p><p className="text-sm text-slate-500">Loan cap · up to 6× own capital</p></div>
             </div>
-            <div className="flex items-center gap-4 sm:justify-end">
+            <div className="animate-fadeInUp flex items-center gap-4 sm:justify-end" style={{ animationDelay: '200ms' }}>
               <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-amber-700"><ShieldCheck size={22} /></span>
               <div><p className="text-2xl font-bold text-blue-950">1–60 months</p><p className="text-sm text-slate-500">Loan term range in current settings</p></div>
             </div>
@@ -266,11 +675,36 @@ export default function LandingPage() {
               <h2 className="mt-4 text-3xl font-semibold tracking-tight text-blue-950 sm:text-4xl">The tools members use to save, borrow, and stay informed</h2>
               <p className="mt-4 text-base leading-7 text-slate-600">Services represented in the MAU SACCO management system, from passbook transactions to payroll batches and exit settlement.</p>
             </div>
+            <div className="mb-8 grid gap-4 sm:grid-cols-3">
+              {galleryImages.map((image, index) => (
+                <article
+                  key={image.title}
+                  className="group relative isolate h-44 overflow-hidden rounded-2xl bg-blue-950 shadow-lg sm:h-52"
+                >
+                  <SafeImage
+                    sources={image.sources}
+                    alt={image.alt}
+                    className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/50 via-transparent to-transparent" />
+                  <h3
+                    className="animate-fadeInUp absolute inset-x-4 bottom-4 text-sm font-bold text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)] sm:text-base"
+                    style={{ animationDelay: `${index * 100}ms` }}
+                  >
+                    {image.title}
+                  </h3>
+                </article>
+              ))}
+            </div>
             <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
               {services.map((service) => {
                 const Icon = service.icon;
                 return (
-                  <article key={service.number} className="group rounded-3xl border border-slate-200/80 bg-white p-7 transition duration-300 hover:-translate-y-1 hover:border-emerald-200 hover:shadow-xl hover:shadow-blue-950/5">
+                  <article
+                    key={service.number}
+                    className="group animate-fadeInUp rounded-3xl border border-slate-200/80 bg-white p-7 transition-all duration-300 hover:-translate-y-2 hover:border-emerald-300 hover:shadow-2xl hover:shadow-emerald-900/10 hover:ring-1 hover:ring-emerald-300/60"
+                    style={{ animationDelay: `${Number(service.number) * 90}ms` }}
+                  >
                     <div className="flex items-start justify-between">
                       <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-800 transition group-hover:bg-emerald-100 group-hover:text-emerald-800"><Icon size={22} strokeWidth={1.8} /></span>
                       <span className="text-xs font-bold tracking-widest text-slate-300">{service.number}</span>
@@ -293,8 +727,15 @@ export default function LandingPage() {
           <div className="mx-auto grid max-w-7xl items-center gap-14 lg:grid-cols-2">
             <div className="relative">
               <div className="absolute -left-4 -top-4 h-24 w-24 rounded-tl-[2rem] border-l-2 border-t-2 border-emerald-300" />
-              <img src="https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=1200&q=85" alt="A community sharing ideas together outdoors" className="relative h-[360px] w-full rounded-[2rem] object-cover shadow-xl sm:h-[440px]" />
-              <div className="absolute -bottom-6 right-4 max-w-[250px] rounded-2xl bg-blue-950 p-5 text-white shadow-xl sm:-right-5">
+              <SafeImage
+                sources={[
+                  '/images/hero-5.jpg',
+                  'https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=1200&q=85',
+                ]}
+                alt="A community sharing ideas together outdoors"
+                className="relative h-[360px] w-full rounded-[2rem] object-cover shadow-xl sm:h-[440px]"
+              />
+              <div className="animate-floatDelayed absolute -bottom-6 right-4 max-w-[250px] rounded-2xl bg-blue-950 p-5 text-white shadow-xl sm:-right-5">
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-300">Since 2011 E.C.</p>
                 <p className="mt-2 text-sm leading-6 text-blue-50/90">Rooted in the MAU community at Tulu Awuliya.</p>
               </div>
@@ -306,11 +747,11 @@ export default function LandingPage() {
                 Established in 2011 E.C. at Tulu Awuliya, Mekdela Amba University Employees SACCO serves the university’s academic and administrative staff, including permanent and contract employees.
               </p>
               <div className="mt-8 grid gap-5 sm:grid-cols-2">
-                <div className="rounded-2xl bg-slate-50 p-5">
+                <div className="animate-fadeInUp rounded-2xl border border-emerald-100 bg-slate-50 p-5 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl hover:shadow-emerald-900/10">
                   <h3 className="font-bold text-blue-950">Our mission</h3>
                   <p className="mt-2 text-sm leading-6 text-slate-600">To support members through cooperative savings, responsible credit, and shared financial participation.</p>
                 </div>
-                <div className="rounded-2xl bg-slate-50 p-5">
+                <div className="animate-fadeInUp rounded-2xl border border-emerald-100 bg-slate-50 p-5 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl hover:shadow-emerald-900/10" style={{ animationDelay: '120ms' }}>
                   <h3 className="font-bold text-blue-950">Our vision</h3>
                   <p className="mt-2 text-sm leading-6 text-slate-600">A transparent, self-reliant staff cooperative supported by accountable governance and efficient digital services.</p>
                 </div>
@@ -341,10 +782,14 @@ export default function LandingPage() {
                 <a href="/login" className="mt-7 inline-flex items-center gap-2 text-sm font-bold text-emerald-300 transition hover:text-emerald-200">Access the staff portal <ArrowRight size={17} /></a>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
-                {loanChecks.map((check) => {
+                {loanChecks.map((check, index) => {
                   const Icon = check.icon;
                   return (
-                    <article key={check.title} className="rounded-2xl border border-white/10 bg-white/[0.06] p-6 transition hover:border-emerald-300/30 hover:bg-white/[0.09]">
+                    <article
+                      key={check.title}
+                      className="animate-fadeInUp rounded-2xl border border-white/10 bg-white/[0.06] p-6 transition-all duration-300 hover:-translate-y-2 hover:border-emerald-300/70 hover:bg-white/[0.09] hover:shadow-2xl hover:shadow-emerald-400/10"
+                      style={{ animationDelay: `${index * 100}ms` }}
+                    >
                       <Icon size={23} className="text-emerald-300" strokeWidth={1.8} />
                       <h3 className="mt-5 font-bold text-white">{check.title}</h3>
                       <p className="mt-2 text-sm leading-6 text-blue-100/70">{check.description}</p>
@@ -428,6 +873,229 @@ export default function LandingPage() {
           </div>
         </div>
       </footer>
+
+      {applicationModalOpen && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-sm sm:p-6">
+          <div role="dialog" aria-modal="true" aria-labelledby="membership-application-title" className="max-h-[94vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-7">
+            <div className="mb-5 flex items-start justify-between border-b border-slate-200 pb-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">Mekdela Amba University</p>
+                <h2 id="membership-application-title" className="mt-1 text-xl font-bold text-blue-950 sm:text-2xl">MAU Staff Membership Application</h2>
+                <p className="mt-1 text-sm text-slate-500">Submit your staff details for Chairperson verification.</p>
+              </div>
+              <button type="button" aria-label="Close membership application" onClick={closeApplicationModal} className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700">
+                <X size={20} />
+              </button>
+            </div>
+
+            {applicationResult ? (
+              <div role="status" aria-live="polite" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-center">
+                <CheckCircle size={42} className="mx-auto text-emerald-700" />
+                <h3 className="mt-3 text-xl font-bold text-emerald-950">Application submitted</h3>
+                <p className="mt-2 text-sm text-emerald-900">{applicationResult.message}</p>
+                <div className="mx-auto mt-5 grid max-w-md gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl bg-white p-4">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Member code</p>
+                    <p className="mt-1 text-lg font-bold text-blue-950">{applicationResult.member_code}</p>
+                  </div>
+                  <div className="rounded-xl bg-white p-4">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Employee ID</p>
+                    <p className="mt-1 text-lg font-bold text-blue-950">{applicationResult.employee_id}</p>
+                  </div>
+                </div>
+                <p className="mt-4 text-sm text-slate-600">Keep these details to track your application. Your account will be enabled after approval.</p>
+                <button type="button" onClick={openStatusModal} className="mt-5 inline-flex items-center gap-2 rounded-full bg-blue-950 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-blue-900">
+                  Track application <Search size={16} />
+                </button>
+              </div>
+            ) : (
+              <>
+                <ol className="mb-5 grid grid-cols-2 gap-3 text-xs font-semibold sm:text-sm" aria-label="Membership application steps">
+                  <li className={`rounded-lg px-3 py-2 ${applicationStep === 1 ? 'bg-blue-950 text-white' : 'bg-slate-100 text-slate-500'}`}>1. Staff details &amp; phone</li>
+                  <li className={`rounded-lg px-3 py-2 ${applicationStep === 2 ? 'bg-blue-950 text-white' : 'bg-slate-100 text-slate-500'}`}>2. Front &amp; back ID photos</li>
+                </ol>
+                <form ref={applicationFormRef} onSubmit={handleApplicationSubmit} className="space-y-4">
+                  {applicationStep === 1 ? (
+                    <>
+                      <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-5 text-amber-950">
+                        Your full name, employee ID, and phone number must exactly match the details printed on your MAU Staff ID Card.
+                      </p>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="text-xs font-semibold text-slate-700">Full name *
+                          <input required autoComplete="name" value={applicationForm.full_name} onChange={(event) => handleIdentityFieldChange('full_name', event.target.value)} className={modalInputClass} />
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">MAU employee ID *
+                          <input required maxLength={64} value={applicationForm.employee_id} onChange={(event) => handleIdentityFieldChange('employee_id', event.target.value)} className={modalInputClass} />
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">Phone number *
+                          <input required type="tel" autoComplete="tel" pattern="(?:\+?251|0)[79][0-9]{8}" title="Use an Ethiopian mobile number, for example 0912345678 or +251912345678." placeholder="0912345678" value={applicationForm.phone} onChange={(event) => handleIdentityFieldChange('phone', event.target.value)} className={modalInputClass} />
+                          <span className="mt-1 block font-normal text-slate-500">Use an Ethiopian mobile number, e.g. 0912345678 or +251912345678.</span>
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">Email address
+                          <input type="email" autoComplete="email" value={applicationForm.email} onChange={(event) => setApplicationForm({ ...applicationForm, email: event.target.value })} className={modalInputClass} />
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">Department *
+                          <input required value={applicationForm.department} onChange={(event) => setApplicationForm({ ...applicationForm, department: event.target.value })} className={modalInputClass} />
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">Monthly salary (ETB) *
+                          <input required type="number" min="0" step="0.01" value={applicationForm.monthly_salary} onChange={(event) => setApplicationForm({ ...applicationForm, monthly_salary: event.target.value })} className={modalInputClass} />
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">Staff category *
+                          <select required value={applicationForm.staff_category} onChange={(event) => setApplicationForm({ ...applicationForm, staff_category: event.target.value })} className={`${modalInputClass} bg-white`}>
+                            <option value="academic">Academic</option>
+                            <option value="admin">Administrative</option>
+                          </select>
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">Employment type *
+                          <select required value={applicationForm.employment_type} onChange={(event) => setApplicationForm({ ...applicationForm, employment_type: event.target.value })} className={`${modalInputClass} bg-white`}>
+                            <option value="permanent">Permanent</option>
+                            <option value="contract">Contract</option>
+                          </select>
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">Choose a username *
+                          <input required autoComplete="username" value={applicationForm.username} onChange={(event) => setApplicationForm({ ...applicationForm, username: event.target.value })} className={modalInputClass} />
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">Choose a password *
+                          <input required type="password" autoComplete="new-password" value={applicationForm.password} onChange={(event) => setApplicationForm({ ...applicationForm, password: event.target.value })} className={modalInputClass} />
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">Bank account
+                          <input value={applicationForm.bank_account} onChange={(event) => setApplicationForm({ ...applicationForm, bank_account: event.target.value })} className={modalInputClass} />
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">Beneficiary name
+                          <input value={applicationForm.beneficiary_name} onChange={(event) => setApplicationForm({ ...applicationForm, beneficiary_name: event.target.value })} className={modalInputClass} />
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700 sm:col-span-2">Beneficiary relation
+                          <input value={applicationForm.beneficiary_relation} onChange={(event) => setApplicationForm({ ...applicationForm, beneficiary_relation: event.target.value })} className={modalInputClass} />
+                        </label>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-5 text-amber-950">
+                        The Chairperson will review your ID photos against the staff details you submit.
+                        <div className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2">
+                          <p><strong>Full name:</strong> {applicationForm.full_name}</p>
+                          <p><strong>Employee ID:</strong> {applicationForm.employee_id}</p>
+                          <p><strong>Phone:</strong> {applicationForm.phone}</p>
+                          <p><strong>Department:</strong> {applicationForm.department}</p>
+                        </div>
+                      </div>
+                      <div className="grid gap-4 md:grid-cols-2">
+                        {[
+                          {
+                            side: 'front',
+                            title: '1. Front ID Photo (የፊት ገጽ)',
+                            description: 'Upload the front side showing your full name, employee ID, and department.',
+                          },
+                          {
+                            side: 'back',
+                            title: '2. Back ID Photo (የኋላ ገጽ)',
+                            description: 'Upload the back side showing institutional reminders and staff contact details.',
+                          },
+                        ].map(({ side, title, description }) => (
+                          <label key={side} className="block rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs font-semibold text-slate-700">
+                            <span className="block text-sm font-bold text-blue-950">{title}</span>
+                            <span className="mt-1 block min-h-10 font-normal leading-5 text-slate-600">{description}</span>
+                            <input
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp"
+                              aria-required="true"
+                              onChange={(event) => handleIdPhotoChange(event, side)}
+                              className="mt-3 block w-full text-xs file:mr-3 file:rounded-md file:border-0 file:bg-blue-100 file:px-3 file:py-1.5 file:font-semibold file:text-blue-950"
+                            />
+                            {applicationPhotoLoading[side] && <span className="mt-2 block text-blue-800">Reading image…</span>}
+                            {applicationPhotos[side] && (
+                              <img
+                                src={applicationPhotos[side]}
+                                alt={`${side === 'front' ? 'Front' : 'Back'} of MAU staff ID card preview`}
+                                className="mt-3 h-40 w-full rounded-lg border border-slate-200 bg-white object-contain"
+                              />
+                            )}
+                          </label>
+                        ))}
+                      </div>
+                      <p className="text-xs leading-5 text-slate-500">JPEG, PNG, or WebP images, up to 5 MB per side. Both images are required for verification.</p>
+                    </>
+                  )}
+                  {applicationError && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{applicationError}</p>}
+                  <div className="flex flex-wrap justify-between gap-2 border-t border-slate-200 pt-4">
+                    <div className="flex gap-2">
+                      {applicationStep === 2 && (
+                        <button type="button" onClick={() => { setApplicationStep(1); setApplicationError(''); }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Back</button>
+                      )}
+                      <button type="button" onClick={closeApplicationModal} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
+                    </div>
+                    {applicationStep === 1 ? (
+                      <button type="button" onClick={handleApplicationNext} disabled={!canContinueApplication} className="rounded-lg bg-blue-950 px-5 py-2 text-sm font-bold text-white transition hover:bg-blue-900 disabled:cursor-not-allowed disabled:opacity-50">Next</button>
+                    ) : (
+                      <button type="submit" disabled={!canSubmitApplication} className="rounded-lg bg-blue-950 px-5 py-2 text-sm font-bold text-white transition hover:bg-blue-900 disabled:cursor-not-allowed disabled:opacity-60">
+                        {applicationSubmitting ? 'Submitting…' : 'Submit Application'}
+                      </button>
+                    )}
+                  </div>
+                </form>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {statusModalOpen && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
+          <div role="dialog" aria-modal="true" aria-labelledby="application-status-title" className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl sm:p-7">
+            <div className="mb-5 flex items-start justify-between border-b border-slate-200 pb-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">MAU SACCO</p>
+                <h2 id="application-status-title" className="mt-1 text-xl font-bold text-blue-950">Track Application Status</h2>
+                <p className="mt-1 text-sm text-slate-500">Search with your employee ID, phone number, or member code.</p>
+              </div>
+              <button type="button" aria-label="Close status tracker" onClick={() => setStatusModalOpen(false)} className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700">
+                <X size={20} />
+              </button>
+            </div>
+            <form onSubmit={handleStatusCheck} className="flex gap-2">
+              <input required value={statusQuery} onChange={(event) => setStatusQuery(event.target.value)} placeholder="Employee ID, phone, or member code" className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15" />
+              <button type="submit" disabled={statusLoading} className="inline-flex items-center gap-2 rounded-lg bg-blue-950 px-4 py-2 text-sm font-bold text-white hover:bg-blue-900 disabled:opacity-60">
+                <Search size={16} /> {statusLoading ? 'Checking…' : 'Check'}
+              </button>
+            </form>
+            {statusError && <p role="alert" className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{statusError}</p>}
+            {statusResult && (
+              <div className={`mt-5 rounded-xl border p-4 ${
+                statusResult.status === 'active' ? 'border-emerald-200 bg-emerald-50' :
+                  statusResult.status === 'rejected' ? 'border-red-200 bg-red-50' : 'border-amber-200 bg-amber-50'
+              }`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-bold text-slate-900">{statusResult.full_name}</h3>
+                  <span className={`rounded-full px-3 py-1 text-xs font-bold ${
+                    statusResult.status === 'active' ? 'bg-emerald-200 text-emerald-900' :
+                      statusResult.status === 'rejected' ? 'bg-red-200 text-red-900' : 'bg-amber-200 text-amber-950'
+                  }`}>
+                    {statusResult.status === 'active' ? 'Approved / Active' : statusResult.status === 'rejected' ? 'Rejected' : statusResult.status === 'pending' ? 'Pending' : statusResult.status}
+                  </span>
+                </div>
+                <p className="mt-2 text-sm text-slate-700">Employee ID: <strong>{statusResult.employee_id || '—'}</strong></p>
+                <p className="text-sm text-slate-700">Member code: <strong>{statusResult.member_code}</strong></p>
+                <p className="text-sm text-slate-700">Department: {statusResult.department}</p>
+                {statusResult.status === 'pending' && <p className="mt-3 text-sm text-amber-900">Your application is awaiting Chairperson review. You can log in once it has been approved.</p>}
+                {statusResult.status === 'active' && (
+                  <div className="mt-3 rounded-lg bg-white/80 p-3 text-sm text-emerald-950">
+                    <p>Your membership is active. You can now sign in to the Staff Portal.</p>
+                    <p className="mt-1">Username: <strong>{statusResult.username}</strong></p>
+                    <a href="/login" className="mt-2 inline-flex items-center gap-1 font-bold underline">Go to Staff Portal Login <ArrowRight size={14} /></a>
+                  </div>
+                )}
+                {statusResult.status === 'rejected' && (
+                  <div className="mt-3 rounded-lg bg-white/80 p-3 text-sm text-red-900">
+                    <p>Your membership application was not approved.</p>
+                    <p className="mt-1"><strong>Chairperson’s reason:</strong> {statusResult.rejection_reason || 'No reason was provided. Please contact the SACCO Chairperson.'}</p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

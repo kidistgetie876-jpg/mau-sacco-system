@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { UserPlus, CheckCircle, XCircle, AlertTriangle, LogOut, Edit3, X } from 'lucide-react';
+import { UserPlus, CheckCircle, XCircle, AlertTriangle, LogOut, Edit3, Trash2, X, Eye } from 'lucide-react';
 import api from '../api/client';
 
 const initialForm = {
   full_name: '',
   username: '',
   password: '',
+  employee_id: '',
   ledger_no: '',
   phone: '',
   email: '',
@@ -13,24 +14,31 @@ const initialForm = {
   staff_category: 'academic',
   employment_type: 'permanent',
   monthly_salary: '',
-  monthly_regular_saving: '500',
   bank_account: '',
   beneficiary_name: '',
   beneficiary_relation: '',
-  initial_shares: '1',
   auto_approve: true,
 };
 
 export default function MembersPage({ user, membersList, settings = [], onRefresh, onNotify }) {
   const [form, setForm] = useState(initialForm);
   const [submitting, setSubmitting] = useState(false);
+  const [selectedMemberIds, setSelectedMemberIds] = useState([]);
+  const [deletingMembers, setDeletingMembers] = useState(false);
+  const [verifyingMember, setVerifyingMember] = useState(null);
+  const [loadingVerificationId, setLoadingVerificationId] = useState(null);
+  const minSalary = Number(
+    settings.find((s) => s.setting_key === 'min_monthly_salary')?.setting_value ?? 100
+  );
 
   // Edit Member States
   const [editingMember, setEditingMember] = useState(null);
   const [editForm, setEditForm] = useState({
     full_name: '',
     ledger_no: '',
+    employee_id: '',
     phone: '',
+    email: '',
     department: '',
     staff_category: 'academic',
     employment_type: 'permanent',
@@ -42,16 +50,38 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
   });
 
   const regFee = settings.find((s) => s.setting_key === 'registration_fee')?.setting_value || '50';
-  const sharePrice = settings.find((s) => s.setting_key === 'share_unit_price')?.setting_value || '100';
 
-  const canRegister = ['chairperson', 'accountant'].includes(user.role);
+  const canRegister = user.role === 'chairperson';
   const canApprove = user.role === 'chairperson';
   const canWarn = ['chairperson', 'accountant'].includes(user.role);
   const canSettle = ['chairperson', 'accountant'].includes(user.role);
-  const canEdit = ['chairperson', 'accountant', 'admin'].includes(user.role);
+  const canEdit = ['chairperson', 'accountant'].includes(user.role);
+  const canDelete = ['chairperson', 'admin'].includes(user.role);
+  const pendingApplications = membersList.filter((member) => member.status === 'pending');
+  const allMembersSelected =
+    membersList.length > 0 &&
+    membersList.every((member) => selectedMemberIds.includes(Number(member.id)));
+
+  const validateSalary = (value) => {
+    if (!Number.isFinite(minSalary) || minSalary < 0) {
+      onNotify('error', 'The minimum monthly salary setting is invalid. Contact the system administrator.');
+      return false;
+    }
+    if (
+      value == null ||
+      String(value).trim() === '' ||
+      !Number.isFinite(Number(value)) ||
+      Number(value) < minSalary
+    ) {
+      onNotify('error', `Monthly salary must be at least ${minSalary} ETB.`);
+      return false;
+    }
+    return true;
+  };
 
   const handleRegister = async (e) => {
     e.preventDefault();
+    if (!validateSalary(form.monthly_salary)) return;
     setSubmitting(true);
     try {
       const res = await api.post('/members', form);
@@ -66,12 +96,33 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
   };
 
   const handleStatusChange = async (id, status) => {
+    let rejectionReason;
+    if (status === 'rejected') {
+      rejectionReason = window.prompt('Why is this membership application being rejected?');
+      if (rejectionReason === null) return;
+    }
     try {
-      await api.patch(`/members/${id}/approve`, { status });
+      await api.patch(`/members/${id}/approve`, {
+        status,
+        ...(status === 'rejected' ? { rejection_reason: rejectionReason.trim() } : {}),
+      });
       onNotify('success', `Member status updated to ${status}.`);
+      if (verifyingMember?.id === id) setVerifyingMember(null);
       onRefresh();
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Failed to update status.');
+    }
+  };
+
+  const handleVerifyMember = async (member) => {
+    setLoadingVerificationId(member.id);
+    try {
+      const response = await api.get(`/members/${member.id}`);
+      setVerifyingMember(response.data);
+    } catch (err) {
+      onNotify('error', err.response?.data?.error || 'Failed to load membership details.');
+    } finally {
+      setLoadingVerificationId(null);
     }
   };
 
@@ -112,12 +163,14 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
     setEditForm({
       full_name: m.full_name || '',
       ledger_no: m.ledger_no || '',
+      employee_id: m.employee_id || '',
       phone: m.phone || '',
+      email: m.email || '',
       department: m.department || '',
       staff_category: m.staff_category || 'academic',
       employment_type: m.employment_type || 'permanent',
       monthly_salary: m.monthly_salary || '',
-      monthly_regular_saving: m.monthly_regular_saving || '',
+      monthly_regular_saving: m.monthly_regular_saving ?? '',
       bank_account: m.bank_account || '',
       beneficiary_name: m.beneficiary_name || '',
       beneficiary_relation: m.beneficiary_relation || '',
@@ -126,6 +179,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
 
   const handleUpdateMember = async (e) => {
     e.preventDefault();
+    if (!validateSalary(editForm.monthly_salary)) return;
     try {
       await api.put(`/members/${editingMember.id}`, editForm);
       onNotify('success', `Member ${editingMember.member_code} updated successfully.`);
@@ -136,8 +190,81 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
     }
   };
 
+  const handleDeleteSelectedMembers = async () => {
+    const ids = selectedMemberIds;
+    if (ids.length === 0) return;
+    if (!window.confirm(`Permanently delete ${ids.length} selected member(s) and their linked financial records?`)) {
+      return;
+    }
+
+    setDeletingMembers(true);
+    try {
+      const res = await api.post('/members/bulk-delete', { ids });
+      onNotify('success', res.data.message);
+      setSelectedMemberIds([]);
+      onRefresh();
+    } catch (err) {
+      onNotify('error', err.response?.data?.error || 'Failed to delete selected members.');
+    } finally {
+      setDeletingMembers(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {canApprove && pendingApplications.length > 0 && (
+        <section className="rounded-xl border-2 border-amber-300 bg-amber-50 p-6 shadow-sm">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-lg font-bold text-amber-950">Pending Staff Membership Applications</h3>
+              <p className="mt-1 text-sm text-amber-800">Review each applicant’s MAU staff ID and details before approval.</p>
+            </div>
+            <span className="rounded-full bg-amber-200 px-3 py-1 text-xs font-bold text-amber-950">
+              {pendingApplications.length} pending
+            </span>
+          </div>
+          <div className="grid gap-4 lg:grid-cols-2">
+            {pendingApplications.map((member) => (
+              <article key={member.id} className="rounded-lg border border-amber-200 bg-white p-4">
+                <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
+                  <p><span className="block text-xs text-slate-500">Applicant</span><strong>{member.full_name}</strong></p>
+                  <p><span className="block text-xs text-slate-500">Employee ID</span><strong>{member.employee_id || '—'}</strong></p>
+                  <p><span className="block text-xs text-slate-500">Department</span><strong>{member.department}</strong></p>
+                  <p><span className="block text-xs text-slate-500">Staff category</span><strong className="capitalize">{member.staff_category}</strong></p>
+                  <p><span className="block text-xs text-slate-500">Employment</span><strong className="capitalize">{member.employment_type}</strong></p>
+                  <p><span className="block text-xs text-slate-500">Monthly salary</span><strong>{Number(member.monthly_salary || 0).toLocaleString()} ETB</strong></p>
+                  <p><span className="block text-xs text-slate-500">Phone</span><strong>{member.phone}</strong></p>
+                </div>
+                <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => handleVerifyMember(member)}
+                    disabled={loadingVerificationId === member.id}
+                    className="inline-flex items-center gap-1 rounded bg-blue-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+                  >
+                    <Eye size={14} /> {loadingVerificationId === member.id ? 'Loading…' : 'Verify ID & Details'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleStatusChange(member.id, 'active')}
+                    className="inline-flex items-center gap-1 rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                  >
+                    <CheckCircle size={14} /> Approve
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleStatusChange(member.id, 'rejected')}
+                    className="inline-flex items-center gap-1 rounded bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+                  >
+                    <XCircle size={14} /> Reject
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
       {canRegister && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
           <h3 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
@@ -148,6 +275,10 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Full Name *</label>
                 <input required value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Employee ID</label>
+                <input value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Login Username *</label>
@@ -164,6 +295,10 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Phone *</label>
                 <input required value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Email</label>
+                <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Department *</label>
@@ -184,16 +319,9 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Monthly Salary (ETB) *</label>
-                <input type="number" required value={form.monthly_salary} onChange={(e) => setForm({ ...form, monthly_salary: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Monthly Saving Plan (ETB/mo)</label>
-                <input type="number" min="100" value={form.monthly_regular_saving} onChange={(e) => setForm({ ...form, monthly_regular_saving: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Initial Shares ({sharePrice} ETB/share)</label>
-                <input type="number" min="1" value={form.initial_shares} onChange={(e) => setForm({ ...form, initial_shares: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Monthly Salary (Min {minSalary} ETB) *</label>
+                <input type="number" min={minSalary} step="0.01" required value={form.monthly_salary} onChange={(e) => setForm({ ...form, monthly_salary: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                <p className="mt-1 text-xs text-slate-500">Minimum: {minSalary} ETB/month</p>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">CBE Bank Account</label>
@@ -225,6 +353,73 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
         </div>
       )}
 
+      {verifyingMember && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="verify-member-title" className="max-h-[90vh] w-full max-w-3xl space-y-5 overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b pb-3">
+              <div>
+                <h3 id="verify-member-title" className="text-lg font-bold text-slate-900">Verify ID &amp; Details</h3>
+                <p className="text-sm text-slate-500">{verifyingMember.full_name} · {verifyingMember.employee_id || 'No employee ID'}</p>
+              </div>
+              <button type="button" aria-label="Close verification details" onClick={() => setVerifyingMember(null)} className="text-slate-400 hover:text-slate-700">
+                <X size={20} />
+              </button>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {[
+                ['Member code', verifyingMember.member_code],
+                ['Employee ID', verifyingMember.employee_id],
+                ['Full name', verifyingMember.full_name],
+                ['Username', verifyingMember.username],
+                ['Phone', verifyingMember.phone],
+                ['Email', verifyingMember.email],
+                ['Department', verifyingMember.department],
+                ['Staff category', verifyingMember.staff_category],
+                ['Employment type', verifyingMember.employment_type],
+                ['Monthly salary', `${Number(verifyingMember.monthly_salary || 0).toLocaleString()} ETB`],
+                ['Bank account', verifyingMember.bank_account],
+                ['Beneficiary', verifyingMember.beneficiary_name],
+                ['Beneficiary relation', verifyingMember.beneficiary_relation],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-lg bg-slate-50 p-3">
+                  <p className="text-xs font-semibold text-slate-500">{label}</p>
+                  <p className="mt-1 break-words text-sm text-slate-900">{value || '—'}</p>
+                </div>
+              ))}
+            </div>
+            <div>
+              <h4 className="mb-2 text-sm font-bold text-slate-700">Uploaded MAU staff ID card</h4>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <section className="rounded-lg border border-slate-200 p-3">
+                  <h5 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600">Front</h5>
+                  {verifyingMember.id_card_photo ? (
+                    <img src={verifyingMember.id_card_photo} alt={`${verifyingMember.full_name} staff ID card front`} className="h-64 w-full rounded-lg bg-slate-50 object-contain" />
+                  ) : (
+                    <p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">No front ID image was submitted.</p>
+                  )}
+                </section>
+                <section className="rounded-lg border border-slate-200 p-3">
+                  <h5 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600">Back</h5>
+                  {verifyingMember.back_id_photo ? (
+                    <img src={verifyingMember.back_id_photo} alt={`${verifyingMember.full_name} staff ID card back`} className="h-64 w-full rounded-lg bg-slate-50 object-contain" />
+                  ) : (
+                    <p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">No back ID image was submitted.</p>
+                  )}
+                </section>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 border-t pt-4">
+              <button type="button" onClick={() => handleStatusChange(verifyingMember.id, 'active')} className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+                <CheckCircle size={15} /> Approve
+              </button>
+              <button type="button" onClick={() => handleStatusChange(verifyingMember.id, 'rejected')} className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700">
+                <XCircle size={15} /> Reject
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Edit Member Modal */}
       {editingMember && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
@@ -244,12 +439,20 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                   <input required value={editForm.full_name} onChange={(e) => setEditForm({ ...editForm, full_name: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
                 </div>
                 <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Employee ID</label>
+                  <input value={editForm.employee_id} onChange={(e) => setEditForm({ ...editForm, employee_id: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                </div>
+                <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Ledger No (ደ/ቁ)</label>
                   <input value={editForm.ledger_no} onChange={(e) => setEditForm({ ...editForm, ledger_no: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Phone</label>
                   <input required value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Email</label>
+                  <input type="email" value={editForm.email} onChange={(e) => setEditForm({ ...editForm, email: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Department</label>
@@ -270,12 +473,13 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Monthly Salary (ETB)</label>
-                  <input type="number" required value={editForm.monthly_salary} onChange={(e) => setEditForm({ ...editForm, monthly_salary: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Monthly Salary (Min {minSalary} ETB) *</label>
+                  <input type="number" min={minSalary} step="0.01" required value={editForm.monthly_salary} onChange={(e) => setEditForm({ ...editForm, monthly_salary: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                  <p className="mt-1 text-xs text-slate-500">Minimum: {minSalary} ETB/month</p>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Monthly Saving Plan (ETB/mo)</label>
-                  <input type="number" min="100" value={editForm.monthly_regular_saving} onChange={(e) => setEditForm({ ...editForm, monthly_regular_saving: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                  <input type="number" min="0" value={editForm.monthly_regular_saving} onChange={(e) => setEditForm({ ...editForm, monthly_regular_saving: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">CBE Bank Account</label>
@@ -284,6 +488,10 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Beneficiary (ወራሽ)</label>
                   <input value={editForm.beneficiary_name} onChange={(e) => setEditForm({ ...editForm, beneficiary_name: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Beneficiary Relation</label>
+                  <input value={editForm.beneficiary_relation} onChange={(e) => setEditForm({ ...editForm, beneficiary_relation: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
                 </div>
               </div>
               <div className="flex justify-end gap-2 pt-3 border-t">
@@ -296,11 +504,37 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
       )}
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-        <h3 className="text-lg font-bold text-slate-800 mb-4">Registered MAU SACCO Members</h3>
+        <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
+          <h3 className="text-lg font-bold text-slate-800">Registered MAU SACCO Members</h3>
+          {canDelete && selectedMemberIds.length > 0 && (
+            <button
+              type="button"
+              onClick={handleDeleteSelectedMembers}
+              disabled={deletingMembers}
+              className="inline-flex items-center gap-2 px-3 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg cursor-pointer"
+            >
+              <Trash2 size={15} /> Delete Selected ({selectedMemberIds.length})
+            </button>
+          )}
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="bg-slate-50 text-slate-600 uppercase text-xs">
               <tr>
+                {canDelete && (
+                  <th className="px-3 py-3">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all members"
+                      checked={allMembersSelected}
+                      onChange={(e) =>
+                        setSelectedMemberIds(
+                          e.target.checked ? membersList.map((member) => Number(member.id)) : []
+                        )
+                      }
+                    />
+                  </th>
+                )}
                 <th className="px-3 py-3">Code / ደ/ቁ</th>
                 <th className="px-3 py-3">Full Name</th>
                 <th className="px-3 py-3">Category / Dept</th>
@@ -314,13 +548,30 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
             <tbody className="divide-y divide-slate-200">
               {membersList.length === 0 && (
                 <tr>
-                  <td colSpan="8" className="px-4 py-6 text-center text-slate-400">No members registered yet.</td>
+                  <td colSpan={canDelete ? 9 : 8} className="px-4 py-6 text-center text-slate-400">No members registered yet.</td>
                 </tr>
               )}
               {membersList.map((m) => (
                 <tr key={m.id}>
+                  {canDelete && (
+                    <td className="px-3 py-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${m.full_name}`}
+                        checked={selectedMemberIds.includes(Number(m.id))}
+                        onChange={(e) =>
+                          setSelectedMemberIds((selected) =>
+                            e.target.checked
+                              ? [...new Set([...selected, Number(m.id)])]
+                              : selected.filter((id) => id !== Number(m.id))
+                          )
+                        }
+                      />
+                    </td>
+                  )}
                   <td className="px-3 py-3 font-semibold">
                     {m.member_code}
+                    {m.employee_id && <span className="block text-xs text-slate-500">Employee ID: {m.employee_id}</span>}
                     {m.ledger_no && <span className="block text-xs text-slate-400">ደ/ቁ: {m.ledger_no}</span>}
                   </td>
                   <td className="px-3 py-3">
@@ -342,7 +593,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                     </span>
                   </td>
                   <td className="px-3 py-3 space-x-1.5 whitespace-nowrap">
-                    {canEdit && m.status !== 'resigned' && (
+                    {canEdit && ['active', 'pending'].includes(m.status) && (
                       <button onClick={() => openEditModal(m)} className="inline-flex items-center gap-1 px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs rounded cursor-pointer">
                         <Edit3 size={13} /> Edit
                       </button>
@@ -352,7 +603,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                         <button onClick={() => handleStatusChange(m.id, 'active')} className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-600 text-white text-xs rounded hover:bg-emerald-700 cursor-pointer">
                           <CheckCircle size={13} /> Approve
                         </button>
-                        <button onClick={() => handleStatusChange(m.id, 'suspended')} className="inline-flex items-center gap-1 px-2 py-1 bg-red-600 text-white text-xs rounded hover:bg-red-700 cursor-pointer">
+                        <button onClick={() => handleStatusChange(m.id, 'rejected')} className="inline-flex items-center gap-1 px-2 py-1 bg-red-600 text-white text-xs rounded hover:bg-red-700 cursor-pointer">
                           <XCircle size={13} /> Reject
                         </button>
                       </>

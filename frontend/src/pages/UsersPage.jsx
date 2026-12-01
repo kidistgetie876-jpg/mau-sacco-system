@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { KeyRound, ShieldCheck } from 'lucide-react';
+import { KeyRound, ShieldCheck, Trash2 } from 'lucide-react';
 import api from '../api/client';
 
 const ROLES = [
@@ -11,8 +11,10 @@ const ROLES = [
   { value: 'admin', label: 'Admin' },
 ];
 
-export default function UsersPage({ usersList, onRefresh, onNotify }) {
+export default function UsersPage({ user, usersList, onRefresh, onNotify }) {
   const [roleFilter, setRoleFilter] = useState('all');
+  const [selectedUserIds, setSelectedUserIds] = useState([]);
+  const [deletingUsers, setDeletingUsers] = useState(false);
   const [newUser, setNewUser] = useState({
     username: '',
     password: '',
@@ -69,6 +71,33 @@ export default function UsersPage({ usersList, onRefresh, onNotify }) {
 
   const filteredUsers =
     roleFilter === 'all' ? usersList : usersList.filter((u) => u.role === roleFilter);
+  const selectableUsers = filteredUsers.filter(
+    (u) => u.username !== 'admin' && Number(u.id) !== Number(user.id)
+  );
+  const selectableUserIds = selectableUsers.map((u) => Number(u.id));
+  const allSelectableUsersSelected =
+    selectableUserIds.length > 0 &&
+    selectableUserIds.every((id) => selectedUserIds.includes(id));
+
+  const handleDeleteSelectedUsers = async () => {
+    const ids = selectedUserIds;
+    if (ids.length === 0) return;
+    if (!window.confirm(`Permanently delete ${ids.length} selected user account(s) and linked member records?`)) {
+      return;
+    }
+
+    setDeletingUsers(true);
+    try {
+      const res = await api.post('/users/bulk-delete', { ids });
+      onNotify('success', res.data.message);
+      setSelectedUserIds([]);
+      onRefresh();
+    } catch (err) {
+      onNotify('error', err.response?.data?.error || 'Failed to delete selected users.');
+    } finally {
+      setDeletingUsers(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -136,24 +165,50 @@ export default function UsersPage({ usersList, onRefresh, onNotify }) {
           <h3 className="text-lg font-bold text-slate-800">
             User Accounts & Role Permissions ({filteredUsers.length})
           </h3>
-          <select
-            value={roleFilter}
-            onChange={(e) => setRoleFilter(e.target.value)}
-            className="px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
-          >
-            <option value="all">All Roles</option>
-            {ROLES.map((r) => (
-              <option key={r.value} value={r.value}>
-                {r.label}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedUserIds.length > 0 && (
+              <button
+                type="button"
+                onClick={handleDeleteSelectedUsers}
+                disabled={deletingUsers}
+                className="inline-flex items-center gap-2 px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg cursor-pointer"
+              >
+                <Trash2 size={15} /> Delete Selected ({selectedUserIds.length})
+              </button>
+            )}
+            <select
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value)}
+              className="px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
+            >
+              <option value="all">All Roles</option>
+              {ROLES.map((r) => (
+                <option key={r.value} value={r.value}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="bg-slate-50 text-slate-600 uppercase text-xs">
               <tr>
+                <th className="px-3 py-3">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all eligible users"
+                    checked={allSelectableUsersSelected}
+                    onChange={(e) =>
+                      setSelectedUserIds((selected) =>
+                        e.target.checked
+                          ? [...new Set([...selected, ...selectableUserIds])]
+                          : selected.filter((id) => !selectableUserIds.includes(id))
+                      )
+                    }
+                  />
+                </th>
                 <th className="px-3 py-3">ID</th>
                 <th className="px-3 py-3">Full Name</th>
                 <th className="px-3 py-3">Username</th>
@@ -165,6 +220,22 @@ export default function UsersPage({ usersList, onRefresh, onNotify }) {
             <tbody className="divide-y divide-slate-200">
               {filteredUsers.map((u) => (
                 <tr key={u.id}>
+                  <td className="px-3 py-3">
+                    {u.username !== 'admin' && Number(u.id) !== Number(user.id) && (
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${u.username}`}
+                        checked={selectedUserIds.includes(Number(u.id))}
+                        onChange={(e) =>
+                          setSelectedUserIds((selected) =>
+                            e.target.checked
+                              ? [...new Set([...selected, Number(u.id)])]
+                              : selected.filter((id) => id !== Number(u.id))
+                          )
+                        }
+                      />
+                    )}
+                  </td>
                   <td className="px-3 py-3">{u.id}</td>
                   <td className="px-3 py-3 font-medium">{u.full_name}</td>
                   <td className="px-3 py-3 text-slate-600">{u.username}</td>

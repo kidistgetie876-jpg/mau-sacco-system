@@ -4,6 +4,11 @@ import api from '../api/client';
 
 export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
   const [ledger, setLedger] = useState([]);
+  const [transactionDate, setTransactionDate] = useState(() => {
+    const now = new Date();
+    return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  });
+  const [dailyTransactions, setDailyTransactions] = useState(null);
   const [logs, setLogs] = useState([]);
   const [findings, setFindings] = useState([]);
   const [dividends, setDividends] = useState([]);
@@ -57,9 +62,22 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
     }
   };
 
+  const loadDailyTransactions = async () => {
+    try {
+      const res = await api.get('/accountant/daily-transactions', { params: { date: transactionDate } });
+      setDailyTransactions(res.data);
+    } catch (err) {
+      onNotify('error', err.response?.data?.error || 'Failed to load daily transactions.');
+    }
+  };
+
   useEffect(() => {
     loadAll();
   }, [user]);
+
+  useEffect(() => {
+    loadDailyTransactions();
+  }, [transactionDate, user]);
 
   const handleAddEntry = async (e) => {
     e.preventDefault();
@@ -321,6 +339,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
                 type="number"
                 required
                 min="1"
+                step="0.01"
                 value={divForm.total_profit_pool}
                 onChange={(e) => setDivForm({ ...divForm, total_profit_pool: e.target.value })}
                 className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -362,7 +381,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
       {canPostLedger && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
           <h3 className="text-lg font-bold text-slate-800 mb-4">Record Income / Expense (CBE Bank)</h3>
-          <form onSubmit={handleAddEntry} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
+          <form onSubmit={handleAddEntry} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-end">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Type</label>
               <select
@@ -395,10 +414,18 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">CBE Ref / Description</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Description</label>
               <input
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">CBE Bank Reference</label>
+              <input
+                value={form.bank_reference}
+                onChange={(e) => setForm({ ...form, bank_reference: e.target.value })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
               />
             </div>
@@ -409,6 +436,77 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
               Save Entry
             </button>
           </form>
+        </div>
+      )}
+
+      {canViewLedger && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+          <div className="flex flex-wrap justify-between items-end gap-3 mb-4">
+            <div>
+              <h3 className="text-lg font-bold text-slate-800">Daily Transactions</h3>
+              <p className="text-xs text-slate-500">
+                {dailyTransactions ? `${dailyTransactions.count} transactions recorded` : 'Loading transactions...'}
+              </p>
+            </div>
+            <div className="flex gap-2 items-end">
+              <label className="text-xs font-semibold text-slate-600">
+                Transaction date
+                <input
+                  type="date"
+                  value={transactionDate}
+                  onChange={(e) => setTransactionDate(e.target.value)}
+                  className="block mt-1 px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </label>
+              <button
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 text-white text-xs font-semibold rounded-lg cursor-pointer"
+              >
+                <Printer size={14} /> Print
+              </button>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-slate-50 text-slate-600 uppercase text-xs">
+                <tr>
+                  <th className="px-3 py-3">Time</th>
+                  <th className="px-3 py-3">Member</th>
+                  <th className="px-3 py-3">Source</th>
+                  <th className="px-3 py-3">Category / Type</th>
+                  <th className="px-3 py-3">Amount (ETB)</th>
+                  <th className="px-3 py-3">Reference / Description</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {dailyTransactions?.transactions.map((transaction) => (
+                  <tr key={`${transaction.source}-${transaction.id}`}>
+                    <td className="px-3 py-3">{new Date(transaction.transaction_date).toLocaleTimeString()}</td>
+                    <td className="px-3 py-3">
+                      {transaction.full_name
+                        ? `${transaction.full_name} (${transaction.member_code})`
+                        : '-'}
+                    </td>
+                    <td className="px-3 py-3 capitalize">{transaction.source.replace('_', ' ')}</td>
+                    <td className="px-3 py-3">
+                      {transaction.category} / {transaction.transaction_type}
+                    </td>
+                    <td className="px-3 py-3 font-semibold">{Number(transaction.amount).toLocaleString()}</td>
+                    <td className="px-3 py-3 text-slate-600">
+                      {[transaction.reference, transaction.description].filter(Boolean).join(' · ') || '-'}
+                    </td>
+                  </tr>
+                ))}
+                {dailyTransactions?.transactions.length === 0 && (
+                  <tr>
+                    <td colSpan="6" className="px-3 py-6 text-center text-slate-400">
+                      No transactions recorded for this date.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

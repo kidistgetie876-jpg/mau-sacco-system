@@ -1,6 +1,12 @@
 import api from '../api/client';
 
 export default function SettingsPage({ settings, setSettings, onNotify }) {
+  const updateSetting = (index, settingValue) => {
+    const updated = [...settings];
+    updated[index] = { ...updated[index], setting_value: settingValue };
+    setSettings(updated);
+  };
+
   const handleSaveSettings = async (e) => {
     e.preventDefault();
     try {
@@ -25,15 +31,25 @@ export default function SettingsPage({ settings, setSettings, onNotify }) {
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 {s.description}
               </label>
-              <input
-                value={s.setting_value}
-                onChange={(e) => {
-                  const updated = [...settings];
-                  updated[idx] = { ...s, setting_value: e.target.value };
-                  setSettings(updated);
-                }}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
+              {s.setting_key.startsWith('enable_') ? (
+                <select
+                  value={s.setting_value === '0' ? '0' : '1'}
+                  onChange={(e) => updateSetting(idx, e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
+                >
+                  <option value="1">Yes (Enabled)</option>
+                  <option value="0">No (Disabled)</option>
+                </select>
+              ) : (
+                <input
+                  type={s.setting_key === 'min_monthly_salary' ? 'number' : 'text'}
+                  min={s.setting_key === 'min_monthly_salary' ? '0' : undefined}
+                  step={s.setting_key === 'min_monthly_salary' ? '0.01' : undefined}
+                  value={s.setting_value}
+                  onChange={(e) => updateSetting(idx, e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              )}
             </div>
           ))}
         </div>

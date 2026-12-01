@@ -7,20 +7,44 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
   const canPost = ['accountant', 'admin'].includes(user.role);
   const savingRate =
     settings.find((s) => s.setting_key === 'saving_interest_rate')?.setting_value || '7';
+  const regularSavingEnabled =
+    Number(settings.find((s) => s.setting_key === 'enable_regular_saving')?.setting_value ?? 1) === 1;
+  const nonRegularSavingEnabled =
+    Number(settings.find((s) => s.setting_key === 'enable_non_regular_saving')?.setting_value ?? 1) === 1;
+  const sharePrice = Number(
+    settings.find((s) => s.setting_key === 'share_unit_price')?.setting_value ?? 100
+  );
+  const initialAccountType = regularSavingEnabled
+    ? 'regular_saving'
+    : nonRegularSavingEnabled
+      ? 'non_regular_saving'
+      : 'share';
 
   const [selectedMemberId, setSelectedMemberId] = useState(() => {
     if (isMember && memberProfile) return String(memberProfile.id);
     return membersList[0] ? String(membersList[0].id) : '';
   });
+  const selectedMember = membersList.find((member) => String(member.id) === selectedMemberId);
+  const selectedMemberIsActive = isMember
+    ? memberProfile?.status === 'active'
+    : selectedMember?.status === 'active';
   const [passbook, setPassbook] = useState(null);
+  const currentPassbookMember =
+    passbook && String(passbook.member.id) === selectedMemberId ? passbook.member : null;
+  const selectedMemberData = currentPassbookMember || (isMember ? memberProfile : selectedMember);
+  const selectedMemberShareCount = Number(selectedMemberData?.share_count ?? 0);
+  const canManageSavingPlan = ['accountant', 'member'].includes(user.role);
+  const [savingPlanAmount, setSavingPlanAmount] = useState('');
+  const [savingPlanSubmitting, setSavingPlanSubmitting] = useState(false);
 
   const [txForm, setTxForm] = useState({
-    account_type: 'regular_saving',
+    account_type: initialAccountType,
     tx_type: 'deposit',
     amount: '',
     share_qty: '',
     payment_method: 'payroll_deduction',
     payroll_period: '',
+    reference_no: '',
     remarks: '',
   });
 
@@ -44,22 +68,81 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
   }, [memberProfile, membersList]);
 
   useEffect(() => {
+    const typeEnabled =
+      txForm.account_type === 'share' ||
+      (txForm.account_type === 'regular_saving' && regularSavingEnabled) ||
+      (txForm.account_type === 'non_regular_saving' && nonRegularSavingEnabled);
+    if (!typeEnabled) {
+      setTxForm((previous) => ({
+        ...previous,
+        account_type: regularSavingEnabled
+          ? 'regular_saving'
+          : nonRegularSavingEnabled
+            ? 'non_regular_saving'
+            : 'share',
+        tx_type: 'deposit',
+      }));
+    }
+  }, [txForm.account_type, regularSavingEnabled, nonRegularSavingEnabled]);
+
+  useEffect(() => {
     if (selectedMemberId) loadPassbook(selectedMemberId);
   }, [selectedMemberId]);
 
+  useEffect(() => {
+    if (selectedMemberData?.monthly_regular_saving != null) {
+      setSavingPlanAmount(String(selectedMemberData.monthly_regular_saving));
+    }
+  }, [selectedMemberId, selectedMemberData?.monthly_regular_saving]);
+
   const handleTransaction = async (e) => {
     e.preventDefault();
+    if (
+      txForm.account_type === 'regular_saving' &&
+      txForm.tx_type === 'deposit' &&
+      selectedMemberShareCount < 1
+    ) {
+      onNotify('error', 'Member must purchase at least 1 share before starting regular saving.');
+      return;
+    }
     try {
       await api.post('/savings/transaction', {
         ...txForm,
         member_id: Number(selectedMemberId),
       });
       onNotify('success', 'Passbook transaction recorded.');
-      setTxForm({ ...txForm, amount: '', share_qty: '', remarks: '' });
+      setTxForm({ ...txForm, amount: '', share_qty: '', reference_no: '', remarks: '' });
       loadPassbook(selectedMemberId);
       onRefresh();
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Transaction failed.');
+    }
+  };
+
+  const handleSavingPlanUpdate = async (e) => {
+    e.preventDefault();
+    const monthlyRegularSaving = Number(savingPlanAmount);
+    if (!Number.isFinite(monthlyRegularSaving) || monthlyRegularSaving < 100) {
+      onNotify('error', 'Monthly saving plan must be at least 100 ETB.');
+      return;
+    }
+    if (selectedMemberShareCount < 1) {
+      onNotify('error', 'Member must purchase at least 1 share before starting a regular saving plan.');
+      return;
+    }
+
+    setSavingPlanSubmitting(true);
+    try {
+      const res = await api.patch(`/savings/${selectedMemberId}/saving-plan`, {
+        monthly_regular_saving: monthlyRegularSaving,
+      });
+      onNotify('success', res.data.message);
+      loadPassbook(selectedMemberId);
+      onRefresh();
+    } catch (err) {
+      onNotify('error', err.response?.data?.error || 'Failed to update monthly saving plan.');
+    } finally {
+      setSavingPlanSubmitting(false);
     }
   };
 
@@ -101,7 +184,7 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
             </select>
           </div>
 
-          {canPost && (
+          {canPost && regularSavingEnabled && (
             <button
               onClick={handleRunInterest}
               className="inline-flex items-center gap-2 px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold rounded-lg cursor-pointer"
@@ -112,7 +195,51 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
         </div>
       )}
 
-      {canPost && selectedMemberId && (
+      {canPost && selectedMemberId && !selectedMemberIsActive && (
+        <div className="p-3.5 rounded-lg border border-amber-200 bg-amber-50 text-sm text-amber-800">
+          Passbook transactions can only be posted for active members.
+        </div>
+      )}
+
+      {selectedMemberId && selectedMemberData && selectedMemberShareCount < 1 && (
+        <div className="p-3.5 rounded-lg border border-amber-200 bg-amber-50 text-sm text-amber-800">
+          Before starting Regular Saving, purchase at least 1 Share ({sharePrice} ETB/share) using the Share Capital transaction below.
+          {!canPost && ' Please ask an accountant to record the share purchase.'}
+        </div>
+      )}
+
+      {canManageSavingPlan && regularSavingEnabled && selectedMemberId && selectedMemberIsActive && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+          <h3 className="text-lg font-bold text-slate-800 mb-3">
+            Start / Update Monthly Saving Plan (ETB/mo)
+          </h3>
+          <form onSubmit={handleSavingPlanUpdate} className="flex flex-col sm:flex-row sm:items-end gap-3">
+            <div className="w-full sm:max-w-xs">
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Monthly regular saving (minimum 100 ETB)
+              </label>
+              <input
+                type="number"
+                min="100"
+                step="0.01"
+                required
+                value={savingPlanAmount}
+                onChange={(e) => setSavingPlanAmount(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={savingPlanSubmitting || selectedMemberShareCount < 1}
+              className="px-4 py-2 bg-blue-900 hover:bg-blue-800 disabled:opacity-50 text-white text-sm font-semibold rounded-lg cursor-pointer"
+            >
+              {savingPlanSubmitting ? 'Saving...' : 'Save Monthly Plan'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {canPost && selectedMemberId && selectedMemberIsActive && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
           <h3 className="text-lg font-bold text-slate-800 mb-4">Record Saving / Share Transaction</h3>
           <form onSubmit={handleTransaction} className="space-y-4">
@@ -121,11 +248,22 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Account Type</label>
                 <select
                   value={txForm.account_type}
-                  onChange={(e) => setTxForm({ ...txForm, account_type: e.target.value })}
+                  onChange={(e) => {
+                    const accountType = e.target.value;
+                    setTxForm({
+                      ...txForm,
+                      account_type: accountType,
+                      tx_type: accountType === 'regular_saving' ? 'deposit' : txForm.tx_type,
+                    });
+                  }}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
                 >
-                  <option value="regular_saving">Regular Saving (መደበኛ ቁጠባ)</option>
-                  <option value="non_regular_saving">Non-Regular Saving</option>
+                  {regularSavingEnabled && (
+                    <option value="regular_saving">Regular Saving (መደበኛ ቁጠባ)</option>
+                  )}
+                  {nonRegularSavingEnabled && (
+                    <option value="non_regular_saving">Non-Regular Saving</option>
+                  )}
                   <option value="share">Share Capital (ዕጣ)</option>
                 </select>
               </div>
@@ -137,7 +275,9 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
                 >
                   <option value="deposit">Deposit (ገቢ)</option>
-                  <option value="withdrawal">Withdrawal (ወጪ)</option>
+                  <option value="withdrawal" disabled={txForm.account_type === 'regular_saving'}>
+                    Withdrawal (ወጪ)
+                  </option>
                 </select>
               </div>
               {txForm.account_type === 'share' ? (
@@ -186,6 +326,14 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                 />
               </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Bank Reference</label>
+                <input
+                  value={txForm.reference_no}
+                  onChange={(e) => setTxForm({ ...txForm, reference_no: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Remarks</label>
                 <input
@@ -197,6 +345,11 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
             </div>
             <button
               type="submit"
+              disabled={
+                txForm.account_type === 'regular_saving' &&
+                txForm.tx_type === 'deposit' &&
+                selectedMemberShareCount < 1
+              }
               className="px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg cursor-pointer"
             >
               Post Transaction
@@ -273,6 +426,7 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
                     <td className="px-3 py-3 font-bold text-blue-900">{t.balance_after.toLocaleString()}</td>
                     <td className="px-3 py-3 text-slate-600">
                       {t.payroll_period ? `[${t.payroll_period}] ` : ''}
+                      {t.reference_no ? `${t.reference_no} · ` : ''}
                       {t.remarks || '-'}
                     </td>
                     <td className="px-3 py-3 text-slate-500">{t.recorded_by_name || 'System'}</td>

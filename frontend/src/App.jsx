@@ -27,6 +27,7 @@ export default function App() {
 
   const [usersList, setUsersList] = useState([]);
   const [adminStats, setAdminStats] = useState(null);
+  const [financialDashboard, setFinancialDashboard] = useState(null);
   const [membersList, setMembersList] = useState([]);
   const [loansList, setLoansList] = useState([]);
   const [reportSummary, setReportSummary] = useState(null);
@@ -46,6 +47,7 @@ export default function App() {
     setMemberProfile(null);
     setUsersList([]);
     setAdminStats(null);
+    setFinancialDashboard(null);
     setMembersList([]);
     setLoansList([]);
     setReportSummary(null);
@@ -66,6 +68,7 @@ export default function App() {
         const [uRes, statsRes] = await Promise.all([api.get('/users'), api.get('/admin/stats')]);
         setUsersList(uRes.data);
         setAdminStats(statsRes.data);
+        setFinancialDashboard(null);
         setMembersList([]);
         setLoansList([]);
         setReportSummary(null);
@@ -74,6 +77,13 @@ export default function App() {
 
       const loansRes = await api.get('/loans');
       setLoansList(loansRes.data);
+
+      if (currentUser.role === 'accountant') {
+        const financeRes = await api.get('/accountant/dashboard');
+        setFinancialDashboard(financeRes.data);
+      } else {
+        setFinancialDashboard(null);
+      }
 
       if (['chairperson', 'accountant', 'loan_committee', 'auditor'].includes(currentUser.role)) {
         const mRes = await api.get('/members');
@@ -98,6 +108,28 @@ export default function App() {
   useEffect(() => {
     if (user) loadData(user);
   }, [user]);
+
+  useEffect(() => {
+    if (!user || activeTab !== 'members') return undefined;
+
+    let isCurrent = true;
+    api.get('/settings')
+      .then((res) => {
+        if (isCurrent) setSettings(res.data);
+      })
+      .catch((err) => {
+        if (isCurrent) {
+          setNotice({
+            type: 'error',
+            text: err.response?.data?.error || 'Failed to refresh system settings.',
+          });
+        }
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [activeTab, user]);
 
   if (!user) {
     if (!isLoginRoute) return <LandingPage />;
@@ -152,6 +184,7 @@ export default function App() {
               membersList={membersList}
               loansList={loansList}
               adminStats={adminStats}
+              financialDashboard={financialDashboard}
               reportSummary={reportSummary}
               settings={settings}
               onNavigate={setActiveTab}
@@ -159,7 +192,7 @@ export default function App() {
           )}
 
           {activeTab === 'users' && isAdmin && (
-            <UsersPage usersList={usersList} onRefresh={() => loadData(user)} onNotify={notify} />
+            <UsersPage user={user} usersList={usersList} onRefresh={() => loadData(user)} onNotify={notify} />
           )}
 
           {activeTab === 'settings' && isAdmin && (

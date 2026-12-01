@@ -15,6 +15,8 @@ const emptyGuarantor = {
 
 export default function LoansPage({ user, memberProfile, membersList, settings = [], onRefresh, onNotify }) {
   const [loans, setLoans] = useState([]);
+  const [selectedLoanIds, setSelectedLoanIds] = useState([]);
+  const [deletingLoans, setDeletingLoans] = useState(false);
   const [statusFilter, setStatusFilter] = useState('all');
   const [selectedLoanDetail, setSelectedLoanDetail] = useState(null);
   const [reviewingLoan, setReviewingLoan] = useState(null);
@@ -32,6 +34,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
   const canApply = ['member', 'accountant'].includes(user.role);
   const isCommittee = user.role === 'loan_committee';
   const isChairperson = user.role === 'chairperson';
+  const canDeleteLoans = isCommittee || isChairperson;
   const isAccountant = user.role === 'accountant';
   const canFollowup = ['loan_committee', 'accountant', 'chairperson'].includes(user.role);
 
@@ -46,10 +49,16 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
   const maxCap = getSettingNum('max_loan_cap', 500000);
   const annualRate = getSettingNum('loan_interest_rate', 15);
   const serviceCharge = getSettingNum('interest_free_service_charge', 10);
+  const interest15LoanEnabled = getSettingNum('enable_interest_15_loan', 1) === 1;
+  const interestFreeLoanEnabled = getSettingNum('enable_interest_free_loan', 1) === 1;
+  const enabledLoanTypes = [
+    ...(interest15LoanEnabled ? ['interest_15'] : []),
+    ...(interestFreeLoanEnabled ? ['interest_free_service_10'] : []),
+  ];
 
   const [form, setForm] = useState({
     member_id: isMember && memberProfile ? String(memberProfile.id) : '',
-    loan_type: 'interest_15',
+    loan_type: enabledLoanTypes[0] || 'interest_15',
     requested_amount: '',
     term_months: String(minTerm),
     purpose: '',
@@ -84,6 +93,12 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
     }
   }, [memberProfile, membersList]);
 
+  useEffect(() => {
+    if (enabledLoanTypes.length > 0 && !enabledLoanTypes.includes(form.loan_type)) {
+      setForm((previous) => ({ ...previous, loan_type: enabledLoanTypes[0] }));
+    }
+  }, [form.loan_type, interest15LoanEnabled, interestFreeLoanEnabled]);
+
   const activeMember = isMember
     ? memberProfile
     : membersList.find((m) => String(m.id) === String(form.member_id));
@@ -117,6 +132,10 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
 
   const handleApply = async (e) => {
     e.preventDefault();
+    if (!enabledLoanTypes.includes(form.loan_type)) {
+      onNotify('error', 'Select a loan type that is enabled in system settings.');
+      return;
+    }
     try {
       const res = await api.post('/loans/apply', { ...form, guarantors });
       onNotify('success', `Loan application ${res.data.loan_code} submitted successfully.`);
@@ -165,8 +184,12 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
   };
 
   const handleDisburse = async (loanId) => {
-    const ref = window.prompt('Enter CBE Bank Reference No for Disbursement:', 'CBE-TX-');
+    const ref = window.prompt('Enter the actual CBE bank reference for this disbursement:', '');
     if (ref === null) return;
+    if (!ref.trim()) {
+      onNotify('error', 'CBE bank reference is required before disbursement.');
+      return;
+    }
     try {
       const res = await api.patch(`/loans/${loanId}/disburse`, {
         start_date: new Date().toISOString().slice(0, 10),
@@ -212,10 +235,41 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
       : statusFilter === 'overdue'
       ? loans.filter((l) => (l.overdue_count || 0) > 0)
       : loans.filter((l) => l.status === statusFilter);
+  const allVisibleLoansSelected =
+    filteredLoans.length > 0 &&
+    filteredLoans.every((loan) => selectedLoanIds.includes(Number(loan.id)));
+
+  const handleDeleteSelectedLoans = async () => {
+    const ids = selectedLoanIds;
+    if (ids.length === 0) return;
+    if (!window.confirm(`Permanently delete ${ids.length} selected loan record(s) and their schedules/guarantors?`)) {
+      return;
+    }
+
+    setDeletingLoans(true);
+    try {
+      const res = await api.post('/loans/bulk-delete', { ids });
+      onNotify('success', res.data.message);
+      setSelectedLoanIds([]);
+      setSelectedLoanDetail(null);
+      loadLoans();
+      onRefresh();
+    } catch (err) {
+      onNotify('error', err.response?.data?.error || 'Failed to delete selected loans.');
+    } finally {
+      setDeletingLoans(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
-      {canApply && (
+      {canApply && enabledLoanTypes.length === 0 && (
+        <div className="p-4 rounded-lg border border-amber-200 bg-amber-50 text-sm text-amber-800">
+          Loan applications are currently disabled because all loan types are turned off in system settings.
+        </div>
+      )}
+
+      {canApply && enabledLoanTypes.length > 0 && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
           <h3 className="text-lg font-bold text-slate-800 mb-2 flex items-center gap-2">
             <Banknote size={20} className="text-blue-900" /> Loan Application Form (የብድር ማመልከቻ)
@@ -248,8 +302,12 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Loan Type *</label>
                 <select value={form.loan_type} onChange={(e) => setForm({ ...form, loan_type: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
-                  <option value="interest_15">Standard Loan ({annualRate}% Annual Interest)</option>
-                  <option value="interest_free_service_10">Interest-Free ({serviceCharge}% Service Charge)</option>
+                  {interest15LoanEnabled && (
+                    <option value="interest_15">Standard Loan ({annualRate}% Annual Interest)</option>
+                  )}
+                  {interestFreeLoanEnabled && (
+                    <option value="interest_free_service_10">Interest-Free ({serviceCharge}% Service Charge)</option>
+                  )}
                 </select>
               </div>
               <div>
@@ -441,12 +499,40 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
             <option value="rejected">Rejected</option>
             <option value="overdue">Overdue / Delayed</option>
           </select>
+          {canDeleteLoans && selectedLoanIds.length > 0 && (
+            <button
+              type="button"
+              onClick={handleDeleteSelectedLoans}
+              disabled={deletingLoans}
+              className="inline-flex items-center gap-2 px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg cursor-pointer"
+            >
+              <Trash2 size={15} /> Delete Selected ({selectedLoanIds.length})
+            </button>
+          )}
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="bg-slate-50 text-slate-600 uppercase text-xs">
               <tr>
+                {canDeleteLoans && (
+                  <th className="px-3 py-3">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all visible loans"
+                      checked={allVisibleLoansSelected}
+                      onChange={(e) =>
+                        setSelectedLoanIds((selected) =>
+                          e.target.checked
+                            ? [...new Set([...selected, ...filteredLoans.map((loan) => Number(loan.id))])]
+                            : selected.filter(
+                                (id) => !filteredLoans.some((loan) => Number(loan.id) === id)
+                              )
+                        )
+                      }
+                    />
+                  </th>
+                )}
                 <th className="px-3 py-3">Code</th>
                 <th className="px-3 py-3">Applicant</th>
                 <th className="px-3 py-3">Type / Term</th>
@@ -460,11 +546,27 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
             <tbody className="divide-y divide-slate-200">
               {filteredLoans.length === 0 && (
                 <tr>
-                  <td colSpan="8" className="px-4 py-6 text-center text-slate-400">No loans match this filter.</td>
+                  <td colSpan={canDeleteLoans ? 9 : 8} className="px-4 py-6 text-center text-slate-400">No loans match this filter.</td>
                 </tr>
               )}
               {filteredLoans.map((l) => (
                 <tr key={l.id}>
+                  {canDeleteLoans && (
+                    <td className="px-3 py-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select loan ${l.loan_code}`}
+                        checked={selectedLoanIds.includes(Number(l.id))}
+                        onChange={(e) =>
+                          setSelectedLoanIds((selected) =>
+                            e.target.checked
+                              ? [...new Set([...selected, Number(l.id)])]
+                              : selected.filter((id) => id !== Number(l.id))
+                          )
+                        }
+                      />
+                    </td>
+                  )}
                   <td className="px-3 py-3 font-semibold">{l.loan_code}</td>
                   <td className="px-3 py-3">{l.full_name || user.full_name}</td>
                   <td className="px-3 py-3 text-xs">

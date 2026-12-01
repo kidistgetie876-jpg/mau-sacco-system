@@ -4,6 +4,7 @@ export default function DashboardPage({
   membersList,
   loansList = [],
   adminStats,
+  financialDashboard,
   reportSummary,
   settings,
   onNavigate,
@@ -225,8 +226,48 @@ export default function DashboardPage({
         </div>
       )}
 
-      {/* 5. ACCOUNTANT / AUDITOR OVERVIEW */}
-      {['accountant', 'auditor'].includes(user.role) && (
+      {/* Accountant financial overview uses server-side aggregate metrics. */}
+      {user.role === 'accountant' && financialDashboard && (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {[
+              ['Total Savings', financialDashboard.total_savings],
+              [`Share Capital (${financialDashboard.total_share_count} shares × ${financialDashboard.share_unit_price} ETB)`, financialDashboard.total_share_capital],
+              ['Total Loan Disbursed', financialDashboard.total_loan_disbursed],
+              ['Total Loan Repaid', financialDashboard.total_loan_repaid],
+              ['Outstanding Loan Balance', financialDashboard.outstanding_loan_balance],
+              ['Pending Transactions', financialDashboard.pending_transactions],
+            ].map(([label, value]) => (
+              <div key={label} className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+                <p className="text-xs font-medium text-slate-500 uppercase">{label}</p>
+                <h3 className="text-2xl font-bold text-blue-900 mt-1">
+                  {Number(value).toLocaleString()} {label === 'Pending Transactions' ? '' : 'ETB'}
+                </h3>
+              </div>
+            ))}
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-wrap gap-3 items-center justify-between">
+            <span className="text-sm font-semibold text-slate-700">Financial Management</span>
+            <div className="flex flex-wrap gap-2">
+              <button onClick={() => onNavigate('reports')} className="px-3.5 py-2 bg-blue-900 text-white text-xs font-semibold rounded-lg cursor-pointer">
+                Financial Reports
+              </button>
+              <button onClick={() => onNavigate('ledger')} className="px-3.5 py-2 bg-teal-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
+                Daily Transactions
+              </button>
+              <button onClick={() => onNavigate('passbook')} className="px-3.5 py-2 bg-indigo-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
+                Savings & Shares
+              </button>
+              <button onClick={() => onNavigate('payroll')} className="px-3.5 py-2 bg-slate-800 text-white text-xs font-semibold rounded-lg cursor-pointer">
+                Process Payroll
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* 5. AUDITOR OVERVIEW */}
+      {user.role === 'auditor' && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
             <p className="text-xs font-medium text-slate-500 uppercase">Registered Members</p>

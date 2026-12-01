@@ -36,6 +36,7 @@ function initDatabase() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER UNIQUE,
       ledger_no TEXT UNIQUE,
+      employee_id TEXT,
       member_code TEXT UNIQUE NOT NULL,
       full_name TEXT NOT NULL,
       marital_status TEXT DEFAULT 'single' CHECK (marital_status IN ('married', 'single')),
@@ -46,6 +47,8 @@ function initDatabase() {
       phone TEXT NOT NULL,
       office_phone TEXT,
       email TEXT,
+      id_card_photo TEXT,
+      back_id_photo TEXT,
       zone TEXT,
       woreda TEXT,
       town TEXT,
@@ -64,8 +67,9 @@ function initDatabase() {
       share_balance REAL NOT NULL DEFAULT 0,
       warning_count INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'pending' CHECK (
-        status IN ('pending', 'active', 'suspended', 'dismissed', 'resigned')
+        status IN ('pending', 'active', 'rejected', 'suspended', 'dismissed', 'resigned')
       ),
+      rejection_reason TEXT,
       approved_by INTEGER,
       joined_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       terminated_at DATETIME,
@@ -92,6 +96,16 @@ function initDatabase() {
       recorded_by INTEGER,
       tx_date DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (member_id) REFERENCES members(id),
+      FOREIGN KEY (recorded_by) REFERENCES users(id)
+    );
+
+    -- One interest posting per payroll period
+    CREATE TABLE IF NOT EXISTS saving_interest_runs (
+      payroll_period TEXT PRIMARY KEY,
+      members_credited INTEGER NOT NULL,
+      total_interest REAL NOT NULL,
+      recorded_by INTEGER,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (recorded_by) REFERENCES users(id)
     );
 
@@ -177,6 +191,7 @@ function initDatabase() {
       is_paid INTEGER NOT NULL DEFAULT 0,
       paid_at DATETIME,
       payment_method TEXT,
+      payment_reference TEXT,
       recorded_by INTEGER,
       FOREIGN KEY (loan_id) REFERENCES loans(id) ON DELETE CASCADE,
       FOREIGN KEY (recorded_by) REFERENCES users(id)
@@ -278,11 +293,116 @@ function initDatabase() {
     );
   `);
 
+  const membersDefinition = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'members'")
+    .get();
+  const memberColumns = new Set(db.prepare('PRAGMA table_info(members)').all().map((column) => column.name));
+  const employeeIdValue = memberColumns.has('employee_id') ? 'employee_id' : 'NULL';
+  const idCardPhotoValue = memberColumns.has('id_card_photo') ? 'id_card_photo' : 'NULL';
+  const backIdPhotoValue = memberColumns.has('back_id_photo') ? 'back_id_photo' : 'NULL';
+  const rejectionReasonValue = memberColumns.has('rejection_reason') ? 'rejection_reason' : 'NULL';
+
+  if (membersDefinition && !membersDefinition.sql.includes("'rejected'")) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      db.exec(`
+        CREATE TABLE members_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER UNIQUE,
+          ledger_no TEXT UNIQUE,
+          employee_id TEXT,
+          member_code TEXT UNIQUE NOT NULL,
+          full_name TEXT NOT NULL,
+          marital_status TEXT DEFAULT 'single' CHECK (marital_status IN ('married', 'single')),
+          job_title TEXT,
+          department TEXT NOT NULL,
+          staff_category TEXT NOT NULL DEFAULT 'academic' CHECK (staff_category IN ('academic', 'admin')),
+          employment_type TEXT NOT NULL DEFAULT 'permanent' CHECK (employment_type IN ('permanent', 'contract')),
+          phone TEXT NOT NULL,
+          office_phone TEXT,
+          email TEXT,
+          id_card_photo TEXT,
+          back_id_photo TEXT,
+          zone TEXT,
+          woreda TEXT,
+          town TEXT,
+          kebele TEXT,
+          house_no TEXT,
+          monthly_salary REAL NOT NULL DEFAULT 0,
+          annual_income_estimate REAL DEFAULT 0,
+          monthly_regular_saving REAL NOT NULL DEFAULT 100,
+          registration_fee REAL NOT NULL DEFAULT 50,
+          bank_account TEXT,
+          beneficiary_name TEXT,
+          beneficiary_relation TEXT,
+          regular_saving_balance REAL NOT NULL DEFAULT 0,
+          non_regular_saving_balance REAL NOT NULL DEFAULT 0,
+          share_count INTEGER NOT NULL DEFAULT 0,
+          share_balance REAL NOT NULL DEFAULT 0,
+          warning_count INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (
+            status IN ('pending', 'active', 'rejected', 'suspended', 'dismissed', 'resigned')
+          ),
+          rejection_reason TEXT,
+          approved_by INTEGER,
+          joined_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          terminated_at DATETIME,
+          FOREIGN KEY (user_id) REFERENCES users(id),
+          FOREIGN KEY (approved_by) REFERENCES users(id)
+        );
+
+        INSERT INTO members_new (
+          id, user_id, ledger_no, member_code, full_name, marital_status, job_title,
+          department, staff_category, employment_type, phone, office_phone, email,
+          zone, woreda, town, kebele, house_no, monthly_salary, annual_income_estimate,
+          monthly_regular_saving, registration_fee, bank_account, beneficiary_name,
+          beneficiary_relation, regular_saving_balance, non_regular_saving_balance,
+          share_count, share_balance, warning_count, status, approved_by, joined_at,
+          terminated_at, employee_id, id_card_photo, back_id_photo, rejection_reason
+        )
+        SELECT
+          id, user_id, ledger_no, member_code, full_name, marital_status, job_title,
+          department, staff_category, employment_type, phone, office_phone, email,
+          zone, woreda, town, kebele, house_no, monthly_salary, annual_income_estimate,
+          monthly_regular_saving, registration_fee, bank_account, beneficiary_name,
+          beneficiary_relation, regular_saving_balance, non_regular_saving_balance,
+          share_count, share_balance, warning_count, status, approved_by, joined_at,
+          terminated_at, ${employeeIdValue}, ${idCardPhotoValue}, ${backIdPhotoValue}, ${rejectionReasonValue}
+        FROM members;
+
+        DROP TABLE members;
+        ALTER TABLE members_new RENAME TO members;
+      `);
+      db.exec('COMMIT;');
+    } catch (error) {
+      db.exec('ROLLBACK;');
+      throw error;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+  } else {
+    for (const [column, definition] of [
+      ['employee_id', 'TEXT'],
+      ['id_card_photo', 'TEXT'],
+      ['back_id_photo', 'TEXT'],
+      ['rejection_reason', 'TEXT'],
+    ]) {
+      if (memberColumns.has(column)) continue;
+      try {
+        db.exec(`ALTER TABLE members ADD COLUMN ${column} ${definition};`);
+      } catch (error) {
+        if (!error.message.includes('duplicate column name')) throw error;
+      }
+    }
+  }
+
   // Safe columns migration for existing databases
   try { db.exec('ALTER TABLE loans ADD COLUMN chairperson_note TEXT;'); } catch {}
   try { db.exec('ALTER TABLE loans ADD COLUMN disbursement_ref TEXT;'); } catch {}
   try { db.exec('ALTER TABLE loans ADD COLUMN committee_request_docs TEXT;'); } catch {}
   try { db.exec('ALTER TABLE loans ADD COLUMN followup_note TEXT;'); } catch {}
+  try { db.exec('ALTER TABLE loan_schedule ADD COLUMN payment_reference TEXT;'); } catch {}
 
   // Default configurable system settings
   const insertSetting = db.prepare(`
@@ -290,6 +410,10 @@ function initDatabase() {
     VALUES (?, ?, ?)
   `);
   insertSetting.run('registration_fee', '50', 'Non-refundable registration fee in ETB');
+  const minSalaryDescription = 'Minimum monthly salary required for MAU staff membership (ETB)';
+  insertSetting.run('min_monthly_salary', '100', 'Minimum monthly salary required for MAU staff membership (ETB)');
+  db.prepare('UPDATE system_settings SET description = ? WHERE setting_key = ?')
+    .run(minSalaryDescription, 'min_monthly_salary');
   insertSetting.run('share_unit_price', '100', 'Price per single share in ETB');
   insertSetting.run('saving_interest_rate', '7', 'Annual regular saving interest rate (%)');
   insertSetting.run('loan_interest_rate', '15', 'Annual loan interest rate (%) - declining balance');
