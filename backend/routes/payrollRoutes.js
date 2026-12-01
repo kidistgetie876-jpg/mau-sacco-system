@@ -64,6 +64,12 @@ router.post('/process', authenticateToken, authorizeRoles('accountant'), (req, r
 
     for (const m of activeMembers) {
       const savingAmt = Number(m.monthly_regular_saving || 0);
+      const savingType =
+        m.monthly_saving_type === 'non_regular_saving' ? 'non_regular_saving' : 'regular_saving';
+      const savingBalanceColumn = {
+        regular_saving: 'regular_saving_balance',
+        non_regular_saving: 'non_regular_saving_balance',
+      }[savingType];
       let loanAmt = 0;
 
       const activeLoan = db
@@ -106,14 +112,14 @@ router.post('/process', authenticateToken, authorizeRoles('accountant'), (req, r
       }
 
       if (savingAmt > 0) {
-        const newSavingBal = Number((m.regular_saving_balance + savingAmt).toFixed(2));
-        db.prepare('UPDATE members SET regular_saving_balance = ? WHERE id = ?').run(newSavingBal, m.id);
+        const newSavingBal = Number((m[savingBalanceColumn] + savingAmt).toFixed(2));
+        db.prepare(`UPDATE members SET ${savingBalanceColumn} = ? WHERE id = ?`).run(newSavingBal, m.id);
         db.prepare(`
           INSERT INTO passbook_transactions (
             member_id, account_type, tx_type, amount, balance_after,
             payment_method, payroll_period, remarks, recorded_by
-          ) VALUES (?, 'regular_saving', 'deposit', ?, ?, 'payroll_deduction', ?, 'Monthly payroll saving', ?)
-        `).run(m.id, savingAmt, newSavingBal, payrollPeriod, req.user.id);
+          ) VALUES (?, ?, 'deposit', ?, ?, 'payroll_deduction', ?, 'Monthly payroll saving', ?)
+        `).run(m.id, savingType, savingAmt, newSavingBal, payrollPeriod, req.user.id);
       }
 
       const total = Number((savingAmt + loanAmt).toFixed(2));

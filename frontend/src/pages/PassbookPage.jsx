@@ -35,6 +35,7 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
   const selectedMemberShareCount = Number(selectedMemberData?.share_count ?? 0);
   const canManageSavingPlan = ['accountant', 'member'].includes(user.role);
   const [savingPlanAmount, setSavingPlanAmount] = useState('');
+  const [savingPlanType, setSavingPlanType] = useState('regular_saving');
   const [savingPlanSubmitting, setSavingPlanSubmitting] = useState(false);
   const [shareQuantity, setShareQuantity] = useState('1');
   const [sharePurchaseSubmitting, setSharePurchaseSubmitting] = useState(false);
@@ -130,7 +131,28 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
     if (selectedMemberData?.monthly_regular_saving != null) {
       setSavingPlanAmount(String(selectedMemberData.monthly_regular_saving));
     }
-  }, [selectedMemberId, selectedMemberData?.monthly_regular_saving]);
+    setSavingPlanType(
+      selectedMemberData?.monthly_saving_type === 'non_regular_saving'
+        ? 'non_regular_saving'
+        : 'regular_saving'
+    );
+  }, [
+    selectedMemberId,
+    selectedMemberData?.monthly_regular_saving,
+    selectedMemberData?.monthly_saving_type,
+  ]);
+
+  useEffect(() => {
+    if (savingPlanType === 'regular_saving' && !regularSavingEnabled && nonRegularSavingEnabled) {
+      setSavingPlanType('non_regular_saving');
+    } else if (
+      savingPlanType === 'non_regular_saving' &&
+      !nonRegularSavingEnabled &&
+      regularSavingEnabled
+    ) {
+      setSavingPlanType('regular_saving');
+    }
+  }, [savingPlanType, regularSavingEnabled, nonRegularSavingEnabled]);
 
   const handleTransaction = async (e) => {
     e.preventDefault();
@@ -163,7 +185,7 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
       onNotify('error', 'Monthly saving plan must be at least 100 ETB.');
       return;
     }
-    if (selectedMemberShareCount < 1) {
+    if (savingPlanType === 'regular_saving' && selectedMemberShareCount < 1) {
       onNotify('error', 'Member must purchase at least 1 share before starting a regular saving plan.');
       return;
     }
@@ -172,9 +194,10 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
     try {
       const res = await api.patch(`/savings/${selectedMemberId}/saving-plan`, {
         monthly_regular_saving: monthlyRegularSaving,
+        account_type: savingPlanType,
       });
       onNotify('success', res.data.message);
-      loadPassbook(selectedMemberId);
+      await loadPassbook(selectedMemberId);
       onRefresh();
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Failed to update monthly saving plan.');
@@ -238,16 +261,19 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
         </div>
       )}
 
-      {selectedMemberId && selectedMemberData && selectedMemberShareCount < 1 && (
-        <div className="p-3.5 rounded-lg border border-amber-200 bg-amber-50 text-sm text-amber-800">
-          Before starting Monthly Saving, purchase at least 1 share ({sharePrice} ETB/share).
-          {isMember
-            ? ' Use the Buy Share form below.'
-            : canPost
-              ? ' Record a Share Capital deposit below.'
-              : ' Please ask an accountant to record the share purchase.'}
-        </div>
-      )}
+      {selectedMemberId &&
+        selectedMemberData &&
+        savingPlanType === 'regular_saving' &&
+        selectedMemberShareCount < 1 && (
+          <div className="p-3.5 rounded-lg border border-amber-200 bg-amber-50 text-sm text-amber-800">
+            Before starting Monthly Saving, purchase at least 1 share ({sharePrice} ETB/share).
+            {isMember
+              ? ' Use the Buy Share form below.'
+              : canPost
+                ? ' Record a Share Capital deposit below.'
+                : ' Please ask an accountant to record the share purchase.'}
+          </div>
+        )}
 
       {isMember && selectedMemberId && selectedMemberIsActive && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
@@ -289,40 +315,66 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
         </div>
       )}
 
-      {canManageSavingPlan && regularSavingEnabled && selectedMemberId && selectedMemberIsActive && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-          <h3 className="text-lg font-bold text-slate-800 mb-3">
-            Start / Update Monthly Saving Plan (ETB/mo)
-          </h3>
-          <form onSubmit={handleSavingPlanUpdate} className="flex flex-col sm:flex-row sm:items-end gap-3">
-            <div className="w-full sm:max-w-xs">
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Monthly regular saving (minimum 100 ETB)
-              </label>
-              {selectedMemberShareCount < 1 && (
-                <p className="mb-1 text-xs text-amber-700">Purchase at least one share to activate this plan.</p>
-              )}
-              <input
-                type="number"
-                min="100"
-                step="0.01"
-                required
-                disabled={selectedMemberShareCount < 1}
-                value={savingPlanAmount}
-                onChange={(e) => setSavingPlanAmount(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={savingPlanSubmitting || selectedMemberShareCount < 1}
-              className="px-4 py-2 bg-blue-900 hover:bg-blue-800 disabled:opacity-50 text-white text-sm font-semibold rounded-lg cursor-pointer"
-            >
-              {savingPlanSubmitting ? 'Saving...' : 'Save Monthly Plan'}
-            </button>
-          </form>
-        </div>
-      )}
+      {canManageSavingPlan &&
+        (regularSavingEnabled || nonRegularSavingEnabled) &&
+        selectedMemberId &&
+        selectedMemberIsActive && (
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+            <h3 className="text-lg font-bold text-slate-800 mb-3">
+              Start / Update Monthly Saving Plan (ETB/mo)
+            </h3>
+            <p className="mb-3 text-sm text-slate-600">
+              {savingPlanType === 'regular_saving'
+                ? `Regular savings earn ${savingRate}% annual interest.`
+                : 'Non-Regular savings earn 0% interest.'}{' '}
+              Submitting posts this amount as a deposit now and sets it for future payroll deductions.
+            </p>
+            <form onSubmit={handleSavingPlanUpdate} className="flex flex-col sm:flex-row sm:items-end gap-3">
+              <div className="w-full sm:max-w-xs">
+                <label htmlFor="monthly-saving-type" className="block text-xs font-semibold text-slate-600 mb-1">
+                  Savings type
+                </label>
+                <select
+                  id="monthly-saving-type"
+                  value={savingPlanType}
+                  onChange={(e) => setSavingPlanType(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
+                >
+                  {regularSavingEnabled && <option value="regular_saving">Regular Saving</option>}
+                  {nonRegularSavingEnabled && <option value="non_regular_saving">Non-Regular Saving</option>}
+                </select>
+              </div>
+              <div className="w-full sm:max-w-xs">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Monthly saving (minimum 100 ETB)
+                </label>
+                {savingPlanType === 'regular_saving' && selectedMemberShareCount < 1 && (
+                  <p className="mb-1 text-xs text-amber-700">Purchase at least one share to activate this plan.</p>
+                )}
+                <input
+                  type="number"
+                  min="100"
+                  step="0.01"
+                  required
+                  disabled={savingPlanType === 'regular_saving' && selectedMemberShareCount < 1}
+                  value={savingPlanAmount}
+                  onChange={(e) => setSavingPlanAmount(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={
+                  savingPlanSubmitting ||
+                  (savingPlanType === 'regular_saving' && selectedMemberShareCount < 1)
+                }
+                className="px-4 py-2 bg-blue-900 hover:bg-blue-800 disabled:opacity-50 text-white text-sm font-semibold rounded-lg cursor-pointer"
+              >
+                {savingPlanSubmitting ? 'Saving...' : 'Save Monthly Plan'}
+              </button>
+            </form>
+          </div>
+        )}
 
       {canPost && selectedMemberId && selectedMemberIsActive && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">

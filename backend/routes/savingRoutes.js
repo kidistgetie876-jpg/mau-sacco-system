@@ -223,15 +223,14 @@ router.patch(
         db.exec('ROLLBACK');
         return res.status(400).json({ error: 'Only active members can start a saving plan.' });
       }
-      if (member.share_count < 1) {
-        db.exec('ROLLBACK');
-        return res.status(400).json({
-          error: 'Member must purchase at least 1 share before starting a regular saving plan.',
-        });
-      }
-
       const rawSavingPlan = req.body.monthly_regular_saving;
       const monthlyRegularSaving = Number(rawSavingPlan);
+      const savingType = req.body.account_type || 'regular_saving';
+      const balanceColumns = {
+        regular_saving: 'regular_saving_balance',
+        non_regular_saving: 'non_regular_saving_balance',
+      };
+      const balanceColumn = balanceColumns[savingType];
       if (
         rawSavingPlan == null ||
         String(rawSavingPlan).trim() === '' ||
@@ -241,20 +240,61 @@ router.patch(
         db.exec('ROLLBACK');
         return res.status(400).json({ error: 'Monthly saving plan must be at least 100 ETB.' });
       }
+      if (!balanceColumn) {
+        db.exec('ROLLBACK');
+        return res.status(400).json({ error: 'Invalid saving type.' });
+      }
+      const savingSetting = {
+        regular_saving: 'enable_regular_saving',
+        non_regular_saving: 'enable_non_regular_saving',
+      }[savingType];
+      if (getSetting(savingSetting, 1) !== 1) {
+        db.exec('ROLLBACK');
+        return res.status(400).json({ error: 'This saving type is disabled in system settings.' });
+      }
+      if (savingType === 'regular_saving' && member.share_count < 1) {
+        db.exec('ROLLBACK');
+        return res.status(400).json({
+          error: 'Member must purchase at least 1 share before starting a regular saving plan.',
+        });
+      }
 
-      db.prepare('UPDATE members SET monthly_regular_saving = ? WHERE id = ?')
-        .run(monthlyRegularSaving, memberId);
+      const savingAmount = Number(monthlyRegularSaving.toFixed(2));
+      const savingTypeLabel =
+        savingType === 'regular_saving' ? 'Regular Saving' : 'Non-Regular Saving';
+      const balanceAfter = Number((member[balanceColumn] + savingAmount).toFixed(2));
+      db.prepare(`
+        UPDATE members
+        SET monthly_regular_saving = ?, monthly_saving_type = ?, ${balanceColumn} = ?
+        WHERE id = ?
+      `).run(savingAmount, savingType, balanceAfter, memberId);
+      db.prepare(`
+        INSERT INTO passbook_transactions (
+          member_id, account_type, tx_type, amount, balance_after,
+          payment_method, remarks, recorded_by
+        ) VALUES (?, ?, 'deposit', ?, ?, 'system', ?, ?)
+      `).run(
+        memberId,
+        savingType,
+        savingAmount,
+        balanceAfter,
+        'Monthly saving plan contribution',
+        req.user.id
+      );
       logAudit(
         req.user.id,
         'UPDATE_SAVING_PLAN',
         'members',
         memberId,
-        `Monthly regular saving set to ${monthlyRegularSaving} ETB`
+        `Monthly ${savingTypeLabel} plan set to ${savingAmount} ETB; contribution posted`
       );
       db.exec('COMMIT');
       res.json({
-        message: 'Monthly saving plan updated.',
-        monthly_regular_saving: monthlyRegularSaving,
+        message: `Monthly saving plan updated and ${savingAmount} ETB deposited to ${savingTypeLabel}.`,
+        monthly_regular_saving: savingAmount,
+        monthly_saving_type: savingType,
+        amount: savingAmount,
+        balance_after: balanceAfter,
       });
     } catch (err) {
       db.exec('ROLLBACK');

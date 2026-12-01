@@ -58,6 +58,9 @@ function initDatabase() {
       monthly_salary REAL NOT NULL DEFAULT 0,
       annual_income_estimate REAL DEFAULT 0,
       monthly_regular_saving REAL NOT NULL DEFAULT 100,
+      monthly_saving_type TEXT NOT NULL DEFAULT 'regular_saving' CHECK (
+        monthly_saving_type IN ('regular_saving', 'non_regular_saving')
+      ),
       registration_fee REAL NOT NULL DEFAULT 50,
       bank_account TEXT,
       beneficiary_name TEXT,
@@ -301,6 +304,9 @@ function initDatabase() {
     .get();
   const memberColumns = new Set(db.prepare('PRAGMA table_info(members)').all().map((column) => column.name));
   const employeeIdValue = memberColumns.has('employee_id') ? 'employee_id' : 'NULL';
+  const monthlySavingTypeValue = memberColumns.has('monthly_saving_type')
+    ? 'monthly_saving_type'
+    : "'regular_saving'";
   const idCardPhotoValue = memberColumns.has('id_card_photo') ? 'id_card_photo' : 'NULL';
   const backIdPhotoValue = memberColumns.has('back_id_photo') ? 'back_id_photo' : 'NULL';
   const selfiePhotoValue = memberColumns.has('selfie_photo') ? 'selfie_photo' : 'NULL';
@@ -337,6 +343,9 @@ function initDatabase() {
           monthly_salary REAL NOT NULL DEFAULT 0,
           annual_income_estimate REAL DEFAULT 0,
           monthly_regular_saving REAL NOT NULL DEFAULT 100,
+          monthly_saving_type TEXT NOT NULL DEFAULT 'regular_saving' CHECK (
+            monthly_saving_type IN ('regular_saving', 'non_regular_saving')
+          ),
           registration_fee REAL NOT NULL DEFAULT 50,
           bank_account TEXT,
           beneficiary_name TEXT,
@@ -361,7 +370,7 @@ function initDatabase() {
           id, user_id, ledger_no, member_code, full_name, marital_status, job_title,
           department, staff_category, employment_type, phone, office_phone, email,
           zone, woreda, town, kebele, house_no, monthly_salary, annual_income_estimate,
-          monthly_regular_saving, registration_fee, bank_account, beneficiary_name,
+          monthly_regular_saving, monthly_saving_type, registration_fee, bank_account, beneficiary_name,
           beneficiary_relation, regular_saving_balance, non_regular_saving_balance,
           share_count, share_balance, warning_count, status, approved_by, joined_at,
           terminated_at, employee_id, id_card_photo, back_id_photo, selfie_photo, rejection_reason
@@ -370,7 +379,7 @@ function initDatabase() {
           id, user_id, ledger_no, member_code, full_name, marital_status, job_title,
           department, staff_category, employment_type, phone, office_phone, email,
           zone, woreda, town, kebele, house_no, monthly_salary, annual_income_estimate,
-          monthly_regular_saving, registration_fee, bank_account, beneficiary_name,
+          monthly_regular_saving, ${monthlySavingTypeValue}, registration_fee, bank_account, beneficiary_name,
           beneficiary_relation, regular_saving_balance, non_regular_saving_balance,
           share_count, share_balance, warning_count, status, approved_by, joined_at,
           terminated_at, ${employeeIdValue}, ${idCardPhotoValue}, ${backIdPhotoValue}, ${selfiePhotoValue}, ${rejectionReasonValue}
@@ -389,6 +398,7 @@ function initDatabase() {
   } else {
     for (const [column, definition] of [
       ['employee_id', 'TEXT'],
+      ['monthly_saving_type', "TEXT NOT NULL DEFAULT 'regular_saving' CHECK (monthly_saving_type IN ('regular_saving', 'non_regular_saving'))"],
       ['id_card_photo', 'TEXT'],
       ['back_id_photo', 'TEXT'],
       ['selfie_photo', 'TEXT'],
