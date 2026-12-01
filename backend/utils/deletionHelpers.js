@@ -50,6 +50,7 @@ function deleteMemberRecords(memberId, actorUserId, { deleteLinkedUser = true } 
   db.prepare('DELETE FROM payroll_deductions WHERE member_id = ?').run(memberId);
   db.prepare('DELETE FROM warnings WHERE member_id = ?').run(memberId);
   db.prepare('DELETE FROM dividend_distributions WHERE member_id = ?').run(memberId);
+  db.prepare('UPDATE financial_ledger SET member_id = NULL WHERE member_id = ?').run(memberId);
 
   const member = db.prepare(`
     SELECT m.id, m.user_id, u.username

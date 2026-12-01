@@ -49,7 +49,7 @@ router.get('/:memberId/passbook', authenticateToken, (req, res) => {
   res.json({ member, transactions });
 });
 
-router.post('/transaction', authenticateToken, authorizeRoles('accountant'), (req, res) => {
+router.post('/transaction', authenticateToken, authorizeRoles('accountant', 'member'), (req, res) => {
   const {
     member_id, account_type, tx_type, amount, share_qty, payment_method,
     payroll_period, reference_no, remarks,
@@ -64,9 +64,18 @@ router.post('/transaction', authenticateToken, authorizeRoles('accountant'), (re
   if (!['deposit', 'withdrawal'].includes(tx_type)) {
     return res.status(400).json({ error: 'Transaction type must be deposit or withdrawal.' });
   }
+  if (
+    req.user.role === 'member' &&
+    (account_type !== 'share' || tx_type !== 'deposit')
+  ) {
+    return res.status(403).json({ error: 'Members can only purchase shares through this endpoint.' });
+  }
   const method = payment_method || 'payroll_deduction';
   if (!['payroll_deduction', 'bank_transfer', 'system'].includes(method)) {
     return res.status(400).json({ error: 'Invalid payment method.' });
+  }
+  if (req.user.role === 'member' && method !== 'bank_transfer') {
+    return res.status(400).json({ error: 'Member share purchases must use bank transfer.' });
   }
   const savingSetting = {
     regular_saving: 'enable_regular_saving',
@@ -82,6 +91,10 @@ router.post('/transaction', authenticateToken, authorizeRoles('accountant'), (re
     if (!member) {
       db.exec('ROLLBACK');
       return res.status(404).json({ error: 'Member not found.' });
+    }
+    if (req.user.role === 'member' && Number(member.user_id) !== Number(req.user.id)) {
+      db.exec('ROLLBACK');
+      return res.status(403).json({ error: 'You can only purchase shares for your own account.' });
     }
     if (member.status !== 'active') {
       db.exec('ROLLBACK');
@@ -102,7 +115,7 @@ router.post('/transaction', authenticateToken, authorizeRoles('accountant'), (re
 
     const shareUnitPrice = getSetting('share_unit_price', 100);
     const qty = account_type === 'share' ? Number(share_qty) : 0;
-    if (account_type === 'share' && (!Number.isInteger(qty) || qty <= 0)) {
+    if (account_type === 'share' && (!Number.isSafeInteger(qty) || qty <= 0)) {
       db.exec('ROLLBACK');
       return res.status(400).json({ error: 'Share quantity must be a positive whole number.' });
     }
@@ -162,9 +175,23 @@ router.post('/transaction', authenticateToken, authorizeRoles('accountant'), (re
       req.user.id
     );
 
+    if (account_type === 'share' && tx_type === 'deposit') {
+      db.prepare(`
+        INSERT INTO financial_ledger (
+          entry_type, category, amount, description, bank_reference, recorded_by, member_id
+        ) VALUES ('income', 'share_capital', ?, ?, ?, ?, ?)
+      `).run(
+        txAmount,
+        `Share capital purchase (${qty} share${qty === 1 ? '' : 's'}) for ${member.member_code} (${member.full_name})`,
+        reference_no || null,
+        req.user.id,
+        member.id
+      );
+    }
+
     logAudit(req.user.id, 'PASSBOOK_TX', 'members', member.id, `${account_type} ${tx_type}: ${txAmount}`);
     db.exec('COMMIT');
-    res.status(201).json({ message: 'Transaction recorded.', balance_after: newBalance });
+    res.status(201).json({ message: 'Transaction recorded.', amount: txAmount, balance_after: newBalance });
   } catch (err) {
     db.exec('ROLLBACK');
     res.status(500).json({ error: err.message });

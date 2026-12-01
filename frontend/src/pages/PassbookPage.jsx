@@ -36,6 +36,15 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
   const canManageSavingPlan = ['accountant', 'member'].includes(user.role);
   const [savingPlanAmount, setSavingPlanAmount] = useState('');
   const [savingPlanSubmitting, setSavingPlanSubmitting] = useState(false);
+  const [shareQuantity, setShareQuantity] = useState('1');
+  const [sharePurchaseSubmitting, setSharePurchaseSubmitting] = useState(false);
+  const requestedShareQuantity = Number(shareQuantity);
+  const canPurchaseShare =
+    Number.isSafeInteger(requestedShareQuantity) &&
+    requestedShareQuantity >= 1 &&
+    Number.isFinite(sharePrice) &&
+    sharePrice > 0 &&
+    !sharePurchaseSubmitting;
 
   const [txForm, setTxForm] = useState({
     account_type: initialAccountType,
@@ -55,6 +64,34 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
       setPassbook(res.data);
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Could not load passbook.');
+    }
+  };
+
+  const handleSharePurchase = async (event) => {
+    event.preventDefault();
+    if (!selectedMemberId || !selectedMemberIsActive || !canPurchaseShare) return;
+
+    setSharePurchaseSubmitting(true);
+    try {
+      const response = await api.post('/savings/transaction', {
+        member_id: Number(selectedMemberId),
+        account_type: 'share',
+        tx_type: 'deposit',
+        share_qty: requestedShareQuantity,
+        payment_method: 'bank_transfer',
+        remarks: 'Member self-service share purchase',
+      });
+      setShareQuantity('1');
+      onNotify(
+        'success',
+        `Purchased ${requestedShareQuantity} share${requestedShareQuantity === 1 ? '' : 's'} for ${Number(response.data.amount).toLocaleString()} ETB.`
+      );
+      await loadPassbook(selectedMemberId);
+      onRefresh();
+    } catch (err) {
+      onNotify('error', err.response?.data?.error || 'Share purchase failed.');
+    } finally {
+      setSharePurchaseSubmitting(false);
     }
   };
 
@@ -203,8 +240,52 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
 
       {selectedMemberId && selectedMemberData && selectedMemberShareCount < 1 && (
         <div className="p-3.5 rounded-lg border border-amber-200 bg-amber-50 text-sm text-amber-800">
-          Before starting Regular Saving, purchase at least 1 Share ({sharePrice} ETB/share) using the Share Capital transaction below.
-          {!canPost && ' Please ask an accountant to record the share purchase.'}
+          Before starting Monthly Saving, purchase at least 1 share ({sharePrice} ETB/share).
+          {isMember
+            ? ' Use the Buy Share form below.'
+            : canPost
+              ? ' Record a Share Capital deposit below.'
+              : ' Please ask an accountant to record the share purchase.'}
+        </div>
+      )}
+
+      {isMember && selectedMemberId && selectedMemberIsActive && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+          <h3 className="text-lg font-bold text-slate-800">Buy Share / Share Capital</h3>
+          <p className="mt-1 text-sm text-slate-600">
+            {Number.isFinite(sharePrice) && sharePrice > 0
+              ? `Each share costs ${sharePrice.toLocaleString()} ETB. Your share balance and passbook will update after purchase.`
+              : 'The share price is unavailable. Please contact an accountant before purchasing.'}
+          </p>
+          <form onSubmit={handleSharePurchase} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="w-full sm:max-w-xs">
+              <label htmlFor="member-share-quantity" className="block text-xs font-semibold text-slate-600 mb-1">
+                Number of shares
+              </label>
+              <input
+                id="member-share-quantity"
+                type="number"
+                min="1"
+                step="1"
+                required
+                value={shareQuantity}
+                onChange={(event) => setShareQuantity(event.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+            </div>
+            <p className="text-sm font-semibold text-blue-900">
+              Total: {Number.isFinite(sharePrice) && sharePrice > 0 && Number.isSafeInteger(requestedShareQuantity) && requestedShareQuantity >= 1
+                ? (requestedShareQuantity * sharePrice).toLocaleString()
+                : '—'} ETB
+            </p>
+            <button
+              type="submit"
+              disabled={!canPurchaseShare}
+              className="px-4 py-2 bg-indigo-700 hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-50 text-white text-sm font-semibold rounded-lg"
+            >
+              {sharePurchaseSubmitting ? 'Processing…' : 'Buy Shares'}
+            </button>
+          </form>
         </div>
       )}
 
@@ -218,11 +299,15 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 Monthly regular saving (minimum 100 ETB)
               </label>
+              {selectedMemberShareCount < 1 && (
+                <p className="mb-1 text-xs text-amber-700">Purchase at least one share to activate this plan.</p>
+              )}
               <input
                 type="number"
                 min="100"
                 step="0.01"
                 required
+                disabled={selectedMemberShareCount < 1}
                 value={savingPlanAmount}
                 onChange={(e) => setSavingPlanAmount(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
