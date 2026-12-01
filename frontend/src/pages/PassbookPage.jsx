@@ -4,7 +4,8 @@ import api from '../api/client';
 
 export default function PassbookPage({ user, memberProfile, membersList, settings = [], onRefresh, onNotify }) {
   const isMember = user.role === 'member';
-  const canPost = ['accountant', 'admin'].includes(user.role);
+  const canPost = ['accountant', 'chairperson'].includes(user.role);
+  const canRunInterest = user.role === 'accountant';
   const savingRate =
     settings.find((s) => s.setting_key === 'saving_interest_rate')?.setting_value || '7';
   const regularSavingEnabled =
@@ -33,6 +34,18 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
   const currentPassbookMember =
     passbook && String(passbook.member.id) === selectedMemberId ? passbook.member : null;
   const selectedMemberData = currentPassbookMember || (isMember ? memberProfile : selectedMember);
+  const selectedInterestPreference =
+    selectedMemberData?.interest_preference === 'interest_free' ? 'interest_free' : 'conventional';
+  const selectedSavingType =
+    selectedMemberData?.monthly_saving_type === 'non_regular_saving'
+      ? 'Non-Regular'
+      : 'Regular';
+  const selectedMemberCombinedTotal = Number((
+    Number(selectedMemberData?.monthly_salary ?? 0) +
+    Number(selectedMemberData?.regular_saving_balance ?? 0) +
+    Number(selectedMemberData?.non_regular_saving_balance ?? 0) +
+    Number(selectedMemberData?.share_balance ?? 0)
+  ).toFixed(2));
   const selectedMemberShareCount = Number(selectedMemberData?.share_count ?? 0);
   const canManageSavingPlan = ['accountant', 'member'].includes(user.role);
   const canManageTransactions = ['accountant', 'member'].includes(user.role);
@@ -137,22 +150,23 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
 
     let active = true;
     let failureNotified = false;
-    const refreshSavingWindow = async () => {
+    const refreshPassbook = async () => {
       try {
-        const response = await api.get('/savings/window');
+        const response = await api.get(`/savings/${selectedMemberId}/passbook`);
         if (active) {
-          setSavingWindow(response.data);
+          setPassbook(response.data);
+          setSavingWindow(response.data.saving_window);
           failureNotified = false;
         }
       } catch (error) {
         if (active && !failureNotified) {
-          onNotify('error', error.response?.data?.error || 'Could not refresh saving window status.');
+          onNotify('error', error.response?.data?.error || 'Could not refresh the passbook.');
           failureNotified = true;
         }
       }
     };
 
-    const intervalId = window.setInterval(refreshSavingWindow, 60000);
+    const intervalId = window.setInterval(refreshPassbook, 60000);
     return () => {
       active = false;
       window.clearInterval(intervalId);
@@ -261,8 +275,7 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
         interest_preference: interestPreference,
       });
       onNotify('success', res.data.message);
-      await loadPassbook(selectedMemberId);
-      onRefresh();
+      await Promise.all([loadPassbook(selectedMemberId), onRefresh()]);
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Failed to update monthly saving plan.');
     } finally {
@@ -286,8 +299,104 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
     }
   };
 
+  const passbookTransactionsWithTotals = passbook
+    ? (() => {
+        const balances = {
+          regular_saving: Number(passbook.member.regular_saving_balance ?? 0),
+          non_regular_saving: Number(passbook.member.non_regular_saving_balance ?? 0),
+          share: Number(passbook.member.share_balance ?? 0),
+        };
+        const memberSalary = Number(passbook.member.monthly_salary ?? 0);
+        const accountBalanceKeys = {
+          regular_saving: 'regular_saving',
+          non_regular_saving: 'non_regular_saving',
+          share: 'share',
+        };
+
+        return passbook.transactions.map((transaction) => {
+          const totalBalanceAfter = Number(
+            (
+              memberSalary +
+              balances.regular_saving +
+              balances.non_regular_saving +
+              balances.share
+            ).toFixed(2)
+          );
+          const balanceKey = accountBalanceKeys[transaction.account_type];
+          const amount = Number(transaction.amount ?? 0);
+          const transactionEffect =
+            transaction.tx_type === 'withdrawal'
+              ? -amount
+              : ['deposit', 'interest', 'dividend'].includes(transaction.tx_type)
+                ? amount
+                : 0;
+
+          if (balanceKey && transactionEffect !== 0) {
+            balances[balanceKey] = Number((balances[balanceKey] - transactionEffect).toFixed(2));
+          }
+
+          return { ...transaction, total_balance_after: totalBalanceAfter };
+        });
+      })()
+    : [];
+
   return (
     <div className="space-y-6">
+      {isMember && selectedMemberData && (
+        <section className="rounded-xl bg-gradient-to-r from-blue-950 via-blue-900 to-teal-800 p-5 text-white shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-blue-100">Member Savings Summary</p>
+              <h2 className="mt-1 text-xl font-bold">{selectedMemberData.full_name || user.full_name}</h2>
+            </div>
+            <p className="rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold">
+              Member ID: {selectedMemberData.member_code || selectedMemberData.id}
+            </p>
+          </div>
+          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-6">
+            <div className="rounded-lg bg-white/10 p-3">
+              <p className="text-xs font-medium text-blue-100">Monthly Salary</p>
+              <p className="mt-1 text-lg font-bold">
+                {Number(selectedMemberData.monthly_salary ?? 0).toLocaleString()} ETB
+              </p>
+            </div>
+            <div className="rounded-lg bg-white/10 p-3">
+              <p className="text-xs font-medium text-blue-100">Planned Monthly {selectedSavingType} Saving</p>
+              <p className="mt-1 text-lg font-bold">
+                {Number(selectedMemberData.monthly_regular_saving ?? 0).toLocaleString()} ETB
+              </p>
+            </div>
+            <div className="rounded-lg bg-white/10 p-3">
+              <p className="text-xs font-medium text-blue-100">Regular Savings Balance</p>
+              <p className="mt-1 text-lg font-bold">
+                {Number(selectedMemberData.regular_saving_balance ?? 0).toLocaleString()} ETB
+              </p>
+            </div>
+            <div className="rounded-lg bg-white/10 p-3">
+              <p className="text-xs font-medium text-blue-100">Non-Regular Savings Balance</p>
+              <p className="mt-1 text-lg font-bold">
+                {Number(selectedMemberData.non_regular_saving_balance ?? 0).toLocaleString()} ETB
+              </p>
+            </div>
+            <div className="rounded-lg bg-white/10 p-3">
+              <p className="text-xs font-medium text-blue-100">Total (አጠቃላይ ድምር)</p>
+              <p className="mt-1 text-lg font-bold">
+                {selectedMemberCombinedTotal.toLocaleString()} ETB
+              </p>
+            </div>
+            <div className="rounded-lg bg-white/10 p-3">
+              <p className="text-xs font-medium text-blue-100">Interest Preference</p>
+              <p className="mt-1 text-lg font-bold">
+                {selectedInterestPreference === 'interest_free'
+                  ? 'Interest-Free · 0%'
+                  : `Conventional · ${savingRate}%`}
+              </p>
+              <p className="mt-1 text-xs text-blue-100">Annual rate applies to eligible Regular Savings.</p>
+            </div>
+          </div>
+        </section>
+      )}
+
       {!isMember && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-wrap gap-4 items-end justify-between">
           <div className="min-w-[260px]">
@@ -308,7 +417,7 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
             </select>
           </div>
 
-          {canPost && regularSavingEnabled && (
+          {canRunInterest && regularSavingEnabled && (
             <button
               onClick={handleRunInterest}
               className="inline-flex items-center gap-2 px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold rounded-lg cursor-pointer"
@@ -346,7 +455,7 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
           </div>
         )}
 
-      {isMember && selectedMemberId && selectedMemberIsActive && (
+      {isMember && selectedMemberId && selectedMemberIsActive && selectedMemberShareCount < 1 && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
           <h3 className="text-lg font-bold text-slate-800">Buy Share / Share Capital</h3>
           <p className="mt-1 text-sm text-slate-600">
@@ -568,6 +677,12 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Payroll Period</label>
                 <input
                   value={txForm.payroll_period}
+                  required={
+                    !isMember &&
+                    txForm.account_type !== 'share' &&
+                    txForm.tx_type === 'deposit' &&
+                    txForm.payment_method === 'payroll_deduction'
+                  }
                   onChange={(e) => setTxForm({ ...txForm, payroll_period: e.target.value })}
                   placeholder="e.g. Tikimt/2019"
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
@@ -614,6 +729,14 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
               Passbook — {passbook.member.full_name} ({passbook.member.member_code})
             </h3>
             <div className="flex flex-wrap gap-2 text-xs font-semibold">
+              <span className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-800">
+                Total: {Number((
+                  Number(passbook.member.monthly_salary ?? 0) +
+                  Number(passbook.member.regular_saving_balance ?? 0) +
+                  Number(passbook.member.non_regular_saving_balance ?? 0) +
+                  Number(passbook.member.share_balance ?? 0)
+                ).toFixed(2)).toLocaleString()} ETB
+              </span>
               <span className="px-3 py-1.5 rounded-lg bg-blue-50 text-blue-900">
                 Regular: {passbook.member.regular_saving_balance.toLocaleString()} ETB
               </span>
@@ -632,23 +755,24 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
                 <tr>
                   <th className="px-3 py-3">Date (ቀን)</th>
                   <th className="px-3 py-3">Account</th>
-                  <th className="px-3 py-3">Type (ገቢ/ወጪ/ወለድ)</th>
+                  <th className="px-3 py-3">Type (Deposit / Payroll / Withdrawal)</th>
                   <th className="px-3 py-3">Shares</th>
                   <th className="px-3 py-3">Amount (ETB)</th>
                   <th className="px-3 py-3">Balance (ቀሪ)</th>
-                  <th className="px-3 py-3">Period / Remarks</th>
+                  <th className="px-3 py-3">Total (አጠቃላይ)</th>
+                  <th className="px-3 py-3">Payroll Period / Reference / Remarks</th>
                   <th className="px-3 py-3">Recorded By</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {passbook.transactions.length === 0 && (
                   <tr>
-                    <td colSpan="8" className="px-4 py-6 text-center text-slate-400">
+                    <td colSpan="9" className="px-4 py-6 text-center text-slate-400">
                       No passbook entries yet.
                     </td>
                   </tr>
                 )}
-                {passbook.transactions.map((t) => (
+                {passbookTransactionsWithTotals.map((t) => (
                   <tr key={t.id}>
                     <td className="px-3 py-3 text-slate-600">
                       {new Date(t.tx_date).toLocaleDateString()}
@@ -664,15 +788,23 @@ export default function PassbookPage({ user, memberProfile, membersList, setting
                             : 'bg-emerald-100 text-emerald-800'
                         }`}
                       >
-                        {t.tx_type}
+                        {t.tx_type === 'deposit' && t.payment_method === 'payroll_deduction'
+                          ? 'Payroll Deposit'
+                          : t.tx_type.charAt(0).toUpperCase() + t.tx_type.slice(1)}
                       </span>
                     </td>
                     <td className="px-3 py-3">
                       {t.share_qty > 0 ? `${t.share_qty} × ${t.unit_share_price}` : '-'}
                     </td>
-                    <td className="px-3 py-3 font-semibold">{t.amount.toLocaleString()}</td>
+                    <td className={`px-3 py-3 font-semibold ${t.tx_type === 'withdrawal' ? 'text-red-700' : ''}`}>
+                      {t.tx_type === 'withdrawal' ? '-' : ''}
+                      {t.amount.toLocaleString()}
+                    </td>
                     <td className="px-3 py-3 font-bold text-blue-900">
                       {t.balance_after == null ? '—' : t.balance_after.toLocaleString()}
+                    </td>
+                    <td className="px-3 py-3 font-bold text-teal-900">
+                      {t.total_balance_after.toLocaleString()}
                     </td>
                     <td className="px-3 py-3 text-slate-600">
                       {t.payroll_period ? `[${t.payroll_period}] ` : ''}

@@ -149,12 +149,15 @@ router.get('/:memberId/passbook', authenticateToken, (req, res) => {
     id: `registration-fee-${transaction.id}`,
   }));
   const transactions = [...savingTransactions, ...registrationFeeTransactions]
-    .sort((a, b) => String(b.tx_date).localeCompare(String(a.tx_date)) || String(b.id).localeCompare(String(a.id)));
+    .sort((a, b) => (
+      String(b.tx_date).localeCompare(String(a.tx_date)) ||
+      Number(String(b.id).match(/\d+$/)?.[0] || 0) - Number(String(a.id).match(/\d+$/)?.[0] || 0)
+    ));
 
   res.json({ member, transactions, saving_window: getRegularSavingWindow() });
 });
 
-router.post('/transaction', authenticateToken, authorizeRoles('accountant', 'member'), (req, res) => {
+router.post('/transaction', authenticateToken, authorizeRoles('accountant', 'chairperson', 'member'), (req, res) => {
   const {
     member_id, account_type, tx_type, amount, share_qty, payment_method,
     payroll_period, reference_no, remarks,
@@ -169,11 +172,16 @@ router.post('/transaction', authenticateToken, authorizeRoles('accountant', 'mem
   if (!['deposit', 'withdrawal'].includes(tx_type)) {
     return res.status(400).json({ error: 'Transaction type must be deposit or withdrawal.' });
   }
-  if (req.user.role === 'member' && (
-    (account_type === 'share' && tx_type !== 'deposit') ||
-    !['share', 'regular_saving', 'non_regular_saving'].includes(account_type)
-  )) {
-    return res.status(403).json({ error: 'Members can only deposit shares or transact on their savings accounts.' });
+  if (req.user.role === 'member') {
+    const canPostSavings =
+      ['regular_saving', 'non_regular_saving'].includes(account_type) &&
+      ['deposit', 'withdrawal'].includes(tx_type);
+    const canPurchaseShare = account_type === 'share' && tx_type === 'deposit';
+    if (!canPostSavings && !canPurchaseShare) {
+      return res.status(403).json({
+        error: 'Members may deposit or withdraw savings, and may only deposit shares.',
+      });
+    }
   }
   const method = payment_method || 'payroll_deduction';
   if (!['payroll_deduction', 'bank_transfer', 'system'].includes(method)) {
@@ -181,6 +189,15 @@ router.post('/transaction', authenticateToken, authorizeRoles('accountant', 'mem
   }
   if (req.user.role === 'member' && method !== 'bank_transfer') {
     return res.status(400).json({ error: 'Member-initiated transactions must use bank transfer.' });
+  }
+  const transactionPayrollPeriod = String(payroll_period || '').trim();
+  if (
+    account_type !== 'share' &&
+    tx_type === 'deposit' &&
+    method === 'payroll_deduction' &&
+    !transactionPayrollPeriod
+  ) {
+    return res.status(400).json({ error: 'Payroll period is required for payroll saving deposits.' });
   }
   const savingSetting = {
     regular_saving: 'enable_regular_saving',
@@ -201,11 +218,22 @@ router.post('/transaction', authenticateToken, authorizeRoles('accountant', 'mem
       db.exec('ROLLBACK');
       return res.status(403).json({ error: 'You can only transact on your own account.' });
     }
+    if (
+      req.user.role === 'member' &&
+      account_type === 'share' &&
+      tx_type === 'deposit' &&
+      member.share_count > 0
+    ) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({
+        error: 'Initial share purchase is already complete for this membership.',
+      });
+    }
     if (member.status !== 'active') {
       db.exec('ROLLBACK');
       return res.status(400).json({ error: 'Member is not active.' });
     }
-    const regularWindow =
+    let regularWindow =
       account_type === 'regular_saving' ? getRegularSavingWindow() : null;
     if (regularWindow && !regularWindow.is_open) {
       db.exec('ROLLBACK');
@@ -243,44 +271,117 @@ router.post('/transaction', authenticateToken, authorizeRoles('accountant', 'mem
       share: 'share_balance',
     };
     const balanceColumn = balanceColumns[account_type];
-    const currentBalance = member[balanceColumn];
+    const currentBalance = Number(member[balanceColumn] ?? 0);
     if (account_type === 'share' && tx_type === 'withdrawal' && qty > member.share_count) {
       db.exec('ROLLBACK');
       return res.status(400).json({ error: 'Insufficient share balance for withdrawal.' });
     }
-    if (tx_type === 'withdrawal' && txAmount > currentBalance) {
-      db.exec('ROLLBACK');
-      return res.status(400).json({ error: 'Insufficient balance for withdrawal.' });
-    }
-    const newBalance = Number(
-      (tx_type === 'withdrawal' ? currentBalance - txAmount : currentBalance + txAmount).toFixed(2)
-    );
+    const balanceUpdates = {};
+    let ledgerTransactions;
+    if (
+      tx_type === 'withdrawal' &&
+      ['regular_saving', 'non_regular_saving'].includes(account_type)
+    ) {
+      const otherAccountType =
+        account_type === 'regular_saving' ? 'non_regular_saving' : 'regular_saving';
+      const selectedBalance = Number(member[balanceColumn] ?? 0);
+      const otherBalance = Number(member[balanceColumns[otherAccountType]] ?? 0);
+      const selectedAvailable = Math.max(0, selectedBalance);
+      const otherAvailable = Math.max(0, otherBalance);
+      const totalAvailable = Number((selectedAvailable + otherAvailable).toFixed(2));
+      if (txAmount > totalAvailable) {
+        db.exec('ROLLBACK');
+        return res.status(400).json({ error: 'Insufficient combined savings balance for withdrawal.' });
+      }
 
-    db.prepare(`UPDATE members SET ${balanceColumn} = ? WHERE id = ?`).run(newBalance, member.id);
+      const selectedDebit = Math.min(txAmount, selectedAvailable);
+      const otherDebit = Number((txAmount - selectedDebit).toFixed(2));
+      if (otherDebit > 0 && otherAccountType === 'regular_saving') {
+        if (getSetting('enable_regular_saving', 1) !== 1) {
+          db.exec('ROLLBACK');
+          return res.status(400).json({ error: 'Regular saving is disabled in system settings.' });
+        }
+        regularWindow = getRegularSavingWindow();
+        if (!regularWindow.is_open) {
+          db.exec('ROLLBACK');
+          return res.status(423).json({
+            error: 'Monthly regular saving window is currently closed. Please wait for the chairperson to open this month’s window.',
+          });
+        }
+      }
+
+      const selectedBalanceAfter = Number((selectedBalance - selectedDebit).toFixed(2));
+      const otherBalanceAfter = Number((otherBalance - otherDebit).toFixed(2));
+      balanceUpdates[account_type] = selectedBalanceAfter;
+      ledgerTransactions = [];
+      if (selectedDebit > 0) {
+        ledgerTransactions.push({
+          account_type,
+          amount: selectedDebit,
+          balance_after: selectedBalanceAfter,
+        });
+      }
+      if (otherDebit > 0) {
+        balanceUpdates[otherAccountType] = otherBalanceAfter;
+        ledgerTransactions.push({
+          account_type: otherAccountType,
+          amount: otherDebit,
+          balance_after: otherBalanceAfter,
+        });
+      }
+    } else {
+      if (tx_type === 'withdrawal' && txAmount > currentBalance) {
+        db.exec('ROLLBACK');
+        return res.status(400).json({ error: 'Insufficient balance for withdrawal.' });
+      }
+      const newBalance = Number(
+        (tx_type === 'withdrawal' ? currentBalance - txAmount : currentBalance + txAmount).toFixed(2)
+      );
+      balanceUpdates[account_type] = newBalance;
+      ledgerTransactions = [{
+        account_type,
+        amount: txAmount,
+        balance_after: newBalance,
+      }];
+    }
+
+    for (const [updatedAccountType, updatedBalance] of Object.entries(balanceUpdates)) {
+      db.prepare(`UPDATE members SET ${balanceColumns[updatedAccountType]} = ? WHERE id = ?`)
+        .run(updatedBalance, member.id);
+    }
     if (account_type === 'share' && qty > 0) {
       const newQty = tx_type === 'withdrawal' ? member.share_count - qty : member.share_count + qty;
       db.prepare('UPDATE members SET share_count = ? WHERE id = ?').run(newQty, member.id);
     }
 
-    db.prepare(`
+    const insertTransaction = db.prepare(`
       INSERT INTO passbook_transactions (
         member_id, account_type, tx_type, unit_share_price, share_qty,
         amount, balance_after, payment_method, payroll_period, reference_no, remarks, recorded_by
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      member.id,
-      account_type,
-      tx_type,
-      account_type === 'share' ? shareUnitPrice : 0,
-      qty,
-      txAmount,
-      newBalance,
-      method,
-      payroll_period || regularWindow?.period || null,
-      reference_no || null,
-      remarks || null,
-      req.user.id
-    );
+    `);
+    for (const transaction of ledgerTransactions) {
+      const transactionRemarks = transaction.account_type === account_type
+        ? remarks || null
+        : [
+            remarks,
+            `Additional amount debited from ${transaction.account_type.replace(/_/g, ' ')}`,
+          ].filter(Boolean).join(' — ');
+      insertTransaction.run(
+        member.id,
+        transaction.account_type,
+        tx_type,
+        transaction.account_type === 'share' ? shareUnitPrice : 0,
+        transaction.account_type === 'share' ? qty : 0,
+        transaction.amount,
+        transaction.balance_after,
+        method,
+        transactionPayrollPeriod || regularWindow?.period || null,
+        reference_no || null,
+        transactionRemarks,
+        req.user.id
+      );
+    }
 
     if (account_type === 'share' && tx_type === 'deposit') {
       db.prepare(`
@@ -296,15 +397,30 @@ router.post('/transaction', authenticateToken, authorizeRoles('accountant', 'mem
       );
     }
 
+    const ledgerSummary = ledgerTransactions
+      .map((transaction) => `${transaction.account_type}: ${transaction.amount}`)
+      .join(', ');
     logAudit(
       req.user.id,
       'PASSBOOK_TX',
       'members',
       member.id,
-      `${account_type} ${tx_type}: ${txAmount}${regularWindow ? ` during saving window ${regularWindow.period}` : ''}`
+      `${account_type} ${tx_type}: ${txAmount}; ledger entries ${ledgerSummary}${regularWindow ? ` during saving window ${regularWindow.period}` : ''}`
     );
+    const totalBalanceAfter = Number((
+      Number(member.monthly_salary ?? 0) +
+      Number(balanceUpdates.regular_saving ?? member.regular_saving_balance ?? 0) +
+      Number(balanceUpdates.non_regular_saving ?? member.non_regular_saving_balance ?? 0) +
+      Number(balanceUpdates.share ?? member.share_balance ?? 0)
+    ).toFixed(2));
     db.exec('COMMIT');
-    res.status(201).json({ message: 'Transaction recorded.', amount: txAmount, balance_after: newBalance });
+    res.status(201).json({
+      message: 'Transaction recorded.',
+      amount: txAmount,
+      balance_after: balanceUpdates[account_type],
+      total_balance_after: totalBalanceAfter,
+      debit_breakdown: tx_type === 'withdrawal' ? ledgerTransactions : undefined,
+    });
   } catch (err) {
     db.exec('ROLLBACK');
     res.status(500).json({ error: err.message });
