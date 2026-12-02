@@ -65,7 +65,16 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
   const loadDailyTransactions = async () => {
     try {
       const res = await api.get('/accountant/daily-transactions', { params: { date: transactionDate } });
-      setDailyTransactions(res.data);
+      const transactions = Array.isArray(res.data?.transactions)
+        ? res.data.transactions.filter(Boolean)
+        : Array.isArray(res.data)
+          ? res.data.filter(Boolean)
+          : [];
+      setDailyTransactions({
+        ...res.data,
+        count: Number.isFinite(Number(res.data?.count)) ? Number(res.data.count) : transactions.length,
+        transactions,
+      });
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Failed to load daily transactions.');
     }
@@ -479,7 +488,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {dailyTransactions?.transactions.map((transaction) => (
+                {dailyTransactions?.transactions?.map((transaction) => (
                   <tr key={`${transaction.source}-${transaction.id}`}>
                     <td className="px-3 py-3">{new Date(transaction.transaction_date).toLocaleTimeString()}</td>
                     <td className="px-3 py-3">
@@ -487,7 +496,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
                         ? `${transaction.full_name} (${transaction.member_code})`
                         : '-'}
                     </td>
-                    <td className="px-3 py-3 capitalize">{transaction.source.replace('_', ' ')}</td>
+                    <td className="px-3 py-3 capitalize">{(transaction.source || 'other').replace('_', ' ')}</td>
                     <td className="px-3 py-3">
                       {transaction.category} / {transaction.transaction_type}
                     </td>
@@ -497,7 +506,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
                     </td>
                   </tr>
                 ))}
-                {dailyTransactions?.transactions.length === 0 && (
+                {dailyTransactions?.transactions?.length === 0 && (
                   <tr>
                     <td colSpan="6" className="px-3 py-6 text-center text-slate-400">
                       No transactions recorded for this date.

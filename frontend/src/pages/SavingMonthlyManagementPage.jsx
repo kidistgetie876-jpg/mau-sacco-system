@@ -18,7 +18,9 @@ export default function SavingMonthlyManagementPage({ onNotify }) {
         const response = await api.get('/savings/monthly-windows', {
           params: { budget_year: budgetYear },
         });
-        if (active) setMonthlyWindows(response.data);
+        if (active) {
+          setMonthlyWindows(Array.isArray(response.data) ? response.data.filter(Boolean) : []);
+        }
       } catch (error) {
         if (active) {
           onNotify('error', error.response?.data?.error || 'Could not load monthly saving windows.');
@@ -42,12 +44,20 @@ export default function SavingMonthlyManagementPage({ onNotify }) {
         `/savings/monthly-windows/${budgetYear}/${encodeURIComponent(monthName)}`,
         { status }
       );
-      setMonthlyWindows((current) =>
-        current.map((month) =>
-          month.month_name === monthName ? response.data.window : month
-        )
-      );
-      onNotify('success', response.data.message);
+      setMonthlyWindows((current) => {
+        const windows = Array.isArray(current) ? current.filter(Boolean) : [];
+        const responseWindow = response.data?.window;
+        const updatedWindow = responseWindow?.month_name ? responseWindow : {
+          month_name: monthName,
+          budget_year: Number(budgetYear),
+          status,
+        };
+        const alreadyExists = windows.some((month) => month?.month_name === monthName);
+        return alreadyExists
+          ? windows.map((month) => month?.month_name === monthName ? updatedWindow : month)
+          : [...windows, updatedWindow];
+      });
+      onNotify('success', response.data?.message || 'Monthly saving window updated.');
     } catch (error) {
       onNotify('error', error.response?.data?.error || 'Could not update monthly saving window.');
     } finally {
@@ -104,7 +114,7 @@ export default function SavingMonthlyManagementPage({ onNotify }) {
               </tr>
             ) : (
               CALENDAR_MONTHS.map((monthName) => {
-                const month = monthlyWindows.find((item) => item.month_name === monthName);
+                const month = monthlyWindows.find((item) => item?.month_name === monthName);
                 const isOpen = month?.status === 'open';
                 return (
                   <tr key={monthName}>

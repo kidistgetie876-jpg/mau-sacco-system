@@ -5,7 +5,6 @@ import { CALENDAR_MONTHS, getCurrentCalendarPeriod } from '../utils/calendar';
 
 export default function SavingsManagementPage({ user, memberProfile, membersList, settings = [], onRefresh, onNotify }) {
   const isMember = user.role === 'member';
-  const canPost = ['accountant', 'chairperson'].includes(user.role);
   const canRunInterest = user.role === 'accountant';
   const savingRate =
     settings.find((s) => s.setting_key === 'saving_interest_rate')?.setting_value || '7';
@@ -16,12 +15,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
   const sharePrice = Number(
     settings.find((s) => s.setting_key === 'share_unit_price')?.setting_value ?? 100
   );
-  const initialAccountType = regularSavingEnabled
-    ? 'regular_saving'
-    : nonRegularSavingEnabled
-      ? 'non_regular_saving'
-      : 'share';
-
   const [selectedMemberId, setSelectedMemberId] = useState(() => {
     if (isMember && memberProfile) return String(memberProfile.id);
     return membersList[0] ? String(membersList[0].id) : '';
@@ -44,7 +37,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
       ? 'Non-Regular'
       : 'Regular';
   const selectedMemberCombinedTotal = Number((
-    Number(selectedMemberData?.monthly_salary ?? 0) +
     Number(selectedMemberData?.regular_saving_balance ?? 0) +
     Number(selectedMemberData?.non_regular_saving_balance ?? 0) +
     Number(selectedMemberData?.share_balance ?? 0)
@@ -54,7 +46,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
     selectedMemberShareCount > 0 && Number(selectedMemberData?.share_balance ?? 0) > 0;
   const savingsLockedForMember = isMember && !selectedMemberHasInitialShares;
   const canManageSavingPlan = ['accountant', 'member'].includes(user.role);
-  const canManageTransactions = ['accountant', 'member'].includes(user.role);
   const regularSavingWindow = monthlyWindows.find((month) =>
     month.month_name === targetPeriod.month_name &&
     Number(month.budget_year) === Number(targetPeriod.budget_year)
@@ -64,7 +55,18 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
   const [savingPlanType, setSavingPlanType] = useState('regular_saving');
   const [interestPreference, setInterestPreference] = useState('conventional');
   const [savingPlanSubmitting, setSavingPlanSubmitting] = useState(false);
+  const [savingPlanReferenceNo, setSavingPlanReferenceNo] = useState('');
+  const [nonRegularTransactionMemberId, setNonRegularTransactionMemberId] = useState(null);
+  const [nonRegularTransaction, setNonRegularTransaction] = useState({
+    tx_type: 'deposit',
+    amount: '',
+    payment_method: 'payroll_deduction',
+    reference_no: '',
+    remarks: '',
+  });
+  const [nonRegularTransactionSubmitting, setNonRegularTransactionSubmitting] = useState(false);
   const [shareQuantity, setShareQuantity] = useState('1');
+  const [shareReferenceNo, setShareReferenceNo] = useState('');
   const [sharePurchaseSubmitting, setSharePurchaseSubmitting] = useState(false);
   const requestedShareQuantity = Number(shareQuantity);
   const canPurchaseShare =
@@ -73,33 +75,27 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
     Number.isFinite(sharePrice) &&
     sharePrice > 0 &&
     !sharePurchaseSubmitting;
-
-  const [txForm, setTxForm] = useState({
-    account_type: initialAccountType,
-    tx_type: 'deposit',
-    amount: '',
-    share_qty: '',
-    payment_method: 'payroll_deduction',
-    payroll_period: '',
-    reference_no: '',
-    remarks: '',
-  });
-  const transactionAccountType = isMember ? 'non_regular_saving' : txForm.account_type;
-  const selectedSavingsBalance = transactionAccountType === 'regular_saving'
-    ? Number(selectedMemberData?.regular_saving_balance ?? 0)
-    : Number(selectedMemberData?.non_regular_saving_balance ?? 0);
-  const transactionUsesRegularSaving =
-    transactionAccountType === 'regular_saving' ||
-    (txForm.tx_type === 'withdrawal' && Number(txForm.amount) > selectedSavingsBalance);
   const selectedSavingTypeEnabled =
     savingPlanType === 'regular_saving' ? regularSavingEnabled : nonRegularSavingEnabled;
   const showSavingPlanFields = !isMember || savingPlanType === 'regular_saving';
-  const showSavingsTransactionCard = !isMember || savingPlanType === 'non_regular_saving';
+  const showNonRegularTransactionForm =
+    savingPlanType === 'non_regular_saving' &&
+    nonRegularTransactionMemberId === selectedMemberId;
+  const availableSavingsBalance = Number((
+    Number(selectedMemberData?.regular_saving_balance ?? 0) +
+    Number(selectedMemberData?.non_regular_saving_balance ?? 0)
+  ).toFixed(2));
+  const requestedNonRegularAmount = Number(nonRegularTransaction.amount);
+  const nonRegularWithdrawalExceedsBalance =
+    nonRegularTransaction.tx_type === 'withdrawal' &&
+    nonRegularTransaction.amount !== '' &&
+    Number.isFinite(requestedNonRegularAmount) &&
+    requestedNonRegularAmount > availableSavingsBalance;
 
   const loadPassbook = async (id) => {
     if (!id) return;
     try {
-      const res = await api.get(`/savings/${id}/passbook`);
+      const res = await api.get(`/passbook/${id}`);
       setPassbook(res.data);
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Could not load passbook.');
@@ -142,19 +138,21 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
 
     setSharePurchaseSubmitting(true);
     try {
-      const response = await api.post('/savings/transaction', {
+      const response = await api.post('/transactions/deposit', {
         member_id: Number(selectedMemberId),
         account_type: 'share',
         tx_type: 'deposit',
         share_qty: requestedShareQuantity,
         payment_method: 'bank_transfer',
+        reference_no: shareReferenceNo,
         remarks: 'Member self-service share purchase',
       });
       setShareQuantity('1');
+      setShareReferenceNo('');
       onNotify(
         'success',
         response.data.status === 'pending'
-          ? `Share purchase submitted for approval: ${Number(response.data.amount).toLocaleString()} ETB.`
+          ? `Share purchase submitted for accountant / bank verification: ${Number(response.data.amount).toLocaleString()} ETB.`
           : `Purchased ${requestedShareQuantity} share${requestedShareQuantity === 1 ? '' : 's'} for ${Number(response.data.amount).toLocaleString()} ETB.`
       );
       await loadPassbook(selectedMemberId);
@@ -163,6 +161,62 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
       onNotify('error', err.response?.data?.error || 'Share purchase failed.');
     } finally {
       setSharePurchaseSubmitting(false);
+    }
+  };
+
+  const handleNonRegularTransaction = async (event) => {
+    event.preventDefault();
+    if (!selectedMemberId || !selectedMemberIsActive || savingsLockedForMember) return;
+
+    if (!Number.isFinite(requestedNonRegularAmount) || requestedNonRegularAmount <= 0) {
+      onNotify('error', 'Enter a transaction amount greater than zero.');
+      return;
+    }
+    if (nonRegularWithdrawalExceedsBalance) {
+      onNotify('error', `Insufficient savings balance. Available balance: ${availableSavingsBalance.toLocaleString()} ETB.`);
+      return;
+    }
+
+    setNonRegularTransactionSubmitting(true);
+    try {
+      const paymentMethod = isMember ? 'bank_transfer' : nonRegularTransaction.payment_method;
+      const endpoint = isMember
+        ? nonRegularTransaction.tx_type === 'withdrawal'
+          ? '/transactions/withdrawal'
+          : '/transactions/deposit'
+        : '/savings/transaction';
+      const response = await api.post(endpoint, {
+        ...nonRegularTransaction,
+        account_type: 'non_regular_saving',
+        amount: requestedNonRegularAmount,
+        payment_method: paymentMethod,
+        payroll_period:
+          !isMember &&
+          nonRegularTransaction.tx_type === 'deposit' &&
+          paymentMethod === 'payroll_deduction'
+            ? `${targetPeriod.month_name}/${targetPeriod.budget_year}`
+            : '',
+        month_name: targetPeriod.month_name,
+        budget_year: Number(targetPeriod.budget_year),
+        member_id: Number(selectedMemberId),
+      });
+      onNotify(
+        'success',
+        response.data.status === 'pending'
+          ? response.data.message
+          : response.data.message || 'Non-Regular saving transaction recorded.'
+      );
+      setNonRegularTransaction((current) => ({
+        ...current,
+        amount: '',
+        reference_no: '',
+        remarks: '',
+      }));
+      await Promise.all([loadPassbook(selectedMemberId), onRefresh()]);
+    } catch (error) {
+      onNotify('error', error.response?.data?.error || 'Non-Regular saving transaction failed.');
+    } finally {
+      setNonRegularTransactionSubmitting(false);
     }
   };
 
@@ -176,24 +230,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
   }, [memberProfile, membersList]);
 
   useEffect(() => {
-    const typeEnabled =
-      txForm.account_type === 'share' ||
-      (txForm.account_type === 'regular_saving' && regularSavingEnabled) ||
-      (txForm.account_type === 'non_regular_saving' && nonRegularSavingEnabled);
-    if (!typeEnabled) {
-      setTxForm((previous) => ({
-        ...previous,
-        account_type: regularSavingEnabled
-          ? 'regular_saving'
-          : nonRegularSavingEnabled
-            ? 'non_regular_saving'
-            : 'share',
-        tx_type: 'deposit',
-      }));
-    }
-  }, [txForm.account_type, regularSavingEnabled, nonRegularSavingEnabled]);
-
-  useEffect(() => {
     if (selectedMemberId) loadPassbook(selectedMemberId);
   }, [selectedMemberId]);
 
@@ -204,7 +240,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
     let failureNotified = false;
     const refreshPassbook = async () => {
       try {
-        const response = await api.get(`/savings/${selectedMemberId}/passbook`);
+        const response = await api.get(`/passbook/${selectedMemberId}`);
         if (active) {
           setPassbook(response.data);
           failureNotified = false;
@@ -217,7 +253,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
       }
     };
 
-    const intervalId = window.setInterval(refreshPassbook, 60000);
+    const intervalId = window.setInterval(refreshPassbook, 15000);
     return () => {
       active = false;
       window.clearInterval(intervalId);
@@ -286,49 +322,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
     }
   }, [savingPlanType, regularSavingEnabled, nonRegularSavingEnabled]);
 
-  const handleTransaction = async (e) => {
-    e.preventDefault();
-    if (savingsLockedForMember) {
-      onNotify('error', 'Please purchase your initial share(s) first before starting savings.');
-      return;
-    }
-    if (
-      transactionAccountType === 'regular_saving' &&
-      txForm.tx_type === 'deposit' &&
-      !selectedMemberHasInitialShares
-    ) {
-      onNotify('error', 'Member must purchase at least 1 share before starting regular saving.');
-      return;
-    }
-    try {
-      if (transactionUsesRegularSaving && !(await refreshTargetMonthlyWindow())) {
-        onNotify(
-          'error',
-          `The regular saving window for ${targetPeriod.month_name}/${targetPeriod.budget_year} is currently closed.`
-        );
-        return;
-      }
-      const response = await api.post('/savings/transaction', {
-        ...txForm,
-        account_type: transactionAccountType,
-        payment_method: isMember ? 'bank_transfer' : txForm.payment_method,
-        month_name: targetPeriod.month_name,
-        budget_year: Number(targetPeriod.budget_year),
-        member_id: Number(selectedMemberId),
-      });
-      onNotify(
-        'success',
-        response.data.status === 'pending'
-          ? response.data.message
-          : 'Passbook transaction recorded.'
-      );
-      setTxForm({ ...txForm, amount: '', share_qty: '', reference_no: '', remarks: '' });
-      await Promise.all([loadPassbook(selectedMemberId), onRefresh()]);
-    } catch (err) {
-      onNotify('error', err.response?.data?.error || 'Transaction failed.');
-    }
-  };
-
   const handleSavingPlanUpdate = async (e) => {
     e.preventDefault();
     if (savingsLockedForMember) {
@@ -359,7 +352,9 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
         interest_preference: interestPreference,
         month_name: targetPeriod.month_name,
         budget_year: Number(targetPeriod.budget_year),
+        reference_no: savingPlanReferenceNo,
       });
+      setSavingPlanReferenceNo('');
       onNotify('success', res.data.message);
       await Promise.all([loadPassbook(selectedMemberId), onRefresh()]);
     } catch (err) {
@@ -450,7 +445,10 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
             </label>
             <select
               value={selectedMemberId}
-              onChange={(e) => setSelectedMemberId(e.target.value)}
+              onChange={(e) => {
+                setSelectedMemberId(e.target.value);
+                setNonRegularTransactionMemberId(null);
+              }}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
             >
               <option value="">-- Choose Member --</option>
@@ -473,23 +471,15 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
         </div>
       )}
 
-      {canPost && selectedMemberId && !selectedMemberIsActive && (
-        <div className="p-3.5 rounded-lg border border-amber-200 bg-amber-50 text-sm text-amber-800">
-          Passbook transactions can only be posted for active members.
-        </div>
-      )}
-
-      {(canManageSavingPlan || canManageTransactions) &&
+      {canManageSavingPlan &&
         selectedMemberId &&
         !regularSavingWindowOpen &&
-        ((canManageSavingPlan && savingPlanType === 'regular_saving') ||
-          (showSavingsTransactionCard && transactionUsesRegularSaving)) && (
+        savingPlanType === 'regular_saving' && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-900">
           {monthlyWindowsLoading
             ? `Checking the regular saving window for ${targetPeriod.month_name}/${targetPeriod.budget_year}...`
             : `The regular saving window for ${targetPeriod.month_name}/${targetPeriod.budget_year} is currently closed.`}
-          {!monthlyWindowsLoading && ' Regular saving plan changes and transactions that use Regular savings are locked.'}
-          {isMember && ' Non-Regular deposits and withdrawals that stay within the Non-Regular balance remain available.'}
+          {!monthlyWindowsLoading && ' Regular saving plan changes are locked until the window opens.'}
         </div>
       )}
 
@@ -504,7 +494,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
           <h3 className="text-lg font-bold text-slate-800">Buy Share / Share Capital</h3>
           <p className="mt-1 text-sm text-slate-600">
             {Number.isFinite(sharePrice) && sharePrice > 0
-              ? `Each share costs ${sharePrice.toLocaleString()} ETB. Your share balance and passbook will update after purchase.`
+              ? `Each share costs ${sharePrice.toLocaleString()} ETB. Share purchase requests require staff approval before balances update.`
               : 'The share price is unavailable. Please contact an accountant before purchasing.'}
           </p>
           <form onSubmit={handleSharePurchase} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -521,6 +511,19 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                 value={shareQuantity}
                 onChange={(event) => setShareQuantity(event.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+            </div>
+            <div className="w-full sm:max-w-xs">
+              <label htmlFor="member-share-reference" className="block text-xs font-semibold text-slate-600 mb-1">
+                Bank Slip / Payroll Reference
+              </label>
+              <input
+                id="member-share-reference"
+                maxLength="200"
+                value={shareReferenceNo}
+                onChange={(event) => setShareReferenceNo(event.target.value)}
+                placeholder="Optional reference number"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
             <p className="text-sm font-semibold text-blue-900">
@@ -553,7 +556,13 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
               <select
                 id="monthly-saving-type"
                 value={savingPlanType}
-                onChange={(e) => setSavingPlanType(e.target.value)}
+                onChange={(e) => {
+                  const savingType = e.target.value;
+                  setSavingPlanType(savingType);
+                  setNonRegularTransactionMemberId(
+                    savingType === 'non_regular_saving' ? selectedMemberId : null
+                  );
+                }}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
               >
                 <option value="regular_saving" disabled={!regularSavingEnabled}>
@@ -575,7 +584,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                   {interestPreference === 'interest_free' &&
                     'The 15% interest loan is unavailable; the current 10% service-charge loan remains available.'}{' '}
                   {isMember
-                    ? 'This plan and initial contribution require approval before being posted; approved plans are included in future payroll deductions.'
+                    ? 'This plan and initial contribution remain pending accountant / bank verification until approved; approved plans are included in future payroll deductions.'
                     : 'Submitting posts this amount as a deposit now and sets it for future payroll deductions.'}
                 </p>
                 <form onSubmit={handleSavingPlanUpdate}>
@@ -692,6 +701,21 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                         className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                       />
                     </div>
+                    {isMember && (
+                      <div className="w-full sm:max-w-xs">
+                        <label htmlFor="monthly-saving-reference" className="block text-xs font-semibold text-slate-600 mb-1">
+                          Bank Slip / Payroll Reference
+                        </label>
+                        <input
+                          id="monthly-saving-reference"
+                          maxLength="200"
+                          value={savingPlanReferenceNo}
+                          onChange={(event) => setSavingPlanReferenceNo(event.target.value)}
+                          placeholder="Optional reference number"
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        />
+                      </div>
+                    )}
                     <button
                       type="submit"
                       disabled={
@@ -712,207 +736,148 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
           </div>
         )}
 
-      {canManageTransactions &&
+      {canManageSavingPlan &&
         selectedMemberId &&
         selectedMemberIsActive &&
-        showSavingsTransactionCard && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-          <h3 className="text-lg font-bold text-slate-800 mb-4">
-            {isMember ? 'Deposit / Withdraw Savings' : 'Record Saving / Share Transaction'}
-          </h3>
-          <form onSubmit={handleTransaction}>
-            <fieldset
-              disabled={savingsLockedForMember || (isMember && !nonRegularSavingEnabled)}
-              className="block w-full space-y-4"
-            >
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {isMember ? (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Account Type</label>
-                  <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
-                    Non-Regular Saving
-                  </p>
-                </div>
-              ) : (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Account Type</label>
+        nonRegularSavingEnabled &&
+        showNonRegularTransactionForm && (
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+            <h3 className="text-lg font-bold text-slate-800 mb-2">
+              Deposit / Withdraw Non-Regular Savings
+            </h3>
+            {isMember && (
+              <p className="mb-4 text-sm text-slate-600">
+                Member transactions remain pending until accountant verification.
+              </p>
+            )}
+            <form onSubmit={handleNonRegularTransaction}>
+              <fieldset
+                disabled={savingsLockedForMember || nonRegularTransactionSubmitting}
+                className="flex flex-col lg:flex-row lg:flex-wrap lg:items-end gap-3"
+              >
+                <div className="w-full sm:max-w-xs">
+                  <label htmlFor="non-regular-transaction-type" className="block text-xs font-semibold text-slate-600 mb-1">
+                    Transaction type
+                  </label>
                   <select
-                    value={txForm.account_type}
-                    onChange={(e) => {
-                      const accountType = e.target.value;
-                      setTxForm({
-                        ...txForm,
-                        account_type: accountType,
-                        tx_type: accountType === 'regular_saving' ? 'deposit' : txForm.tx_type,
-                      });
-                    }}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
+                    id="non-regular-transaction-type"
+                    value={nonRegularTransaction.tx_type}
+                    onChange={(event) =>
+                      setNonRegularTransaction((current) => ({
+                        ...current,
+                        tx_type: event.target.value,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                   >
-                    {regularSavingEnabled && (
-                      <option value="regular_saving">
-                        Regular Saving (መደበኛ ቁጠባ)
-                      </option>
-                    )}
-                    {nonRegularSavingEnabled && (
-                      <option value="non_regular_saving">Non-Regular Saving</option>
-                    )}
-                    {canPost && <option value="share">Share Capital (ዕጣ)</option>}
+                    <option value="deposit">Deposit</option>
+                    <option value="withdrawal">Withdrawal</option>
                   </select>
                 </div>
-              )}
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Transaction Type</label>
-                <select
-                  value={txForm.tx_type}
-                  onChange={(e) => setTxForm({ ...txForm, tx_type: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-                >
-                  <option value="deposit">Deposit (ገቢ)</option>
-                  <option value="withdrawal" disabled={transactionAccountType === 'share'}>
-                    Withdrawal (ወጪ)
-                  </option>
-                </select>
-              </div>
-              {transactionAccountType === 'share' ? (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Share Qty (የዕጣ ብዛት)</label>
+                <div className="w-full sm:max-w-xs">
+                  <label htmlFor="non-regular-transaction-amount" className="block text-xs font-semibold text-slate-600 mb-1">
+                    Amount (ETB)
+                  </label>
                   <input
+                    id="non-regular-transaction-amount"
                     type="number"
-                    min="1"
-                    required
-                    value={txForm.share_qty}
-                    onChange={(e) => setTxForm({ ...txForm, share_qty: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                  />
-                </div>
-              ) : (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Amount (ETB)</label>
-                  <input
-                    type="number"
+                    min="0.01"
                     step="0.01"
-                    min="1"
                     required
-                    value={txForm.amount}
-                    onChange={(e) => setTxForm({ ...txForm, amount: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                    value={nonRegularTransaction.amount}
+                    onChange={(event) =>
+                      setNonRegularTransaction((current) => ({
+                        ...current,
+                        amount: event.target.value,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
+                  {nonRegularWithdrawalExceedsBalance && (
+                    <p role="alert" className="mt-1 text-xs font-medium text-red-700">
+                      Available savings balance: {availableSavingsBalance.toLocaleString()} ETB.
+                    </p>
+                  )}
                 </div>
-              )}
-              {!isMember && <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Payment Method</label>
-                <select
-                  value={txForm.payment_method}
-                  onChange={(e) => setTxForm({ ...txForm, payment_method: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-                >
-                  <option value="payroll_deduction">Payroll Deduction</option>
-                  <option value="bank_transfer">Bank Transfer (CBE)</option>
-                </select>
-              </div>}
-              {isMember && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Payment Method</label>
-                  <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
-                    Bank Transfer
-                  </p>
-                </div>
-              )}
-              {(transactionAccountType === 'regular_saving' || txForm.tx_type === 'withdrawal') && (
-                <>
-                  <div>
-                    <label htmlFor="transaction-target-month" className="block text-xs font-semibold text-slate-600 mb-1">
-                      Target month
+                {isMember ? (
+                  <div className="w-full sm:max-w-xs">
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Payment method</label>
+                    <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                      Bank Transfer
+                    </p>
+                  </div>
+                ) : (
+                  <div className="w-full sm:max-w-xs">
+                    <label htmlFor="non-regular-payment-method" className="block text-xs font-semibold text-slate-600 mb-1">
+                      Payment method
                     </label>
                     <select
-                      id="transaction-target-month"
-                      value={targetPeriod.month_name}
+                      id="non-regular-payment-method"
+                      value={nonRegularTransaction.payment_method}
                       onChange={(event) =>
-                        setTargetPeriod((current) => ({
+                        setNonRegularTransaction((current) => ({
                           ...current,
-                          month_name: event.target.value,
+                          payment_method: event.target.value,
                         }))
                       }
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                     >
-                      {CALENDAR_MONTHS.map((monthName) => (
-                        <option key={monthName} value={monthName}>{monthName}</option>
-                      ))}
+                      <option value="payroll_deduction">Payroll Deduction</option>
+                      <option value="bank_transfer">Bank Transfer (CBE)</option>
                     </select>
                   </div>
-                  <div>
-                    <label htmlFor="transaction-target-year" className="block text-xs font-semibold text-slate-600 mb-1">
-                      Budget year
-                    </label>
-                    <input
-                      id="transaction-target-year"
-                      type="number"
-                      min="1"
-                      max="9999"
-                      step="1"
-                      value={targetPeriod.budget_year}
-                      onChange={(event) => {
-                        const year = Number(event.target.value);
-                        if (Number.isInteger(year) && year >= 1 && year <= 9999) {
-                          setTargetPeriod((current) => ({
-                            ...current,
-                            budget_year: year,
-                          }));
-                        }
-                      }}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  </div>
-                </>
-              )}
-              {transactionAccountType !== 'regular_saving' && <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Payroll Period</label>
-                <input
-                  value={txForm.payroll_period}
-                  required={
-                    !isMember &&
-                    transactionAccountType !== 'share' &&
-                    txForm.tx_type === 'deposit' &&
-                    txForm.payment_method === 'payroll_deduction'
+                )}
+                <div className="w-full sm:max-w-xs">
+                  <label htmlFor="non-regular-transaction-reference" className="block text-xs font-semibold text-slate-600 mb-1">
+                    {nonRegularTransaction.tx_type === 'withdrawal'
+                      ? 'Payout Reference (if available)'
+                      : 'Bank Slip / Payroll Reference'}
+                  </label>
+                  <input
+                    id="non-regular-transaction-reference"
+                    maxLength="200"
+                    value={nonRegularTransaction.reference_no}
+                    onChange={(event) =>
+                      setNonRegularTransaction((current) => ({
+                        ...current,
+                        reference_no: event.target.value,
+                      }))
+                    }
+                    placeholder="Optional reference number"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="w-full sm:max-w-xs">
+                  <label htmlFor="non-regular-transaction-remarks" className="block text-xs font-semibold text-slate-600 mb-1">
+                    Remarks
+                  </label>
+                  <input
+                    id="non-regular-transaction-remarks"
+                    value={nonRegularTransaction.remarks}
+                    onChange={(event) =>
+                      setNonRegularTransaction((current) => ({
+                        ...current,
+                        remarks: event.target.value,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={
+                    savingsLockedForMember ||
+                    nonRegularTransactionSubmitting ||
+                    nonRegularWithdrawalExceedsBalance
                   }
-                  onChange={(e) => setTxForm({ ...txForm, payroll_period: e.target.value })}
-                  placeholder="e.g. January/2026"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                />
-              </div>}
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Bank Reference</label>
-                <input
-                  value={txForm.reference_no}
-                  onChange={(e) => setTxForm({ ...txForm, reference_no: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Remarks</label>
-                <input
-                  value={txForm.remarks}
-                  onChange={(e) => setTxForm({ ...txForm, remarks: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                />
-              </div>
-            </div>
-            <button
-              type="submit"
-              disabled={
-                savingsLockedForMember ||
-                (transactionAccountType === 'regular_saving' &&
-                  txForm.tx_type === 'deposit' &&
-                  !selectedMemberHasInitialShares)
-              }
-              className="px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg cursor-pointer"
-            >
-              Post Transaction
-            </button>
-            </fieldset>
-          </form>
-        </div>
-      )}
+                  className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {nonRegularTransactionSubmitting ? 'Submitting…' : 'Submit Transaction'}
+                </button>
+              </fieldset>
+            </form>
+          </div>
+        )}
 
     </div>
   );

@@ -17,7 +17,7 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
     let active = true;
     const loadPassbook = async () => {
       try {
-        const response = await api.get(`/savings/${activeMemberId}/passbook`);
+        const response = await api.get(`/passbook/${activeMemberId}`);
         if (active) {
           setPassbook(response.data);
           setLoadErrorMemberId('');
@@ -32,7 +32,7 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
     };
 
     loadPassbook();
-    const intervalId = window.setInterval(loadPassbook, 60000);
+    const intervalId = window.setInterval(loadPassbook, 15000);
     return () => {
       active = false;
       window.clearInterval(intervalId);
@@ -49,7 +49,6 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
           non_regular_saving: Number(activePassbook.member.non_regular_saving_balance ?? 0),
           share: Number(activePassbook.member.share_balance ?? 0),
         };
-        const memberSalary = Number(activePassbook.member.monthly_salary ?? 0);
         const accountBalanceKeys = {
           regular_saving: 'regular_saving',
           non_regular_saving: 'non_regular_saving',
@@ -59,7 +58,6 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
         return activePassbook.transactions.map((transaction) => {
           const totalBalanceAfter = Number(
             (
-              memberSalary +
               balances.regular_saving +
               balances.non_regular_saving +
               balances.share
@@ -87,12 +85,14 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
 
   const member = activePassbook?.member;
   const totalBalance = member
-    ? Number((
-        Number(member.monthly_salary ?? 0) +
-        Number(member.regular_saving_balance ?? 0) +
-        Number(member.non_regular_saving_balance ?? 0) +
-        Number(member.share_balance ?? 0)
-      ).toFixed(2))
+    ? Number(
+        activePassbook.balance_summary?.total_balance ??
+        (
+          Number(member.regular_saving_balance ?? 0) +
+          Number(member.non_regular_saving_balance ?? 0) +
+          Number(member.share_balance ?? 0)
+        ).toFixed(2)
+      )
     : 0;
 
   return (
@@ -233,7 +233,7 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
                       }`}
                     >
                       {transaction.approval_status === 'pending'
-                        ? 'Pending Approval'
+                        ? transaction.approval_status_label || 'Pending Accountant / Bank Verification'
                         : transaction.approval_status === 'rejected'
                           ? 'Rejected'
                           : transaction.tx_type === 'deposit' && transaction.payment_method === 'payroll_deduction'

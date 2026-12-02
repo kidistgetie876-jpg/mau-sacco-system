@@ -64,7 +64,7 @@ export default function LoginPage({ onLogin }) {
     } catch (requestError) {
       setError(
         requestError.response?.data?.error ||
-          'Login failed. Check your details and confirm the server is available.',
+          'Login failed. Check the offline demo username and password.',
       );
     } finally {
       setLoading(false);
@@ -109,7 +109,7 @@ export default function LoginPage({ onLogin }) {
     } catch (requestError) {
       setError(
         requestError.response?.data?.error ||
-          'Password update failed. Check your details and confirm the server is available.',
+          'Password update failed. Check the offline demo account details.',
       );
     } finally {
       setLoading(false);
@@ -191,6 +191,14 @@ export default function LoginPage({ onLogin }) {
           </div>
         )}
 
+        <div className="mb-5 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+          <p className="font-semibold">Offline demo sign-in</p>
+          <p className="mt-1 text-xs leading-5 text-sky-800">
+            Member: <strong>kidist</strong>; other demo roles: admin, chairperson, accountant, loancommittee, auditor.
+            Use password <strong>demo123</strong>. Changes stay in this browser.
+          </p>
+        </div>
+
         <>
           <form onSubmit={handleSubmit} className="space-y-5">
               <div>
@@ -264,7 +272,7 @@ export default function LoginPage({ onLogin }) {
 
           <div className="mt-6 flex items-center justify-center gap-2 text-xs text-slate-500">
             <ShieldAlert size={14} className="text-sky-700" />
-            Secure access for authorized MAU SACCO staff
+            Local demo access — no server connection
           </div>
         </>
 

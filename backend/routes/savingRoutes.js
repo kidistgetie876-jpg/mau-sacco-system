@@ -4,6 +4,8 @@ const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/a
 const { getSetting } = require('../utils/settingsHelper');
 
 const router = express.Router();
+const transactionsRouter = express.Router();
+const passbookRouter = express.Router();
 const regularSavingWindowDays = 5;
 const CALENDAR_MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -223,7 +225,7 @@ router.put(
   }
 );
 
-router.get('/:memberId/passbook', authenticateToken, (req, res) => {
+const getMemberPassbook = (req, res) => {
   if (req.user.role === 'admin') {
     return res.status(403).json({ error: 'System Admin cannot access member financial passbooks.' });
   }
@@ -251,7 +253,11 @@ router.get('/:memberId/passbook', authenticateToken, (req, res) => {
       r.share_qty, r.amount, NULL AS balance_after, r.payment_method,
       r.payroll_period, r.reference_no, COALESCE(r.rejection_reason, r.remarks) AS remarks,
       r.requested_by AS recorded_by, r.created_at AS tx_date,
-      u.full_name AS recorded_by_name, r.status AS approval_status
+      u.full_name AS recorded_by_name, r.status AS approval_status,
+      CASE r.status
+        WHEN 'pending' THEN 'Pending Accountant / Bank Verification'
+        WHEN 'rejected' THEN 'Rejected'
+      END AS approval_status_label
     FROM member_transaction_requests r
     LEFT JOIN users u ON r.requested_by = u.id
     WHERE r.member_id = ? AND r.status IN ('pending', 'rejected')
@@ -282,8 +288,26 @@ router.get('/:memberId/passbook', authenticateToken, (req, res) => {
       Number(String(b.id).match(/\d+$/)?.[0] || 0) - Number(String(a.id).match(/\d+$/)?.[0] || 0)
     ));
 
-  res.json({ member, transactions, saving_window: getRegularSavingWindow() });
-});
+  const regularSaving = Number(member.regular_saving_balance ?? 0);
+  const nonRegularSaving = Number(member.non_regular_saving_balance ?? 0);
+  const shareCapital = Number(member.share_balance ?? 0);
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    member,
+    balance_summary: {
+      total_balance: Number((regularSaving + nonRegularSaving + shareCapital).toFixed(2)),
+      regular_saving: regularSaving,
+      non_regular_saving: nonRegularSaving,
+      share_capital: shareCapital,
+      share_count: Number(member.share_count ?? 0),
+    },
+    transactions,
+    saving_window: getRegularSavingWindow(),
+  });
+};
+
+router.get('/:memberId/passbook', authenticateToken, getMemberPassbook);
+passbookRouter.get('/:memberId', authenticateToken, getMemberPassbook);
 
 const processSavingsTransaction = (req, res, approvalRequestId = null) => {
   const {
@@ -299,6 +323,13 @@ const processSavingsTransaction = (req, res, approvalRequestId = null) => {
   }
   if (!['deposit', 'withdrawal'].includes(tx_type)) {
     return res.status(400).json({ error: 'Transaction type must be deposit or withdrawal.' });
+  }
+  if (reference_no != null && typeof reference_no !== 'string') {
+    return res.status(400).json({ error: 'Bank or payroll reference must be text.' });
+  }
+  const bankReference = typeof reference_no === 'string' ? reference_no.trim() : '';
+  if (bankReference.length > 200) {
+    return res.status(400).json({ error: 'Bank or payroll reference must be 200 characters or fewer.' });
   }
   if (req.user.role === 'member') {
     const canPostSavings =
@@ -464,7 +495,7 @@ const processSavingsTransaction = (req, res, approvalRequestId = null) => {
         account_type === 'share' ? qty : 0,
         method,
         transactionPayrollPeriod || null,
-        reference_no || null,
+        bankReference || null,
         remarks || null,
         req.user.id
       );
@@ -473,14 +504,15 @@ const processSavingsTransaction = (req, res, approvalRequestId = null) => {
         'PASSBOOK_TX_REQUEST',
         'members',
         member.id,
-        `${account_type} ${tx_type} request #${result.lastInsertRowid}: ${txAmount} ETB${targetPeriod ? ` for ${targetPeriod.month_name}/${targetPeriod.budget_year}` : ''}`
+        `${account_type} ${tx_type} request #${result.lastInsertRowid}: ${txAmount} ETB${targetPeriod ? ` for ${targetPeriod.month_name}/${targetPeriod.budget_year}` : ''}${bankReference ? `; bank reference ${bankReference}` : ''}`
       );
       db.exec('COMMIT');
       return res.status(202).json({
         status: 'pending',
+        status_label: 'Pending Accountant / Bank Verification',
         request_id: result.lastInsertRowid,
         amount: txAmount,
-        message: 'Transaction submitted for approval. Your balances will update after it is approved.',
+        message: 'Transaction submitted for accountant / bank verification. Your balances will update after it is approved.',
       });
     }
 
@@ -585,13 +617,17 @@ const processSavingsTransaction = (req, res, approvalRequestId = null) => {
         amount, balance_after, payment_method, payroll_period, reference_no, remarks, recorded_by
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
+    const bankPayrollNote =
+      approvalRequestId && tx_type === 'deposit' ? 'Bank Payroll Deduction' : null;
     for (const transaction of ledgerTransactions) {
-      const transactionRemarks = transaction.account_type === account_type
-        ? remarks || null
-        : [
-            remarks,
-            `Additional amount debited from ${transaction.account_type.replace(/_/g, ' ')}`,
-          ].filter(Boolean).join(' — ');
+      const transactionRemarks = bankPayrollNote || (
+        transaction.account_type === account_type
+          ? remarks || null
+          : [
+              remarks,
+              `Additional amount debited from ${transaction.account_type.replace(/_/g, ' ')}`,
+            ].filter(Boolean).join(' — ')
+      );
       insertTransaction.run(
         member.id,
         transaction.account_type,
@@ -602,7 +638,7 @@ const processSavingsTransaction = (req, res, approvalRequestId = null) => {
         transaction.balance_after,
         method,
         transactionPayrollPeriod || null,
-        reference_no || null,
+        bankReference || null,
         transactionRemarks,
         req.user.id
       );
@@ -616,7 +652,7 @@ const processSavingsTransaction = (req, res, approvalRequestId = null) => {
       `).run(
         txAmount,
         `Share capital purchase (${qty} share${qty === 1 ? '' : 's'}) for ${member.member_code} (${member.full_name})`,
-        reference_no || null,
+        bankReference || null,
         req.user.id,
         member.id
       );
@@ -630,7 +666,7 @@ const processSavingsTransaction = (req, res, approvalRequestId = null) => {
       'PASSBOOK_TX',
       'members',
       member.id,
-      `${account_type} ${tx_type}: ${txAmount}; ledger entries ${ledgerSummary}${monthlyWindow ? ` during saving window ${monthlyWindow.month_name}/${monthlyWindow.budget_year}` : ''}`
+      `${account_type} ${tx_type}: ${txAmount}; ledger entries ${ledgerSummary}${bankPayrollNote ? `; note: ${bankPayrollNote}` : ''}${bankReference ? `; bank reference ${bankReference}` : ''}${monthlyWindow ? ` during saving window ${monthlyWindow.month_name}/${monthlyWindow.budget_year}` : ''}`
     );
     if (approvalRequestId) {
       const reviewed = db.prepare(`
@@ -643,7 +679,6 @@ const processSavingsTransaction = (req, res, approvalRequestId = null) => {
       }
     }
     const totalBalanceAfter = Number((
-      Number(member.monthly_salary ?? 0) +
       Number(balanceUpdates.regular_saving ?? member.regular_saving_balance ?? 0) +
       Number(balanceUpdates.non_regular_saving ?? member.non_regular_saving_balance ?? 0) +
       Number(balanceUpdates.share ?? member.share_balance ?? 0)
@@ -667,6 +702,27 @@ router.post(
   authenticateToken,
   authorizeRoles('accountant', 'chairperson', 'member'),
   (req, res) => processSavingsTransaction(req, res)
+);
+
+const handleTransactionType = (txType) => (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  return processSavingsTransaction({
+    user: req.user,
+    body: { ...body, tx_type: txType },
+  }, res);
+};
+
+transactionsRouter.post(
+  '/deposit',
+  authenticateToken,
+  authorizeRoles('accountant', 'chairperson', 'member'),
+  handleTransactionType('deposit')
+);
+transactionsRouter.post(
+  '/withdrawal',
+  authenticateToken,
+  authorizeRoles('accountant', 'chairperson', 'member'),
+  handleTransactionType('withdrawal')
 );
 
 router.get(
@@ -824,14 +880,15 @@ router.post(
         db.prepare(`
           INSERT INTO passbook_transactions (
             member_id, account_type, tx_type, amount, balance_after, payment_method,
-            payroll_period, remarks, recorded_by
-          ) VALUES (?, ?, 'deposit', ?, ?, 'bank_transfer', ?, 'Monthly saving plan contribution', ?)
+            payroll_period, reference_no, remarks, recorded_by
+          ) VALUES (?, ?, 'deposit', ?, ?, 'bank_transfer', ?, ?, 'Bank Payroll Deduction', ?)
         `).run(
           member.id,
           currentRequest.account_type,
           savingAmount,
           balanceAfter,
           currentRequest.payroll_period || null,
+          currentRequest.reference_no || null,
           req.user.id
         );
         const reviewed = db.prepare(`
@@ -847,13 +904,13 @@ router.post(
           'SAVING_PLAN_APPROVED',
           'members',
           member.id,
-          `Approved monthly ${currentRequest.account_type} plan and posted ${savingAmount} ETB from request #${requestId}`
+          `Approved monthly ${currentRequest.account_type} plan and posted ${savingAmount} ETB from request #${requestId}; note: Bank Payroll Deduction`
         );
         db.exec('COMMIT');
         return res.json({
           status: 'approved',
           request_id: requestId,
-          message: `Monthly saving plan approved and ${savingAmount} ETB contribution posted.`,
+          message: `Monthly saving plan approved and ${savingAmount} ETB Bank Payroll Deduction posted.`,
         });
       } catch (err) {
         db.exec('ROLLBACK');
@@ -886,6 +943,15 @@ router.patch(
     const memberId = Number(req.params.memberId);
     if (!Number.isInteger(memberId) || memberId <= 0) {
       return res.status(400).json({ error: 'A valid member ID is required.' });
+    }
+    if (req.body.reference_no != null && typeof req.body.reference_no !== 'string') {
+      return res.status(400).json({ error: 'Bank or payroll reference must be text.' });
+    }
+    const bankReference = typeof req.body.reference_no === 'string'
+      ? req.body.reference_no.trim()
+      : '';
+    if (bankReference.length > 200) {
+      return res.status(400).json({ error: 'Bank or payroll reference must be 200 characters or fewer.' });
     }
 
     db.exec('BEGIN IMMEDIATE');
@@ -982,13 +1048,14 @@ router.patch(
         const result = db.prepare(`
           INSERT INTO member_transaction_requests (
             member_id, request_type, account_type, tx_type, amount, payment_method,
-            payroll_period, remarks, monthly_regular_saving, interest_preference, requested_by
-          ) VALUES (?, 'saving_plan', ?, 'deposit', ?, 'bank_transfer', ?, ?, ?, ?, ?)
+            payroll_period, reference_no, remarks, monthly_regular_saving, interest_preference, requested_by
+          ) VALUES (?, 'saving_plan', ?, 'deposit', ?, 'bank_transfer', ?, ?, ?, ?, ?, ?)
         `).run(
           memberId,
           savingType,
           savingAmount,
           targetPeriod ? `${targetPeriod.month_name}/${targetPeriod.budget_year}` : null,
+          bankReference || null,
           'Monthly saving plan contribution',
           savingAmount,
           interestPreference,
@@ -999,13 +1066,15 @@ router.patch(
           'SAVING_PLAN_REQUEST',
           'members',
           memberId,
-          `Monthly ${savingTypeLabel} plan request #${result.lastInsertRowid}: ${savingAmount} ETB${targetPeriod ? ` for ${targetPeriod.month_name}/${targetPeriod.budget_year}` : ''}; interest preference: ${interestPreference}`
+          `Monthly ${savingTypeLabel} plan request #${result.lastInsertRowid}: ${savingAmount} ETB${targetPeriod ? ` for ${targetPeriod.month_name}/${targetPeriod.budget_year}` : ''}; interest preference: ${interestPreference}${bankReference ? `; bank reference ${bankReference}` : ''}`
         );
         db.exec('COMMIT');
         return res.status(202).json({
           status: 'pending',
+          status_label: 'Pending Accountant / Bank Verification',
           request_id: result.lastInsertRowid,
-          message: `Monthly ${savingTypeLabel} plan and ${savingAmount} ETB contribution submitted for approval.`,
+          message: `Monthly ${savingTypeLabel} plan and ${savingAmount} ETB contribution submitted for accountant / bank verification.`,
+          reference_no: bankReference || null,
           monthly_regular_saving: savingAmount,
           monthly_saving_type: savingType,
           interest_preference: interestPreference,
@@ -1136,5 +1205,8 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
     res.status(500).json({ error: err.message });
   }
 });
+
+router.transactionsRouter = transactionsRouter;
+router.passbookRouter = passbookRouter;
 
 module.exports = router;

@@ -43,6 +43,8 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/members', memberRoutes);
 app.use('/api/savings', savingRoutes);
+app.use('/api/transactions', savingRoutes.transactionsRouter);
+app.use('/api/passbook', savingRoutes.passbookRouter);
 app.use('/api/loans', loanRoutes);
 app.use('/api/payroll', payrollRoutes);
 app.use('/api/accountant', accountantRoutes);

@@ -1,5 +1,10 @@
 import { Printer, BarChart3 } from 'lucide-react';
 
+const formatAmount = (value) => {
+  const amount = Number(value);
+  return (Number.isFinite(amount) ? amount : 0).toLocaleString();
+};
+
 export default function ReportsPage({ reportSummary, loansList = [] }) {
   if (!reportSummary) {
     return (
@@ -9,8 +14,12 @@ export default function ReportsPage({ reportSummary, loansList = [] }) {
     );
   }
 
-  const { members, loans, repayments, ledger } = reportSummary;
-  const decidedLoans = loansList.filter((l) => l.status !== 'pending_committee');
+  const members = reportSummary.members || {};
+  const loans = reportSummary.loans || {};
+  const repayments = reportSummary.repayments || {};
+  const ledger = reportSummary.ledger || {};
+  const decidedLoans = (Array.isArray(loansList) ? loansList : [])
+    .filter((loan) => loan && loan.status !== 'pending_committee');
 
   return (
     <div className="space-y-6">
@@ -35,48 +44,48 @@ export default function ReportsPage({ reportSummary, loansList = [] }) {
         {/* 1. Member Report */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-2 text-sm">
           <h4 className="font-bold text-blue-900 border-b pb-2">1. Member Report</h4>
-          <div className="flex justify-between"><span>Total Registered Members:</span><strong>{members.total_members}</strong></div>
-          <div className="flex justify-between"><span>Active Members:</span><strong className="text-sky-700">{members.active_members}</strong></div>
-          <div className="flex justify-between"><span>Pending Member Applications:</span><strong className="text-amber-700">{members.pending_members}</strong></div>
-          <div className="flex justify-between"><span>Dismissed (3-Strike) / Resigned:</span><strong>{members.dismissed_members} / {members.resigned_members}</strong></div>
-          <div className="flex justify-between"><span>Academic vs Admin Staff:</span><strong>{members.academic_members} / {members.admin_members}</strong></div>
+          <div className="flex justify-between"><span>Total Registered Members:</span><strong>{members.total_members ?? 0}</strong></div>
+          <div className="flex justify-between"><span>Active Members:</span><strong className="text-sky-700">{members.active_members ?? 0}</strong></div>
+          <div className="flex justify-between"><span>Pending Member Applications:</span><strong className="text-amber-700">{members.pending_members ?? 0}</strong></div>
+          <div className="flex justify-between"><span>Dismissed (3-Strike) / Resigned:</span><strong>{members.dismissed_members ?? 0} / {members.resigned_members ?? 0}</strong></div>
+          <div className="flex justify-between"><span>Academic vs Admin Staff:</span><strong>{members.academic_members ?? 0} / {members.admin_members ?? 0}</strong></div>
         </div>
 
         {/* 2. Saving & Share Report */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-2 text-sm">
           <h4 className="font-bold text-sky-800 border-b pb-2">2. Saving & Share Capital Report</h4>
-          <div className="flex justify-between"><span>Total Regular Savings:</span><strong>{members.total_regular_saving.toLocaleString()} ETB</strong></div>
-          <div className="flex justify-between"><span>Total Non-Regular Savings:</span><strong>{members.total_non_regular_saving.toLocaleString()} ETB</strong></div>
+          <div className="flex justify-between"><span>Total Regular Savings:</span><strong>{formatAmount(members.total_regular_saving)} ETB</strong></div>
+          <div className="flex justify-between"><span>Total Non-Regular Savings:</span><strong>{formatAmount(members.total_non_regular_saving)} ETB</strong></div>
           <div className="flex justify-between">
             <span>Combined Total Savings:</span>
             <strong className="text-sky-700">
-              {(members.total_regular_saving + members.total_non_regular_saving).toLocaleString()} ETB
+              {formatAmount(Number(members.total_regular_saving || 0) + Number(members.total_non_regular_saving || 0))} ETB
             </strong>
           </div>
-          <div className="flex justify-between"><span>Total Share Capital ({members.total_shares_count} shares):</span><strong>{members.total_share_capital.toLocaleString()} ETB</strong></div>
-          <div className="flex justify-between"><span>Total Annual Dividends Distributed:</span><strong>{ledger.total_dividends_paid.toLocaleString()} ETB</strong></div>
+          <div className="flex justify-between"><span>Total Share Capital ({members.total_shares_count ?? 0} shares):</span><strong>{formatAmount(members.total_share_capital)} ETB</strong></div>
+          <div className="flex justify-between"><span>Total Annual Dividends Distributed:</span><strong>{formatAmount(ledger.total_dividends_paid)} ETB</strong></div>
         </div>
 
         {/* 3. Loan Report */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-2 text-sm">
           <h4 className="font-bold text-indigo-800 border-b pb-2">3. Loan Report</h4>
-          <div className="flex justify-between"><span>Total Loan Applications:</span><strong>{loans.total_loans}</strong></div>
-          <div className="flex justify-between"><span>Pending Committee / Pending Chairperson:</span><strong>{loans.pending_committee_loans} / {loans.pending_chairperson_loans}</strong></div>
-          <div className="flex justify-between"><span>Approved (Awaiting Disbursement):</span><strong>{loans.awaiting_disbursement}</strong></div>
-          <div className="flex justify-between"><span>Active Disbursed / Completed / Rejected:</span><strong>{loans.active_disbursed_loans} / {loans.completed_loans} / {loans.rejected_loans}</strong></div>
-          <div className="flex justify-between"><span>Total Principal Disbursed:</span><strong>{loans.total_disbursed_amount.toLocaleString()} ETB</strong></div>
-          <div className="flex justify-between"><span>Total Outstanding Loan Balance:</span><strong className="text-blue-900">{loans.total_outstanding_balance.toLocaleString()} ETB</strong></div>
+          <div className="flex justify-between"><span>Total Loan Applications:</span><strong>{loans.total_loans ?? 0}</strong></div>
+          <div className="flex justify-between"><span>Pending Committee / Pending Chairperson:</span><strong>{loans.pending_committee_loans ?? 0} / {loans.pending_chairperson_loans ?? 0}</strong></div>
+          <div className="flex justify-between"><span>Approved (Awaiting Disbursement):</span><strong>{loans.awaiting_disbursement ?? 0}</strong></div>
+          <div className="flex justify-between"><span>Active Disbursed / Completed / Rejected:</span><strong>{loans.active_disbursed_loans ?? 0} / {loans.completed_loans ?? 0} / {loans.rejected_loans ?? 0}</strong></div>
+          <div className="flex justify-between"><span>Total Principal Disbursed:</span><strong>{formatAmount(loans.total_disbursed_amount)} ETB</strong></div>
+          <div className="flex justify-between"><span>Total Outstanding Loan Balance:</span><strong className="text-blue-900">{formatAmount(loans.total_outstanding_balance)} ETB</strong></div>
         </div>
 
         {/* 4. Repayment & Financial Summary */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-2 text-sm">
           <h4 className="font-bold text-slate-800 border-b pb-2">4. Repayment & Financial Summary</h4>
-          <div className="flex justify-between"><span>Paid Installments Count:</span><strong>{repayments.paid_installments}</strong></div>
-          <div className="flex justify-between"><span>Total Principal Repaid:</span><strong>{repayments.total_repaid_principal.toLocaleString()} ETB</strong></div>
-          <div className="flex justify-between"><span>Total Loan Interest / Service Repaid:</span><strong>{repayments.total_repaid_interest.toLocaleString()} ETB</strong></div>
-          <div className="flex justify-between"><span>Total Cash Repaid:</span><strong className="text-sky-700">{repayments.total_repaid_amount.toLocaleString()} ETB</strong></div>
-          <div className="flex justify-between pt-2 border-t"><span>Ledger Total Income / Expense:</span><strong>{ledger.total_income.toLocaleString()} / {ledger.total_expense.toLocaleString()} ETB</strong></div>
-          <div className="flex justify-between"><span>Net Financial Balance:</span><strong className="text-blue-900">{ledger.net_balance.toLocaleString()} ETB</strong></div>
+          <div className="flex justify-between"><span>Paid Installments Count:</span><strong>{repayments.paid_installments ?? 0}</strong></div>
+          <div className="flex justify-between"><span>Total Principal Repaid:</span><strong>{formatAmount(repayments.total_repaid_principal)} ETB</strong></div>
+          <div className="flex justify-between"><span>Total Loan Interest / Service Repaid:</span><strong>{formatAmount(repayments.total_repaid_interest)} ETB</strong></div>
+          <div className="flex justify-between"><span>Total Cash Repaid:</span><strong className="text-sky-700">{formatAmount(repayments.total_repaid_amount)} ETB</strong></div>
+          <div className="flex justify-between pt-2 border-t"><span>Ledger Total Income / Expense:</span><strong>{formatAmount(ledger.total_income)} / {formatAmount(ledger.total_expense)} ETB</strong></div>
+          <div className="flex justify-between"><span>Net Financial Balance:</span><strong className="text-blue-900">{formatAmount(ledger.net_balance)} ETB</strong></div>
         </div>
       </div>
 
@@ -107,7 +116,7 @@ export default function ReportsPage({ reportSummary, loansList = [] }) {
                 <tr key={l.id}>
                   <td className="px-3 py-2 font-semibold">{l.loan_code}</td>
                   <td className="px-3 py-2">{l.full_name}</td>
-                  <td className="px-3 py-2">{(l.approved_amount || l.requested_amount).toLocaleString()} ETB</td>
+                  <td className="px-3 py-2">{formatAmount(l.approved_amount ?? l.requested_amount)} ETB</td>
                   <td className="px-3 py-2">
                     <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100">{l.status}</span>
                   </td>

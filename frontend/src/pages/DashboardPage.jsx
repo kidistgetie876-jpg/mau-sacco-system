@@ -59,8 +59,8 @@ export default function DashboardPage({
           api.get('/payroll/pending-approval-batches'),
         ]);
         if (active) {
-          setPendingMemberTransactions(transactionsResponse.data);
-          setPendingPayrollBatches(payrollResponse.data);
+          setPendingMemberTransactions(Array.isArray(transactionsResponse.data) ? transactionsResponse.data.filter(Boolean) : []);
+          setPendingPayrollBatches(Array.isArray(payrollResponse.data) ? payrollResponse.data.filter(Boolean) : []);
           setApprovalQueueError('');
         }
       } catch (error) {
@@ -142,8 +142,8 @@ export default function DashboardPage({
         api.get('/savings/pending-transactions'),
         api.get('/payroll/pending-approval-batches'),
       ]);
-      setPendingMemberTransactions(transactionsResponse.data);
-      setPendingPayrollBatches(payrollResponse.data);
+      setPendingMemberTransactions(Array.isArray(transactionsResponse.data) ? transactionsResponse.data.filter(Boolean) : []);
+      setPendingPayrollBatches(Array.isArray(payrollResponse.data) ? payrollResponse.data.filter(Boolean) : []);
       setApprovalQueueError('');
       if (onRefresh) await onRefresh();
     } catch (error) {
@@ -294,9 +294,9 @@ export default function DashboardPage({
       {canReviewApprovals && (
         <section id="pending-approvals" className="scroll-mt-24 space-y-4 rounded-xl border border-amber-200 bg-amber-50/50 p-5">
           <div>
-            <h3 className="font-bold text-slate-800">Pending Financial Approvals</h3>
+            <h3 className="font-bold text-slate-800">Pending Approvals &amp; Verification</h3>
             <p className="mt-1 text-sm text-slate-600">
-              Member requests and payroll deductions do not change balances or loan records until approved.
+              Review member deposits, share purchases, monthly saving contributions, and payroll deductions. Balances update only after approval.
             </p>
           </div>
           {approvalQueueLoading && (
@@ -328,7 +328,7 @@ export default function DashboardPage({
                 onClick={navigateToApprovalQueue}
                 className="mb-3 inline-flex items-center gap-1 text-sm font-bold text-slate-800 hover:text-sky-700"
               >
-                Member Transactions ({pendingMemberTransactions.length})
+                Member Requests — Pending Accountant / Bank Verification ({pendingMemberTransactions.length})
                 <ArrowUpRight size={14} aria-hidden="true" />
               </button>
               {pendingMemberTransactions.length === 0 ? (
@@ -337,6 +337,11 @@ export default function DashboardPage({
                 <div className="space-y-3">
                   {pendingMemberTransactions.map((transaction) => {
                     const approvalKey = `member-${transaction.id}`;
+                    const requestLabel = transaction.request_type === 'saving_plan'
+                      ? 'Monthly saving plan'
+                      : transaction.account_type === 'share'
+                        ? 'Share purchase'
+                        : transaction.tx_type;
                     return (
                       <div key={transaction.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
                         <button
@@ -345,12 +350,13 @@ export default function DashboardPage({
                           className="text-left text-sm hover:text-sky-700"
                         >
                           <p className="font-semibold text-slate-800">
-                            {transaction.member_name} · {transaction.account_type.replace(/_/g, ' ')}
+                            {transaction.member_name} · {String(transaction.account_type || 'savings').replace(/_/g, ' ')}
                           </p>
                           <p className="text-xs text-slate-500">
-                            {transaction.request_type === 'saving_plan' ? 'Monthly plan' : transaction.tx_type}
+                            {requestLabel}
                             {' · '}{Number(transaction.amount).toLocaleString()} ETB
                             {transaction.requested_by_name ? ` · ${transaction.requested_by_name}` : ''}
+                            {transaction.reference_no ? ` · Bank ref: ${transaction.reference_no}` : ''}
                           </p>
                         </button>
                         <div className="flex gap-2">

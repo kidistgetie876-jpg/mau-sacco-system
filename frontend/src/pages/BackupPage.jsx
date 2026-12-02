@@ -43,13 +43,13 @@ export default function BackupPage({ onNotify }) {
       a.remove();
       window.URL.revokeObjectURL(url);
     } catch (err) {
-      onNotify('error', 'Download failed.');
+      onNotify('error', err.response?.data?.error || 'Download failed.');
     }
   };
 
   const handleRestoreServer = async (filename) => {
     const ok = window.confirm(
-      `Stage recovery from "${filename}"?\nAfter confirming, restart the backend server once to complete recovery.`
+      `Restore this browser's offline demo data from "${filename}"? Current local data will be replaced.`
     );
     if (!ok) return;
     try {
@@ -83,10 +83,10 @@ export default function BackupPage({ onNotify }) {
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex flex-wrap justify-between items-center gap-4">
         <div>
           <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-            <HardDriveDownload size={20} className="text-blue-900" /> Database Backup & Recovery (SQLite)
+            <HardDriveDownload size={20} className="text-blue-900" /> Offline Demo Data Backup & Recovery
           </h3>
           <p className="text-xs text-slate-500 mt-1">
-            Create clean SQLite snapshots, download `.db` backups to Flash/Drive, or recover from a saved backup.
+            Create and download JSON snapshots of this browser's local demo data.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -98,8 +98,8 @@ export default function BackupPage({ onNotify }) {
           </button>
 
           <label className="inline-flex items-center gap-2 px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold rounded-lg cursor-pointer">
-            <Upload size={16} /> {uploading ? 'Uploading...' : 'Restore from .db File'}
-            <input type="file" accept=".db" onChange={handleUploadRestore} className="hidden" />
+            <Upload size={16} /> {uploading ? 'Uploading...' : 'Restore from JSON File'}
+            <input type="file" accept=".json,application/json" onChange={handleUploadRestore} className="hidden" />
           </label>
         </div>
       </div>

@@ -58,8 +58,14 @@ export default function App() {
   const location = useLocation();
   const navigate = useNavigate();
   const [user, setUser] = useState(() => {
+    if (!localStorage.getItem('mau_token')?.startsWith('mau-offline-demo-')) return null;
     const saved = localStorage.getItem('mau_user');
-    return saved ? JSON.parse(saved) : null;
+    if (!saved) return null;
+    try {
+      return JSON.parse(saved);
+    } catch {
+      return null;
+    }
   });
   const [memberProfile, setMemberProfile] = useState(null);
   const activeTab = ROUTE_TABS[location.pathname] || 'dashboard';
@@ -272,6 +278,9 @@ export default function App() {
         />
 
         <main className="app-content mx-auto p-4 sm:p-6 max-w-screen-2xl w-full space-y-6">
+          <p className="rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-sm text-sky-800">
+            Offline demo mode — changes are saved in this browser only and are not sent to a bank or production database.
+          </p>
           {appDataLoading && (
             <p role="status" className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-sm text-sky-800">
               <span className="h-4 w-4 animate-spin rounded-full border-2 border-sky-700 border-r-transparent" />
