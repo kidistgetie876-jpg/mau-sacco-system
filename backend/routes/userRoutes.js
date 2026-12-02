@@ -1,7 +1,11 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { randomBytes } = require('node:crypto');
 const { db } = require('../database/db');
 const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/auth');
+const { parseValidatedImageDataUrl } = require('../utils/imageData');
 const {
   deleteMemberRecords,
   insertAuditLog,
@@ -11,6 +15,72 @@ const {
 
 const router = express.Router();
 const ALLOWED_ROLES = ['admin', 'chairperson', 'loan_committee', 'accountant', 'auditor', 'member'];
+const profilePhotoDirectory = path.join(__dirname, '..', 'uploads', 'profile-photos');
+const profilePhotoUrlPrefix = '/uploads/profile-photos/';
+
+router.post('/profile-photo', authenticateToken, async (req, res) => {
+  const image = parseValidatedImageDataUrl(req.body?.imageData);
+  if (!image) {
+    return res.status(400).json({
+      error: 'Choose a valid JPEG, PNG, or WebP image no larger than 5 MB.',
+    });
+  }
+
+  const filename = `${req.user.id}-${randomBytes(16).toString('hex')}${image.extension}`;
+  const imagePath = path.join(profilePhotoDirectory, filename);
+  const profilePhotoUrl = `${profilePhotoUrlPrefix}${filename}`;
+
+  await fs.mkdir(profilePhotoDirectory, { recursive: true });
+  await fs.writeFile(imagePath, image.buffer, { flag: 'wx' });
+
+  let transactionStarted = false;
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    transactionStarted = true;
+    const updatedUser = db.prepare('UPDATE users SET profile_photo_url = ? WHERE id = ?')
+      .run(profilePhotoUrl, req.user.id);
+    if (updatedUser.changes !== 1) {
+      const error = new Error('User account not found.');
+      error.status = 404;
+      throw error;
+    }
+    logAudit(req.user.id, 'UPDATE_PROFILE_PHOTO', 'users', req.user.id, 'Updated profile photo');
+    db.exec('COMMIT');
+    transactionStarted = false;
+  } catch (error) {
+    if (transactionStarted) {
+      try {
+        db.exec('ROLLBACK');
+      } catch (rollbackError) {
+        console.error('Failed to roll back profile photo update:', rollbackError);
+      }
+    }
+    try {
+      await fs.unlink(imagePath);
+    } catch (cleanupError) {
+      if (cleanupError.code !== 'ENOENT') {
+        console.error('Failed to remove unsuccessful profile photo upload:', cleanupError);
+      }
+    }
+    throw error;
+  }
+
+  const previousPhoto = req.user.profile_photo_url;
+  if (typeof previousPhoto === 'string' && previousPhoto.startsWith(profilePhotoUrlPrefix)) {
+    const previousFilename = previousPhoto.slice(profilePhotoUrlPrefix.length);
+    if (previousFilename && previousFilename === path.basename(previousFilename)) {
+      try {
+        await fs.unlink(path.join(profilePhotoDirectory, previousFilename));
+      } catch (error) {
+        if (error.code !== 'ENOENT') {
+          console.error('Failed to remove replaced profile photo:', error);
+        }
+      }
+    }
+  }
+
+  res.json({ profile_photo_url: profilePhotoUrl });
+});
 
 router.get('/', authenticateToken, authorizeRoles('admin'), (req, res) => {
   const users = db

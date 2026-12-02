@@ -428,8 +428,8 @@ export default function DashboardPage({
               <button onClick={() => onNavigate('ledger')} className="px-3.5 py-2 bg-teal-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 Daily Transactions
               </button>
-              <button onClick={() => onNavigate('passbook')} className="px-3.5 py-2 bg-indigo-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
-                Savings & Shares
+              <button onClick={() => onNavigate('savings')} className="px-3.5 py-2 bg-indigo-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
+                Savings & Deposits
               </button>
               <button onClick={() => onNavigate('payroll')} className="px-3.5 py-2 bg-slate-800 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 Process Payroll

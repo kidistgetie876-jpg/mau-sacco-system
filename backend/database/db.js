@@ -409,6 +409,13 @@ function initDatabase() {
     );
   `);
 
+  const userColumns = new Set(
+    db.prepare('PRAGMA table_info(users)').all().map((column) => column.name)
+  );
+  if (!userColumns.has('profile_photo_url')) {
+    db.exec('ALTER TABLE users ADD COLUMN profile_photo_url TEXT;');
+  }
+
   const monthlyWindowsDefinition = db
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'monthly_windows'")
     .get();

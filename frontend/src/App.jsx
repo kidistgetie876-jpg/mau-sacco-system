@@ -7,6 +7,7 @@ import LandingPage from './pages/LandingPage';
 import DashboardPage from './pages/DashboardPage';
 import MembersPage from './pages/MembersPage';
 import PassbookPage from './pages/PassbookPage';
+import SavingsManagementPage from './pages/SavingsManagementPage';
 import LoansPage from './pages/LoansPage';
 import PayrollPage from './pages/PayrollPage';
 import LedgerAuditPage from './pages/LedgerAuditPage';
@@ -16,6 +17,7 @@ import SettingsPage from './pages/SettingsPage';
 import BackupPage from './pages/BackupPage';
 import ActivityLogsPage from './pages/ActivityLogsPage';
 import SavingMonthlyManagementPage from './pages/SavingMonthlyManagementPage';
+import ProfilePage from './pages/ProfilePage';
 
 export default function App() {
   const [user, setUser] = useState(() => {
@@ -54,6 +56,13 @@ export default function App() {
     setReportSummary(null);
     setSettings([]);
     setActiveTab('dashboard');
+    window.location.assign('/login');
+  };
+
+  const handleProfilePhotoSaved = (profilePhotoUrl) => {
+    const updatedUser = { ...user, profile_photo_url: profilePhotoUrl };
+    localStorage.setItem('mau_user', JSON.stringify(updatedUser));
+    setUser(updatedUser);
   };
 
   const loadData = async (currentUser = user) => {
@@ -61,6 +70,11 @@ export default function App() {
     try {
       const meRes = await api.get('/auth/me');
       setMemberProfile(meRes.data.memberProfile);
+      if ((currentUser.profile_photo_url || null) !== (meRes.data.user.profile_photo_url || null)) {
+        const updatedUser = { ...currentUser, ...meRes.data.user };
+        localStorage.setItem('mau_user', JSON.stringify(updatedUser));
+        setUser(updatedUser);
+      }
 
       const settingsRes = await api.get('/settings');
       setSettings(settingsRes.data);
@@ -158,13 +172,18 @@ export default function App() {
         user={user}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        onLogout={handleLogout}
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
       />
 
-      <div className="flex-1 flex flex-col min-w-0">
-        <Topbar user={user} onToggleSidebar={() => setSidebarOpen((prev) => !prev)} />
+      <div className="flex-1 flex flex-col min-w-0 lg:ml-64">
+        <Topbar
+          user={user}
+          onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
+          onOpenProfile={() => setActiveTab('profile')}
+          onLogout={handleLogout}
+          onNotify={notify}
+        />
 
         <main className="p-4 sm:p-6 max-w-6xl w-full space-y-6">
           {notice.text && (
@@ -195,6 +214,16 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'profile' && (
+            <ProfilePage
+              user={user}
+              memberProfile={memberProfile}
+              onProfilePhotoSaved={handleProfilePhotoSaved}
+              onNotify={notify}
+              onNavigate={setActiveTab}
+            />
+          )}
+
           {activeTab === 'saving_monthly_management' && canManageMonthlyWindows && (
             <SavingMonthlyManagementPage onNotify={notify} />
           )}
@@ -221,13 +250,22 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'passbook' && !isAdmin && (
-            <PassbookPage
+          {activeTab === 'savings' && !isAdmin && (
+            <SavingsManagementPage
               user={user}
               memberProfile={memberProfile}
               membersList={membersList}
               settings={settings}
               onRefresh={() => loadData(user)}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'passbook' && !isAdmin && (
+            <PassbookPage
+              user={user}
+              memberProfile={memberProfile}
+              membersList={membersList}
               onNotify={notify}
             />
           )}

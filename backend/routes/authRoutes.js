@@ -58,6 +58,7 @@ router.post('/login', (req, res) => {
       username: user.username,
       full_name: user.full_name,
       role: user.role,
+      profile_photo_url: user.profile_photo_url,
     },
     memberProfile,
   });

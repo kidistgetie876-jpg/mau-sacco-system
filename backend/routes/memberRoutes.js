@@ -4,29 +4,9 @@ const { db } = require('../database/db');
 const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/auth');
 const { getSetting } = require('../utils/settingsHelper');
 const { deleteMemberRecords, normalizeIds } = require('../utils/deletionHelpers');
+const { parseValidatedImageDataUrl } = require('../utils/imageData');
 
 const router = express.Router();
-const maxApplicationImageSize = 5 * 1024 * 1024;
-
-function isValidApplicationImage(dataUrl) {
-  if (typeof dataUrl !== 'string') return false;
-  const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/i.exec(dataUrl);
-  if (!match) return false;
-
-  const image = Buffer.from(match[2], 'base64');
-  if (
-    image.length === 0 ||
-    image.length > maxApplicationImageSize ||
-    image.toString('base64') !== match[2]
-  ) {
-    return false;
-  }
-
-  const format = match[1].toLowerCase();
-  if (format === 'jpeg') return image.length >= 3 && image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff;
-  if (format === 'png') return image.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'));
-  return image.length >= 12 && image.toString('ascii', 0, 4) === 'RIFF' && image.toString('ascii', 8, 12) === 'WEBP';
-}
 
 function isValidMauPhone(phone) {
   if (typeof phone !== 'string') return false;
@@ -118,9 +98,9 @@ router.post('/apply', (req, res) => {
     });
   }
   if (
-    !isValidApplicationImage(id_card_photo) ||
-    !isValidApplicationImage(back_id_photo) ||
-    !isValidApplicationImage(selfie_photo)
+    !parseValidatedImageDataUrl(id_card_photo) ||
+    !parseValidatedImageDataUrl(back_id_photo) ||
+    !parseValidatedImageDataUrl(selfie_photo)
   ) {
     return res.status(400).json({
       error: 'Front and back ID card photos and a live selfie must be valid JPEG, PNG, or WebP images no larger than 5 MB each.',

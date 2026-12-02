@@ -14,7 +14,7 @@ function authenticateToken(req, res, next) {
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
     const user = db
-      .prepare('SELECT id, username, full_name, role, is_active FROM users WHERE id = ?')
+      .prepare('SELECT id, username, full_name, role, is_active, profile_photo_url FROM users WHERE id = ?')
       .get(decoded.id);
 
     if (!user || !user.is_active) {

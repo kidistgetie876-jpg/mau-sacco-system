@@ -2,23 +2,24 @@ import {
   LayoutDashboard,
   Users,
   BookOpen,
+  PiggyBank,
   Banknote,
   CalendarCheck,
   CalendarDays,
   FileSpreadsheet,
   BarChart3,
   Settings,
-  LogOut,
   ShieldCheck,
   HardDriveDownload,
   Activity,
   X,
 } from 'lucide-react';
 
-export default function Sidebar({ user, activeTab, setActiveTab, onLogout, isOpen, onClose }) {
+export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose }) {
   const isAdmin = user.role === 'admin';
   const canManageSavingWindows = ['chairperson', 'admin'].includes(user.role);
   const canSeeMembers = ['chairperson', 'accountant', 'loan_committee', 'auditor'].includes(user.role);
+  const canSeeSavings = !isAdmin;
   const canSeePassbook = !isAdmin;
   const canSeeLoans = !isAdmin;
   const canSeePayroll = ['accountant', 'chairperson', 'auditor'].includes(user.role);
@@ -42,7 +43,7 @@ export default function Sidebar({ user, activeTab, setActiveTab, onLogout, isOpe
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-30 w-64 bg-slate-900 text-white flex flex-col p-4 shrink-0 transform transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-30 h-screen w-64 overflow-y-auto bg-slate-900 text-white flex flex-col p-4 shrink-0 transform transition-transform duration-200 lg:translate-x-0 ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -95,9 +96,15 @@ export default function Sidebar({ user, activeTab, setActiveTab, onLogout, isOpe
             </button>
           )}
 
+          {canSeeSavings && (
+            <button onClick={() => handleSelect('savings')} className={navClass('savings')}>
+              <PiggyBank size={18} /> Savings & Deposits
+            </button>
+          )}
+
           {canSeePassbook && (
             <button onClick={() => handleSelect('passbook')} className={navClass('passbook')}>
-              <BookOpen size={18} /> Passbook & Savings
+              <BookOpen size={18} /> Passbook
             </button>
           )}
 
@@ -126,12 +133,6 @@ export default function Sidebar({ user, activeTab, setActiveTab, onLogout, isOpe
           )}
         </nav>
 
-        <button
-          onClick={onLogout}
-          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-red-300 hover:bg-red-950/50 transition cursor-pointer"
-        >
-          <LogOut size={18} /> Logout
-        </button>
       </aside>
     </>
   );
