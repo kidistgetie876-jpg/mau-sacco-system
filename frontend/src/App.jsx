@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import api from './api/client';
 import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
@@ -19,13 +20,49 @@ import ActivityLogsPage from './pages/ActivityLogsPage';
 import SavingMonthlyManagementPage from './pages/SavingMonthlyManagementPage';
 import ProfilePage from './pages/ProfilePage';
 
+const TAB_ROUTES = {
+  dashboard: '/dashboard',
+  profile: '/profile',
+  saving_monthly_management: '/saving-monthly-management',
+  users: '/users',
+  settings: '/settings',
+  backup: '/backup',
+  admin_logs: '/admin-logs',
+  members: '/members',
+  savings: '/savings',
+  passbook: '/passbook',
+  loans: '/loans',
+  payroll: '/payroll',
+  ledger: '/ledger',
+  reports: '/reports',
+};
+const ROUTE_TABS = Object.fromEntries(
+  Object.entries(TAB_ROUTES).map(([tab, route]) => [route, tab])
+);
+const TAB_ROLES = {
+  saving_monthly_management: ['chairperson', 'admin'],
+  users: ['admin'],
+  settings: ['admin'],
+  backup: ['admin'],
+  admin_logs: ['admin'],
+  members: ['chairperson', 'accountant', 'loan_committee', 'auditor'],
+  savings: ['member', 'chairperson', 'accountant', 'loan_committee', 'auditor'],
+  passbook: ['member', 'chairperson', 'accountant', 'loan_committee', 'auditor'],
+  loans: ['member', 'chairperson', 'accountant', 'loan_committee', 'auditor'],
+  payroll: ['accountant', 'chairperson', 'auditor'],
+  ledger: ['accountant', 'chairperson', 'auditor'],
+  reports: ['chairperson', 'accountant', 'auditor'],
+};
+
 export default function App() {
+  const location = useLocation();
+  const navigate = useNavigate();
   const [user, setUser] = useState(() => {
     const saved = localStorage.getItem('mau_user');
     return saved ? JSON.parse(saved) : null;
   });
   const [memberProfile, setMemberProfile] = useState(null);
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const activeTab = ROUTE_TABS[location.pathname] || 'dashboard';
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const [usersList, setUsersList] = useState([]);
@@ -35,15 +72,17 @@ export default function App() {
   const [loansList, setLoansList] = useState([]);
   const [reportSummary, setReportSummary] = useState(null);
   const [settings, setSettings] = useState([]);
+  const [appDataLoading, setAppDataLoading] = useState(false);
+  const [appDataError, setAppDataError] = useState('');
   const [notice, setNotice] = useState({ type: '', text: '' });
-  const isLoginRoute = window.location.pathname === '/login';
+  const isLoginRoute = location.pathname === '/login';
 
   const notify = useCallback((type, text) => {
     setNotice({ type, text });
     setTimeout(() => setNotice({ type: '', text: '' }), 6000);
   }, []);
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     localStorage.removeItem('mau_token');
     localStorage.removeItem('mau_user');
     setUser(null);
@@ -55,9 +94,9 @@ export default function App() {
     setLoansList([]);
     setReportSummary(null);
     setSettings([]);
-    setActiveTab('dashboard');
-    window.location.assign('/login');
-  };
+    setAppDataError('');
+    navigate('/login', { replace: true });
+  }, [navigate]);
 
   const handleProfilePhotoSaved = (profilePhotoUrl) => {
     const updatedUser = { ...user, profile_photo_url: profilePhotoUrl };
@@ -65,8 +104,10 @@ export default function App() {
     setUser(updatedUser);
   };
 
-  const loadData = async (currentUser = user) => {
+  const loadData = useCallback(async (currentUser) => {
     if (!currentUser) return;
+    setAppDataLoading(true);
+    setAppDataError('');
     try {
       const meRes = await api.get('/auth/me');
       setMemberProfile(meRes.data.memberProfile);
@@ -87,6 +128,7 @@ export default function App() {
         setMembersList([]);
         setLoansList([]);
         setReportSummary(null);
+        setAppDataError('');
         return;
       }
 
@@ -113,16 +155,59 @@ export default function App() {
       } else {
         setReportSummary(null);
       }
+      setAppDataError('');
     } catch (err) {
       if (err.response?.status === 401 || err.response?.status === 403) {
         handleLogout();
+      } else {
+        const message = err.response?.data?.error || 'Unable to refresh application data.';
+        setAppDataError(message);
       }
+    } finally {
+      setAppDataLoading(false);
     }
-  };
+  }, [handleLogout]);
+
+  const setActiveTab = useCallback((tab) => {
+    const targetRoute = TAB_ROUTES[tab] || TAB_ROUTES.dashboard;
+    if (location.pathname === targetRoute && user) {
+      void loadData(user);
+    } else {
+      navigate(targetRoute);
+    }
+    setSidebarOpen(false);
+  }, [location.pathname, loadData, navigate, user]);
 
   useEffect(() => {
-    if (user) loadData(user);
-  }, [user]);
+    if (user) void loadData(user);
+  }, [user, activeTab, loadData]);
+
+  useEffect(() => {
+    if (!user || activeTab !== 'dashboard') return undefined;
+    const intervalId = window.setInterval(() => {
+      void loadData(user);
+    }, 60000);
+    return () => window.clearInterval(intervalId);
+  }, [user, activeTab, loadData]);
+
+  useEffect(() => {
+    if (!user) {
+      if (location.pathname !== '/' && location.pathname !== '/login') {
+        navigate('/', { replace: true });
+      }
+      return;
+    }
+
+    const requestedTab = ROUTE_TABS[location.pathname];
+    const allowedRoles = TAB_ROLES[requestedTab];
+    if (
+      !requestedTab ||
+      location.pathname === '/login' ||
+      (allowedRoles && !allowedRoles.includes(user.role))
+    ) {
+      navigate(TAB_ROUTES.dashboard, { replace: true });
+    }
+  }, [user, location.pathname, navigate]);
 
   useEffect(() => {
     if (!user || activeTab !== 'members') return undefined;
@@ -154,6 +239,7 @@ export default function App() {
         onLogin={(data) => {
           setUser(data.user);
           setMemberProfile(data.memberProfile);
+          setActiveTab('dashboard');
         }}
       />
     );
@@ -167,7 +253,7 @@ export default function App() {
   const canManageMonthlyWindows = ['chairperson', 'admin'].includes(user.role);
 
   return (
-    <div className="min-h-screen flex bg-slate-100 text-slate-900">
+    <div className="app-shell min-h-screen flex bg-slate-50 text-slate-900">
       <Sidebar
         user={user}
         activeTab={activeTab}
@@ -185,13 +271,31 @@ export default function App() {
           onNotify={notify}
         />
 
-        <main className="p-4 sm:p-6 max-w-6xl w-full space-y-6">
+        <main className="app-content mx-auto p-4 sm:p-6 max-w-screen-2xl w-full space-y-6">
+          {appDataLoading && (
+            <p role="status" className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-sm text-sky-800">
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-sky-700 border-r-transparent" />
+              Refreshing application data…
+            </p>
+          )}
+          {appDataError && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+              <span>{appDataError}</span>
+              <button
+                type="button"
+                onClick={() => void loadData(user)}
+                className="rounded-md border border-red-300 px-3 py-1 font-semibold hover:bg-red-100"
+              >
+                Retry
+              </button>
+            </div>
+          )}
           {notice.text && (
             <div
               className={`p-3.5 rounded-lg border text-sm ${
                 notice.type === 'error'
                   ? 'bg-red-50 border-red-200 text-red-700'
-                  : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-sky-50 border-sky-200 text-sky-800'
               }`}
             >
               {notice.text}

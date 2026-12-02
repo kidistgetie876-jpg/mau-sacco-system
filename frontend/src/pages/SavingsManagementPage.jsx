@@ -388,7 +388,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
   return (
     <div className="space-y-6">
       {isMember && selectedMemberData && (
-        <section className="rounded-xl bg-gradient-to-r from-blue-950 via-blue-900 to-teal-800 p-5 text-white shadow-sm">
+        <section className="rounded-xl bg-gradient-to-r from-blue-950 via-blue-900 to-sky-800 p-5 text-white shadow-sm">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <p className="text-sm font-medium text-blue-100">Member Savings Summary</p>
@@ -465,7 +465,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
           {canRunInterest && regularSavingEnabled && (
             <button
               onClick={handleRunInterest}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold rounded-lg cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold rounded-lg cursor-pointer"
             >
               <Sparkles size={16} /> Run Monthly {savingRate}% Saving Interest
             </button>
@@ -531,7 +531,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
             <button
               type="submit"
               disabled={!canPurchaseShare}
-              className="px-4 py-2 bg-indigo-700 hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-50 text-white text-sm font-semibold rounded-lg"
+              className="px-4 py-2 bg-sky-600 hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50 text-white text-sm font-semibold rounded-lg"
             >
               {sharePurchaseSubmitting ? 'Processing…' : 'Buy Shares'}
             </button>
@@ -633,7 +633,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                     {savingPlanType === 'regular_saving' && (
                       <div className="flex items-center gap-2 text-xs">
                         <p className={`font-semibold ${
-                          regularSavingWindowOpen ? 'text-emerald-700' : 'text-amber-700'
+                          regularSavingWindowOpen ? 'text-sky-700' : 'text-amber-700'
                         }`}>
                           {monthlyWindowsLoading
                             ? 'Checking monthly window status...'

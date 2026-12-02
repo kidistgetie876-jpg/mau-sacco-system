@@ -406,14 +406,14 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
             </div>
             <div>
               <strong>Max Limit (6x / 500k):</strong> {reviewingLoan.max_eligible_amount.toLocaleString()} ETB{' '}
-              <span className="text-emerald-700 font-bold">
+              <span className="text-sky-700 font-bold">
                 ({reviewingLoan.requested_amount <= reviewingLoan.max_eligible_amount ? 'ELIGIBLE' : 'EXCEEDS'})
               </span>
             </div>
             <div>
               <strong>1/3 Salary Capacity:</strong>{' '}
               {reviewingLoan.monthly_installment.toLocaleString()} / {Math.round((reviewingLoan.monthly_salary || 0) / 3).toLocaleString()} ETB{' '}
-              <span className={reviewingLoan.monthly_installment <= (reviewingLoan.monthly_salary || 0) / 3 ? 'text-emerald-700 font-bold' : 'text-amber-700 font-bold'}>
+              <span className={reviewingLoan.monthly_installment <= (reviewingLoan.monthly_salary || 0) / 3 ? 'text-sky-700 font-bold' : 'text-amber-700 font-bold'}>
                 ({reviewingLoan.monthly_installment <= (reviewingLoan.monthly_salary || 0) / 3 ? 'OK' : 'HIGH RATIO'})
               </span>
             </div>
@@ -455,8 +455,8 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
 
       {/* Chairperson Authorization Box */}
       {chairLoan && (
-        <div className="bg-white rounded-xl border-2 border-emerald-700 shadow-md p-6">
-          <h3 className="text-lg font-bold text-emerald-900 mb-3">
+        <div className="bg-white rounded-xl border-2 border-sky-700 shadow-md p-6">
+          <h3 className="text-lg font-bold text-sky-900 mb-3">
             Chairperson Final Authorization — {chairLoan.loan_code} ({chairLoan.full_name})
           </h3>
           <form onSubmit={handleChairSubmit} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -475,7 +475,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
               <input required={chairForm.decision !== 'approve'} placeholder="Reason or authorization note" value={chairForm.chairperson_note} onChange={(e) => setChairForm({ ...chairForm, chairperson_note: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
             </div>
             <div className="sm:col-span-2 flex gap-2">
-              <button type="submit" className="px-4 py-2 bg-emerald-700 text-white text-sm font-semibold rounded-lg cursor-pointer">Submit Chairperson Decision</button>
+              <button type="submit" className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold rounded-lg cursor-pointer">Submit Chairperson Decision</button>
               <button type="button" onClick={() => setChairLoan(null)} className="px-4 py-2 bg-slate-200 text-slate-700 text-sm font-semibold rounded-lg cursor-pointer">Cancel</button>
             </div>
           </form>
@@ -603,20 +603,20 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
                           setChairLoan(l);
                           setChairForm({ decision: 'approve', chairperson_note: '' });
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded bg-emerald-600 text-white cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded bg-sky-600 text-white cursor-pointer"
                       >
                         <CheckCircle size={13} /> Decide
                       </button>
                     )}
 
                     {isAccountant && l.status === 'approved' && (
-                      <button onClick={() => handleDisburse(l.id)} className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded bg-indigo-700 text-white cursor-pointer">
+                      <button onClick={() => handleDisburse(l.id)} className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded bg-sky-600 hover:bg-sky-700 text-white cursor-pointer">
                         <Send size={13} /> Disburse
                       </button>
                     )}
 
                     {isAccountant && l.status === 'disbursed' && (
-                      <button onClick={() => handleRepay(l.id)} className="px-2 py-1 text-xs rounded bg-teal-700 text-white cursor-pointer">
+                      <button onClick={() => handleRepay(l.id)} className="px-2 py-1 text-xs rounded bg-sky-600 hover:bg-sky-700 text-white cursor-pointer">
                         Record Installment
                       </button>
                     )}
@@ -676,7 +676,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
               </div>
             )}
             {selectedLoanDetail.loan.chairperson_note && (
-              <div className="sm:col-span-3 text-emerald-900">
+              <div className="sm:col-span-3 text-sky-900">
                 <strong>Chairperson ({selectedLoanDetail.loan.approved_by_name || 'Decision'}):</strong> {selectedLoanDetail.loan.chairperson_note}
               </div>
             )}
@@ -719,7 +719,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {selectedLoanDetail.schedule.map((row) => (
-                    <tr key={row.id} className={row.is_paid ? 'bg-emerald-50/50' : ''}>
+                    <tr key={row.id} className={row.is_paid ? 'bg-sky-50/50' : ''}>
                       <td className="px-3 py-2 font-medium">{row.installment_no}</td>
                       <td className="px-3 py-2">{row.due_date}</td>
                       <td className="px-3 py-2">{row.beginning_balance.toLocaleString()}</td>
@@ -728,7 +728,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
                       <td className="px-3 py-2 font-semibold">{row.total_payment.toLocaleString()}</td>
                       <td className="px-3 py-2 font-bold text-blue-900">{row.ending_balance.toLocaleString()}</td>
                       <td className="px-3 py-2">
-                        <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${row.is_paid ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                        <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${row.is_paid ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'}`}>
                           {row.is_paid ? 'Paid' : 'Unpaid'}
                         </span>
                       </td>

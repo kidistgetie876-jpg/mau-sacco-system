@@ -36,7 +36,7 @@ export default function ReportsPage({ reportSummary, loansList = [] }) {
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-2 text-sm">
           <h4 className="font-bold text-blue-900 border-b pb-2">1. Member Report</h4>
           <div className="flex justify-between"><span>Total Registered Members:</span><strong>{members.total_members}</strong></div>
-          <div className="flex justify-between"><span>Active Members:</span><strong className="text-emerald-700">{members.active_members}</strong></div>
+          <div className="flex justify-between"><span>Active Members:</span><strong className="text-sky-700">{members.active_members}</strong></div>
           <div className="flex justify-between"><span>Pending Member Applications:</span><strong className="text-amber-700">{members.pending_members}</strong></div>
           <div className="flex justify-between"><span>Dismissed (3-Strike) / Resigned:</span><strong>{members.dismissed_members} / {members.resigned_members}</strong></div>
           <div className="flex justify-between"><span>Academic vs Admin Staff:</span><strong>{members.academic_members} / {members.admin_members}</strong></div>
@@ -44,12 +44,12 @@ export default function ReportsPage({ reportSummary, loansList = [] }) {
 
         {/* 2. Saving & Share Report */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-2 text-sm">
-          <h4 className="font-bold text-teal-800 border-b pb-2">2. Saving & Share Capital Report</h4>
+          <h4 className="font-bold text-sky-800 border-b pb-2">2. Saving & Share Capital Report</h4>
           <div className="flex justify-between"><span>Total Regular Savings:</span><strong>{members.total_regular_saving.toLocaleString()} ETB</strong></div>
           <div className="flex justify-between"><span>Total Non-Regular Savings:</span><strong>{members.total_non_regular_saving.toLocaleString()} ETB</strong></div>
           <div className="flex justify-between">
             <span>Combined Total Savings:</span>
-            <strong className="text-teal-700">
+            <strong className="text-sky-700">
               {(members.total_regular_saving + members.total_non_regular_saving).toLocaleString()} ETB
             </strong>
           </div>
@@ -74,7 +74,7 @@ export default function ReportsPage({ reportSummary, loansList = [] }) {
           <div className="flex justify-between"><span>Paid Installments Count:</span><strong>{repayments.paid_installments}</strong></div>
           <div className="flex justify-between"><span>Total Principal Repaid:</span><strong>{repayments.total_repaid_principal.toLocaleString()} ETB</strong></div>
           <div className="flex justify-between"><span>Total Loan Interest / Service Repaid:</span><strong>{repayments.total_repaid_interest.toLocaleString()} ETB</strong></div>
-          <div className="flex justify-between"><span>Total Cash Repaid:</span><strong className="text-emerald-700">{repayments.total_repaid_amount.toLocaleString()} ETB</strong></div>
+          <div className="flex justify-between"><span>Total Cash Repaid:</span><strong className="text-sky-700">{repayments.total_repaid_amount.toLocaleString()} ETB</strong></div>
           <div className="flex justify-between pt-2 border-t"><span>Ledger Total Income / Expense:</span><strong>{ledger.total_income.toLocaleString()} / {ledger.total_expense.toLocaleString()} ETB</strong></div>
           <div className="flex justify-between"><span>Net Financial Balance:</span><strong className="text-blue-900">{ledger.net_balance.toLocaleString()} ETB</strong></div>
         </div>

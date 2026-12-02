@@ -145,14 +145,14 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
               <p className="mt-2 text-xl font-bold text-slate-900">{totalBalance.toLocaleString()} ETB</p>
             </div>
             <div className="rounded-xl border border-blue-100 bg-blue-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Regular</p>
+              <p className="inline-flex rounded-full border border-blue-200 bg-blue-100 px-2.5 py-1 text-xs font-semibold uppercase tracking-wide text-blue-800">Regular</p>
               <p className="mt-2 text-xl font-bold text-blue-900">
                 {Number(member.regular_saving_balance ?? 0).toLocaleString()} ETB
               </p>
             </div>
-            <div className="rounded-xl border border-teal-100 bg-teal-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-teal-700">Non-Regular</p>
-              <p className="mt-2 text-xl font-bold text-teal-900">
+            <div className="rounded-xl border border-sky-100 bg-sky-50 p-4">
+              <p className="inline-flex rounded-full border border-sky-200 bg-sky-100 px-2.5 py-1 text-xs font-semibold uppercase tracking-wide text-sky-800">Non-Regular</p>
+              <p className="mt-2 text-xl font-bold text-sky-900">
                 {Number(member.non_regular_saving_balance ?? 0).toLocaleString()} ETB
               </p>
             </div>
@@ -228,8 +228,8 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
                             : transaction.tx_type === 'withdrawal'
                               ? 'bg-red-100 text-red-700'
                               : transaction.tx_type === 'interest'
-                                ? 'bg-teal-100 text-teal-800'
-                                : 'bg-emerald-100 text-emerald-800'
+                                ? 'bg-sky-100 text-sky-800'
+                                : 'bg-sky-100 text-sky-800'
                       }`}
                     >
                       {transaction.approval_status === 'pending'
@@ -255,7 +255,7 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
                       ? '—'
                       : Number(transaction.balance_after).toLocaleString()}
                   </td>
-                  <td className="px-3 py-3 font-bold text-teal-900">
+                  <td className="px-3 py-3 font-bold text-sky-900">
                     {transaction.total_balance_after.toLocaleString()}
                   </td>
                   <td className="px-3 py-3 text-slate-600">

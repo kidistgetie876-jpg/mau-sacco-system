@@ -147,7 +147,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
             <p className="text-xs font-medium text-slate-500 uppercase">Total Income</p>
-            <h3 className="text-2xl font-bold text-emerald-700 mt-1">{totalIncome.toLocaleString()} ETB</h3>
+            <h3 className="text-2xl font-bold text-sky-700 mt-1">{totalIncome.toLocaleString()} ETB</h3>
           </div>
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
             <p className="text-xs font-medium text-slate-500 uppercase">Total Expense</p>
@@ -164,10 +164,10 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
 
       {/* Auditor Automated Reconciliation & Print */}
       {canViewAudit && (
-        <div className="bg-white rounded-xl border border-teal-200 shadow-sm p-6 space-y-4">
+        <div className="bg-white rounded-xl border border-sky-200 shadow-sm p-6 space-y-4">
           <div className="flex flex-wrap justify-between items-center gap-3">
             <div>
-              <h3 className="text-lg font-bold text-teal-900 flex items-center gap-2">
+              <h3 className="text-lg font-bold text-sky-900 flex items-center gap-2">
                 <ShieldAlert size={20} /> Auditor Verification & Reconciliation (አንቀጽ 22)
               </h3>
               <p className="text-xs text-slate-500">
@@ -177,7 +177,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
             <div className="flex gap-2">
               <button
                 onClick={handleRunReconciliation}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg cursor-pointer"
               >
                 <RefreshCw size={14} /> Run Reconciliation Check
               </button>
@@ -192,24 +192,24 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
 
           {reconciliation && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-              <div className={`p-3 rounded-lg border ${reconciliation.regular_saving_match ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200'}`}>
+              <div className={`p-3 rounded-lg border ${reconciliation.regular_saving_match ? 'bg-sky-50 border-sky-200' : 'bg-red-50 border-red-200'}`}>
                 <strong>Regular Saving Sync:</strong>{' '}
                 {reconciliation.regular_saving_match ? 'MATCHED' : 'MISMATCH'}
                 <div className="mt-1 text-slate-600">
                   Members: {reconciliation.member_regular_total.toLocaleString()} | Passbook: {reconciliation.passbook_regular_total.toLocaleString()}
                 </div>
               </div>
-              <div className={`p-3 rounded-lg border ${reconciliation.share_match ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200'}`}>
+              <div className={`p-3 rounded-lg border ${reconciliation.share_match ? 'bg-sky-50 border-sky-200' : 'bg-red-50 border-red-200'}`}>
                 <strong>Share Capital Sync:</strong>{' '}
                 {reconciliation.share_match ? 'MATCHED' : 'MISMATCH'}
                 <div className="mt-1 text-slate-600">
                   Members: {reconciliation.member_share_total.toLocaleString()} | Passbook: {reconciliation.passbook_share_total.toLocaleString()}
                 </div>
               </div>
-              <div className={`p-3 rounded-lg border ${reconciliation.loans_missing_guarantor.length === 0 ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'}`}>
+              <div className={`p-3 rounded-lg border ${reconciliation.loans_missing_guarantor.length === 0 ? 'bg-sky-50 border-sky-200' : 'bg-amber-50 border-amber-200'}`}>
                 <strong>Loans Missing Guarantors:</strong> {reconciliation.loans_missing_guarantor.length}
               </div>
-              <div className={`p-3 rounded-lg border ${reconciliation.unactioned_3strike_members.length === 0 ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'}`}>
+              <div className={`p-3 rounded-lg border ${reconciliation.unactioned_3strike_members.length === 0 ? 'bg-sky-50 border-sky-200' : 'bg-amber-50 border-amber-200'}`}>
                 <strong>Unactioned 3-Strike Warnings:</strong> {reconciliation.unactioned_3strike_members.length}
               </div>
             </div>
@@ -256,7 +256,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
               className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
             />
             <div>
-              <button type="submit" className="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold rounded-lg cursor-pointer">
+              <button type="submit" className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold rounded-lg cursor-pointer">
                 Submit Audit Finding
               </button>
             </div>
@@ -293,7 +293,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
                     <td className="px-3 py-2 text-slate-600">{f.description}</td>
                     <td className="px-3 py-2">
                       <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-                        f.status === 'resolved' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                        f.status === 'resolved' ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'
                       }`}>
                         {f.status}
                       </span>
@@ -302,7 +302,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
                       {canResolveFinding && f.status === 'open' && (
                         <button
                           onClick={() => handleResolveFinding(f.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 text-white text-xs rounded cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 bg-sky-600 text-white text-xs rounded cursor-pointer"
                         >
                           <CheckCircle2 size={13} /> Mark Resolved
                         </button>
@@ -345,7 +345,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
                 className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
               />
             </div>
-            <button type="submit" className="px-4 py-2 bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-semibold rounded-lg cursor-pointer">
+            <button type="submit" className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold rounded-lg cursor-pointer">
               Distribute Profit by Shares
             </button>
           </form>
@@ -532,7 +532,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
                       <span
                         className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
                           l.entry_type === 'income'
-                            ? 'bg-emerald-100 text-emerald-800'
+                            ? 'bg-sky-100 text-sky-800'
                             : 'bg-red-100 text-red-700'
                         }`}
                       >

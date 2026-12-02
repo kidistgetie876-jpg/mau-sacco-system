@@ -97,7 +97,7 @@ export default function BackupPage({ onNotify }) {
             <HardDriveDownload size={16} /> Create Backup Now
           </button>
 
-          <label className="inline-flex items-center gap-2 px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold rounded-lg cursor-pointer">
+          <label className="inline-flex items-center gap-2 px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold rounded-lg cursor-pointer">
             <Upload size={16} /> {uploading ? 'Uploading...' : 'Restore from .db File'}
             <input type="file" accept=".db" onChange={handleUploadRestore} className="hidden" />
           </label>

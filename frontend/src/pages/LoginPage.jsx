@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Building2,
   CheckCircle2,
@@ -143,21 +144,21 @@ export default function LoginPage({ onLogin }) {
   return (
     <main className="relative isolate flex min-h-screen items-center justify-center overflow-hidden bg-slate-100 px-4 py-10 sm:px-6">
       <div aria-hidden="true" className="pointer-events-none absolute -left-32 top-[-7rem] -z-10 h-96 w-96 rounded-full bg-blue-400/20 blur-3xl" />
-      <div aria-hidden="true" className="pointer-events-none absolute -bottom-36 -right-20 -z-10 h-[28rem] w-[28rem] rounded-full bg-teal-300/25 blur-3xl" />
+      <div aria-hidden="true" className="pointer-events-none absolute -bottom-36 -right-20 -z-10 h-[28rem] w-[28rem] rounded-full bg-sky-300/25 blur-3xl" />
       <div aria-hidden="true" className="pointer-events-none absolute left-1/2 top-1/2 -z-10 h-72 w-72 -translate-x-1/2 -translate-y-1/2 rounded-full bg-indigo-300/15 blur-3xl" />
 
       <section className="w-full max-w-[460px] rounded-3xl border border-white bg-white p-6 shadow-2xl shadow-slate-900/10 sm:p-9">
         <div className="text-center">
           <div className="inline-flex items-center gap-2 rounded-full border border-blue-100 bg-blue-50 px-3.5 py-1.5 text-xs font-semibold text-blue-900">
-            <GreetingIcon size={15} className="text-emerald-700" />
+            <GreetingIcon size={15} className="text-sky-700" />
             {greeting.text}
           </div>
 
-          <div className="mx-auto mt-6 flex h-[68px] w-[68px] items-center justify-center rounded-[1.35rem] bg-gradient-to-br from-blue-800 via-blue-900 to-teal-700 text-white shadow-lg shadow-blue-900/25 ring-4 ring-blue-50">
+          <div className="mx-auto mt-6 flex h-[68px] w-[68px] items-center justify-center rounded-[1.35rem] bg-gradient-to-br from-blue-800 via-blue-900 to-sky-700 text-white shadow-lg shadow-blue-900/25 ring-4 ring-blue-50">
             <Building2 size={32} strokeWidth={1.7} />
           </div>
 
-          <p className="mt-5 text-xs font-bold uppercase tracking-[0.2em] text-emerald-800">Mekdela Amba University</p>
+          <p className="mt-5 text-xs font-bold uppercase tracking-[0.2em] text-sky-800">Mekdela Amba University</p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-950">MAU SACCO Portal</h1>
           <p className="mx-auto mt-2 max-w-xs text-sm leading-6 text-slate-500">
             Mekdela Amba University Staff Saving &amp; Credit System
@@ -183,9 +184,9 @@ export default function LoginPage({ onLogin }) {
         {success && (
           <div
             role="status"
-            className="mb-5 flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3.5 text-sm text-emerald-800"
+            className="mb-5 flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3.5 text-sm text-sky-800"
           >
-            <CheckCircle2 size={19} className="mt-0.5 shrink-0 text-emerald-700" />
+            <CheckCircle2 size={19} className="mt-0.5 shrink-0 text-sky-700" />
             <p className="leading-5">{success}</p>
           </div>
         )}
@@ -222,7 +223,7 @@ export default function LoginPage({ onLogin }) {
                   <button
                     type="button"
                     onClick={openPasswordUpdate}
-                    className="text-xs font-semibold text-blue-800 transition hover:text-teal-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
+                    className="text-xs font-semibold text-blue-800 transition hover:text-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
                   >
                     Forgot Password?
                   </button>
@@ -248,7 +249,7 @@ export default function LoginPage({ onLogin }) {
               <button
                 type="submit"
                 disabled={loading}
-                className="group mt-2 inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-blue-900 via-blue-800 to-teal-700 px-5 py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-900/20 transition duration-200 hover:-translate-y-0.5 hover:shadow-xl hover:shadow-blue-900/25 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-75 disabled:hover:translate-y-0"
+                className="group mt-2 inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-blue-900 via-blue-800 to-sky-700 px-5 py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-900/20 transition duration-200 hover:-translate-y-0.5 hover:shadow-xl hover:shadow-blue-900/25 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-75 disabled:hover:translate-y-0"
               >
                 {loading ? (
                   <>
@@ -262,7 +263,7 @@ export default function LoginPage({ onLogin }) {
           </form>
 
           <div className="mt-6 flex items-center justify-center gap-2 text-xs text-slate-500">
-            <ShieldAlert size={14} className="text-emerald-700" />
+            <ShieldAlert size={14} className="text-sky-700" />
             Secure access for authorized MAU SACCO staff
           </div>
         </>
@@ -272,13 +273,13 @@ export default function LoginPage({ onLogin }) {
             Mekdela Amba University <span className="px-1 text-slate-300">•</span>
             College of Computing &amp; Informatics
           </p>
-          <a
-            href="/"
-            className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-blue-900 transition-colors hover:text-teal-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
+          <Link
+            to="/"
+            className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-blue-900 transition-colors hover:text-sky-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
           >
             <ChevronLeft size={14} aria-hidden="true" />
             Back to Home
-          </a>
+          </Link>
         </footer>
       </section>
 
@@ -304,7 +305,7 @@ export default function LoginPage({ onLogin }) {
         <div className="p-6 sm:p-8">
           <div className="mb-6 flex items-start justify-between gap-4">
             <div>
-              <div className="mb-3 inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-800 to-teal-700 text-white shadow-md shadow-blue-900/20">
+              <div className="mb-3 inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-800 to-sky-700 text-white shadow-md shadow-blue-900/20">
                 <ShieldCheck size={22} />
               </div>
               <h2 id="password-reset-title" className="text-xl font-bold tracking-tight text-slate-950">
@@ -439,7 +440,7 @@ export default function LoginPage({ onLogin }) {
               <button
                 type="submit"
                 disabled={loading}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-900 to-teal-800 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-blue-900/15 transition hover:-translate-y-0.5 hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-75 disabled:hover:translate-y-0"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-900 to-sky-800 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-blue-900/15 transition hover:-translate-y-0.5 hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-75 disabled:hover:translate-y-0"
               >
                 {loading ? (
                   <>

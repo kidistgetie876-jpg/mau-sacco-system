@@ -114,7 +114,7 @@ export default function PayrollPage({ user, onRefresh, onNotify }) {
                         ? 'bg-amber-100 text-amber-800'
                         : b.status === 'rejected'
                           ? 'bg-red-100 text-red-700'
-                          : 'bg-emerald-100 text-emerald-800'
+                          : 'bg-sky-100 text-sky-800'
                     }`}>
                       {b.status || 'approved'}
                     </span>

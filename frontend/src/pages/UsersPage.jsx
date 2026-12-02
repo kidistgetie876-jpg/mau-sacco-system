@@ -255,7 +255,7 @@ export default function UsersPage({ user, usersList, onRefresh, onNotify }) {
                   <td className="px-3 py-3">
                     <span
                       className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
-                        u.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'
+                        u.is_active ? 'bg-sky-100 text-sky-800' : 'bg-red-100 text-red-700'
                       }`}
                     >
                       {u.is_active ? 'Active' : 'Disabled'}

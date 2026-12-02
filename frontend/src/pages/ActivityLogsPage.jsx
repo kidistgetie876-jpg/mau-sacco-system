@@ -76,7 +76,7 @@ export default function ActivityLogsPage({ onNotify }) {
                       l.action === 'LOGIN_FAILED'
                         ? 'bg-red-100 text-red-700'
                         : l.action === 'LOGIN'
-                        ? 'bg-emerald-100 text-emerald-800'
+                        ? 'bg-sky-100 text-sky-800'
                         : 'bg-blue-100 text-blue-900'
                     }`}
                   >

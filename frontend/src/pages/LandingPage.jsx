@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   ArrowUpRight,
   BadgeCheck,
+  Building2,
   CalendarCheck,
+  CalendarDays,
   CheckCircle,
   ChevronLeft,
   ChevronRight,
@@ -19,7 +22,6 @@ import {
   Share2,
   Scale,
   ShieldCheck,
-  Sparkles,
   TrendingUp,
   Wallet,
   Workflow,
@@ -85,12 +87,8 @@ const heroSlides = [
     headlineAccent: 'Financial Growth',
     headlineTail: ' for Mekdela Amba University Staff',
     subtitle: 'Automated monthly payroll deductions earning 7% annual interest with complete passbook transparency.',
-    sources: [
-      '/images/birr.jpg',
-      '/images/hero-1.jpg',
-      'https://images.unsplash.com/photo-1526304640581-d334cdbbf45e?w=1920&q=85&auto=format&fit=crop',
-    ],
-    alt: 'Cash and savings representing cooperative financial security',
+    sources: ['/images/mau1.webp'],
+    alt: 'University campus building surrounded by greenery',
   },
   {
     badge: 'AFFORDABLE CREDIT SOLUTIONS',
@@ -98,11 +96,8 @@ const heroSlides = [
     headlineAccent: 'Your Life Goals',
     headlineTail: '',
     subtitle: 'Borrow up to 6x your accumulated capital (up to 500,000 ETB) with flexible 15% declining balance or 10% interest-free service charge.',
-    sources: [
-      '/images/hero-4.jpg',
-      'https://images.unsplash.com/photo-1560518883-ce09059eeffa?w=1920&q=85&auto=format&fit=crop',
-    ],
-    alt: 'A welcoming home representing member investment support',
+    sources: ['/images/mau2.webp'],
+    alt: 'University students gathering on a campus lawn',
   },
   {
     badge: 'MEMBER-OWNED COOPERATIVE',
@@ -110,11 +105,8 @@ const heroSlides = [
     headlineAccent: 'Shared Ownership & Annual Dividends',
     headlineTail: '',
     subtitle: 'Purchase cooperative shares at 100 ETB/share and receive proportional annual profit distributions.',
-    sources: [
-      '/images/hero-5.jpg',
-      'https://images.unsplash.com/photo-1529156069898-49953e39b3ac?w=1920&q=85&auto=format&fit=crop',
-    ],
-    alt: 'A happy community celebrating shared progress',
+    sources: ['/images/mau3.webp'],
+    alt: 'Quiet university library with study tables and bookshelves',
   },
   {
     badge: 'TRANSPARENT GOVERNANCE',
@@ -122,11 +114,8 @@ const heroSlides = [
     headlineAccent: 'Digital Integrity',
     headlineTail: ' Across Six Dedicated Cooperative Roles',
     subtitle: 'From Chairperson approvals to automated Auditor reconciliation checks—your funds are protected.',
-    sources: [
-      '/images/hero-3.jpg',
-      'https://images.unsplash.com/photo-1554224155-6726b3ff858f?w=1920&q=85&auto=format&fit=crop',
-    ],
-    alt: 'Financial documents and calculator representing careful audit work',
+    sources: ['/images/mau4.webp'],
+    alt: 'Modern academic and administrative campus buildings',
   },
 ];
 
@@ -183,6 +172,7 @@ const loanChecks = [
 const roles = ['Admin', 'Chairperson', 'Loan Committee', 'Accountant', 'Auditor', 'Member'];
 const values = ['Transparency', 'Self-reliance', 'Democratic governance', 'Digital efficiency'];
 const currentYear = new Date().getFullYear();
+const currentDateLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date());
 const supportPhone = '0995015403';
 const supportEmail = 'kidistgetie876@gmail.com';
 const initialApplicationForm = {
@@ -200,7 +190,7 @@ const initialApplicationForm = {
   beneficiary_name: '',
   beneficiary_relation: '',
 };
-const modalInputClass = 'mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15';
+const modalInputClass = 'mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-600/15';
 const hasControlCharacters = (value) => Array.from(value).some((character) => {
   const characterCode = character.charCodeAt(0);
   return characterCode < 32 || characterCode === 127;
@@ -210,15 +200,15 @@ const fallbackImage = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(`
     <defs>
       <linearGradient id="bg" x1="0" x2="1" y1="0" y2="1">
         <stop offset="0" stop-color="#1e3a8a"/>
-        <stop offset="1" stop-color="#0f766e"/>
+        <stop offset="1" stop-color="#0369a1"/>
       </linearGradient>
     </defs>
     <rect width="1200" height="800" fill="url(#bg)"/>
-    <circle cx="950" cy="170" r="220" fill="#6ee7b7" opacity=".18"/>
+    <circle cx="950" cy="170" r="220" fill="#7dd3fc" opacity=".18"/>
     <circle cx="230" cy="690" r="260" fill="#bfdbfe" opacity=".14"/>
     <rect x="390" y="240" width="420" height="320" rx="36" fill="#ffffff" opacity=".12" stroke="#ffffff" stroke-opacity=".5" stroke-width="8"/>
-    <path d="M470 470l100-95 75 55 95-115" fill="none" stroke="#a7f3d0" stroke-linecap="round" stroke-linejoin="round" stroke-width="22"/>
-    <circle cx="740" cy="315" r="20" fill="#a7f3d0"/>
+    <path d="M470 470l100-95 75 55 95-115" fill="none" stroke="#7dd3fc" stroke-linecap="round" stroke-linejoin="round" stroke-width="22"/>
+    <circle cx="740" cy="315" r="20" fill="#7dd3fc"/>
     <text x="600" y="625" text-anchor="middle" fill="#ffffff" font-family="Arial,sans-serif" font-size="44" font-weight="700">MAU SACCO</text>
     <text x="600" y="675" text-anchor="middle" fill="#dbeafe" font-family="Arial,sans-serif" font-size="22">Growing together</text>
   </svg>
@@ -596,72 +586,97 @@ export default function LandingPage() {
 
   return (
     <div className="min-h-screen bg-white font-sans text-slate-800">
-      <header className="sticky top-0 z-50 w-full border-b border-blue-800/80 bg-blue-900 text-white shadow-md">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-8 lg:px-10">
-          <a href="#home" className="flex items-center gap-3" aria-label="MAU SACCO home">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/10 text-teal-300 ring-1 ring-white/25">
-              <Landmark size={23} strokeWidth={1.8} />
-            </span>
-            <span>
-              <span className="block text-base font-extrabold tracking-[0.12em] text-white">MAU SACCO</span>
-              <span className="block text-[10px] font-semibold tracking-[0.16em] text-teal-200">GROWING TOGETHER</span>
-            </span>
-          </a>
-
-          <nav className="hidden items-center gap-8 lg:flex" aria-label="Main navigation">
-            {navigation.map((item) => (
-              <a key={item.label} href={item.href} className="cursor-pointer text-sm font-semibold text-white transition-colors hover:text-teal-300">
-                {item.label}
+      <header className="sticky top-0 z-50 w-full border-b border-slate-200 bg-white shadow-sm">
+        <div className="bg-sky-600 px-4 py-1.5 text-white sm:px-8 lg:px-10">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 text-[11px] sm:text-xs">
+            <div className="flex min-w-0 items-center gap-3 sm:gap-5">
+              <a href={`tel:${supportPhone}`} className="inline-flex shrink-0 items-center gap-1.5 transition hover:text-sky-100">
+                <Phone size={13} aria-hidden="true" />
+                {supportPhone}
               </a>
+              <a href={`mailto:${supportEmail}`} className="hidden min-w-0 items-center gap-1.5 transition hover:text-sky-100 sm:inline-flex">
+                <Mail size={13} className="shrink-0" aria-hidden="true" />
+                <span className="truncate">{supportEmail}</span>
+              </a>
+            </div>
+            <p className="inline-flex shrink-0 items-center gap-1.5">
+              <CalendarDays size={13} aria-hidden="true" />
+              <span className="hidden sm:inline">Mekdela Amba University · </span>
+              {currentDateLabel}
+            </p>
+          </div>
+        </div>
+
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-8 lg:px-10">
+          <Link to="#home" className="flex min-w-0 items-center gap-3" aria-label="MAU SACCO home">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-100">
+              <Building2 size={21} />
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-base font-bold tracking-wide text-sky-600 sm:text-lg">MAU SACCO</span>
+              <span className="block text-[11px] font-medium text-slate-500 sm:text-xs">Growing Together</span>
+            </span>
+          </Link>
+
+          <nav className="hidden items-center gap-3 lg:flex xl:gap-5" aria-label="Main navigation">
+            {navigation.map((item) => (
+              <Link key={item.label} to={item.href} className="cursor-pointer text-xs font-semibold text-slate-600 transition-colors hover:text-sky-700 xl:text-sm">
+                {item.label}
+              </Link>
             ))}
           </nav>
 
-          <div className="hidden items-center gap-3 lg:flex">
-            <a href="/login" className="rounded-lg border border-white/40 px-3.5 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-white/10">
+          <div className="hidden items-center gap-1.5 sm:flex xl:gap-2">
+            <Link to="/login" className="rounded-lg border border-sky-200 px-2.5 py-2 text-xs font-semibold text-sky-700 transition-all hover:border-sky-300 hover:bg-sky-50 hover:shadow-sm xl:px-3 xl:text-sm">
               Staff Portal Login
-            </a>
-            <button type="button" onClick={openStatusModal} className="rounded-lg border border-white/40 px-3.5 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-white/10">
+            </Link>
+            <button type="button" onClick={openStatusModal} className="hidden rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-sky-700 lg:inline-flex xl:px-3 xl:text-sm">
               Track Status
             </button>
-            <button type="button" onClick={openApplicationModal} className="rounded-lg bg-teal-500 px-4 py-1.5 text-sm font-bold text-slate-950 shadow-md transition-colors hover:bg-teal-400">
+            <button type="button" onClick={openApplicationModal} className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-sky-700 hover:shadow-lg xl:px-3.5 xl:text-sm">
               Join SACCO <ArrowUpRight className="ml-1 inline" size={16} />
             </button>
           </div>
 
           <button
             type="button"
-            className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/30 text-white transition-colors hover:bg-white/10 lg:hidden"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-700 transition-colors hover:bg-sky-50 hover:text-sky-700 lg:hidden"
             aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen((open) => !open)}
           >
-            {menuOpen ? <X size={22} /> : <Menu size={22} />}
+            {menuOpen ? <X size={21} /> : <Menu size={21} />}
           </button>
         </div>
 
         {menuOpen && (
-          <nav className="mx-4 mb-3 rounded-2xl border border-white/10 bg-blue-950/95 p-4 shadow-xl backdrop-blur lg:hidden" aria-label="Mobile navigation">
-            {navigation.map((item) => (
-              <a
-                key={item.label}
-                href={item.href}
-                onClick={() => setMenuOpen(false)}
-                className="block rounded-lg px-3 py-3 text-sm font-semibold text-white transition-colors hover:bg-white/10 hover:text-teal-300"
-              >
-                {item.label}
-              </a>
-            ))}
-            <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/10 pt-3">
-              <a href="/login" className="col-span-2 rounded-lg border border-white/40 px-3 py-2.5 text-center text-sm font-semibold text-white transition-colors hover:bg-white/10">Staff Portal Login</a>
-              <button type="button" onClick={() => { setMenuOpen(false); openStatusModal(); }} className="rounded-lg border border-white/40 px-2 py-2.5 text-center text-xs font-semibold text-white transition-colors hover:bg-white/10">Track Status</button>
-              <button type="button" onClick={() => { setMenuOpen(false); openApplicationModal(); }} className="rounded-lg bg-teal-500 px-2 py-2.5 text-center text-xs font-bold text-slate-950 transition-colors hover:bg-teal-400">Join SACCO</button>
-            </div>
-          </nav>
+          <div className="border-t border-slate-200 bg-white px-4 pb-4 shadow-lg lg:hidden">
+            <nav className="mx-auto max-w-7xl sm:px-4" aria-label="Mobile navigation">
+              {navigation.map((item) => (
+                <Link
+                  key={item.label}
+                  to={item.href}
+                  onClick={() => setMenuOpen(false)}
+                  className="block rounded-lg px-3 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-sky-50 hover:text-sky-700"
+                >
+                  {item.label}
+                </Link>
+              ))}
+              <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 sm:hidden">
+                <Link to="/login" className="col-span-2 rounded-lg border border-sky-200 px-3 py-2.5 text-center text-sm font-semibold text-sky-700 hover:bg-sky-50">Staff Portal Login</Link>
+                <button type="button" onClick={() => { setMenuOpen(false); openStatusModal(); }} className="rounded-lg border border-slate-200 px-2 py-2.5 text-center text-xs font-semibold text-slate-700 hover:bg-slate-50">Track Status</button>
+                <button type="button" onClick={() => { setMenuOpen(false); openApplicationModal(); }} className="rounded-lg bg-sky-600 px-2 py-2.5 text-center text-xs font-bold text-white hover:bg-sky-700">Join SACCO</button>
+              </div>
+              <div className="mt-3 hidden gap-2 border-t border-slate-100 pt-3 sm:flex lg:hidden">
+                <button type="button" onClick={() => { setMenuOpen(false); openStatusModal(); }} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Track Status</button>
+              </div>
+            </nav>
+          </div>
         )}
       </header>
 
       <main>
-        <section id="home" className="relative isolate min-h-[calc(100vh-68px)] overflow-hidden bg-blue-950">
+        <section id="home" className="relative isolate min-h-[calc(100svh-5.75rem)] overflow-hidden bg-blue-950">
           <div className="absolute inset-0">
             {heroSlides.map((slide, index) => (
               <div
@@ -681,76 +696,15 @@ export default function LandingPage() {
                 />
               </div>
             ))}
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-slate-950/30" />
           </div>
 
-          <div className="relative z-10 mx-auto flex min-h-[calc(100vh-68px)] max-w-7xl flex-col justify-center px-5 pb-16 pt-20 sm:px-8 sm:pb-20 sm:pt-28 lg:px-10">
-            <div className="relative min-h-[350px] sm:min-h-[340px] lg:min-h-[290px]">
-              {heroSlides.map((slide, index) => (
-                <div
-                  key={slide.badge}
-                  aria-hidden={index !== activeSlide}
-                  className={`pointer-events-none absolute inset-0 flex items-center px-6 transition-opacity duration-700 ease-in-out sm:px-12 ${
-                    index === activeSlide ? 'opacity-100' : 'opacity-0'
-                  }`}
-                >
-                  <div className={`max-w-3xl rounded-3xl border border-white/20 bg-slate-950/40 p-4 shadow-2xl backdrop-blur-md sm:p-10 ${index === activeSlide ? 'animate-fadeInUp' : ''}`}>
-                    <span className="mb-6 inline-flex items-center gap-2 rounded-full border border-emerald-200/30 bg-white/10 px-4 py-2 text-[10px] font-bold tracking-[0.18em] text-emerald-100 shadow-lg shadow-blue-950/20 backdrop-blur-md sm:text-xs">
-                      <Sparkles size={14} aria-hidden="true" />
-                      {slide.badge}
-                    </span>
-                    <h1 className="text-2xl font-extrabold leading-[1.12] tracking-tight text-white drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)] sm:text-5xl lg:text-6xl xl:text-7xl">
-                      {slide.headlineLead}
-                      <span className="font-extrabold text-teal-400">{slide.headlineAccent}</span>
-                      {slide.headlineTail}
-                    </h1>
-                    <p className="mt-5 max-w-3xl text-sm leading-6 text-white/95 drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)] sm:text-lg sm:leading-8">
-                      {slide.subtitle}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="mt-4 flex flex-col gap-3 px-8 sm:mt-8 sm:flex-row sm:px-12">
-              <a
-                href="/login"
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-emerald-400 px-4 py-2.5 text-center text-xs font-bold text-blue-950 shadow-xl shadow-emerald-950/30 ring-1 ring-white/20 backdrop-blur-md transition hover:-translate-y-0.5 hover:bg-emerald-300 sm:min-h-12 sm:px-7 sm:py-3.5 sm:text-sm"
-              >
-                Access Staff Portal <ArrowRight size={17} />
-              </a>
-              <button
-                type="button"
-                onClick={openApplicationModal}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-white/30 bg-white/10 px-4 py-2.5 text-center text-xs font-semibold text-white shadow-xl shadow-blue-950/20 backdrop-blur-md transition hover:-translate-y-0.5 hover:bg-white/20 sm:min-h-12 sm:px-7 sm:py-3.5 sm:text-sm"
-              >
-                Apply for Membership / Join SACCO <ArrowUpRight size={17} />
-              </button>
-              <button
-                type="button"
-                onClick={openStatusModal}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-emerald-200/50 bg-emerald-950/25 px-4 py-2.5 text-center text-xs font-semibold text-white shadow-xl shadow-blue-950/20 backdrop-blur-md transition hover:-translate-y-0.5 hover:bg-emerald-900/40 sm:min-h-12 sm:px-7 sm:py-3.5 sm:text-sm"
-              >
-                Track Status <Search size={16} />
-              </button>
-            </div>
-
-            <div className="mt-4 grid grid-cols-2 gap-2 px-2 sm:mt-9 sm:flex sm:flex-wrap sm:gap-3 sm:px-12" aria-label="MAU SACCO financial highlights">
-              {[
-                { icon: Wallet, label: '7% Saving Interest' },
-                { icon: HandCoins, label: 'Up to 500K ETB Loan' },
-                { icon: CalendarCheck, label: '1–60 Months Repayment' },
-                { icon: BadgeCheck, label: '100 ETB Share Price' },
-              ].map(({ icon: Icon, label }) => (
-                <span
-                  key={label}
-                  className="inline-flex min-h-10 items-center justify-center gap-1 rounded-2xl border border-white/20 bg-white/10 px-2 py-2 text-center text-[9px] font-semibold text-white shadow-lg shadow-blue-950/20 backdrop-blur-md sm:min-h-11 sm:gap-2 sm:px-4 sm:text-xs"
-                >
-                  <Icon size={14} className="shrink-0 text-emerald-200 sm:h-4 sm:w-4" aria-hidden="true" />
-                  {label}
-                </span>
-              ))}
-            </div>
+          <div className="absolute inset-x-0 bottom-12 z-10 bg-sky-600/80 px-5 py-5 text-center backdrop-blur-sm sm:px-8 sm:py-6">
+            <h1 className="text-2xl font-light tracking-wide text-white sm:text-3xl md:text-5xl">
+              Mekdela Amba University
+            </h1>
+            <p className="mt-1 text-sm text-white/90 sm:text-base md:text-xl">
+              Staff Saving and Credit Cooperative (MAU SACCO)
+            </p>
           </div>
 
           <button
@@ -779,7 +733,7 @@ export default function LandingPage() {
                 aria-current={index === activeSlide ? 'true' : undefined}
                 onClick={() => selectSlide(index)}
                 className={`h-2.5 rounded-full border border-white/30 shadow transition-all duration-300 ${
-                  index === activeSlide ? 'w-8 bg-emerald-300' : 'w-2.5 bg-white/60 hover:bg-white'
+                  index === activeSlide ? 'w-8 bg-sky-300' : 'w-2.5 bg-white/60 hover:bg-white'
                 }`}
               />
             ))}
@@ -793,7 +747,7 @@ export default function LandingPage() {
               <div><p className="text-2xl font-bold text-blue-950">7%</p><p className="text-sm text-slate-500">Annual savings interest</p></div>
             </div>
             <div className="animate-fadeInUp flex items-center gap-4 sm:justify-center sm:border-r sm:border-slate-100" style={{ animationDelay: '100ms' }}>
-              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-800"><HandCoins size={22} /></span>
+              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-50 text-sky-800"><HandCoins size={22} /></span>
               <div><p className="text-2xl font-bold text-blue-950">Up to 500K ETB</p><p className="text-sm text-slate-500">Loan cap · up to 6× own capital</p></div>
             </div>
             <div className="animate-fadeInUp flex items-center gap-4 sm:justify-end" style={{ animationDelay: '200ms' }}>
@@ -806,7 +760,7 @@ export default function LandingPage() {
         <section id="services" className="scroll-mt-20 bg-slate-50 px-5 py-24 sm:px-8 lg:px-10 lg:py-28">
           <div className="mx-auto max-w-7xl">
             <div className="mx-auto mb-14 max-w-2xl text-center">
-              <span className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-800">Core services</span>
+              <span className="text-xs font-bold uppercase tracking-[0.2em] text-sky-800">Core services</span>
               <h2 className="mt-4 text-3xl font-semibold tracking-tight text-blue-950 sm:text-4xl">The tools members use to save, borrow, and stay informed</h2>
               <p className="mt-4 text-base leading-7 text-slate-600">Services represented in the MAU SACCO management system, from passbook transactions to payroll batches and exit settlement.</p>
             </div>
@@ -837,18 +791,18 @@ export default function LandingPage() {
                 return (
                   <article
                     key={service.number}
-                    className="group animate-fadeInUp rounded-3xl border border-slate-200/80 bg-white p-7 transition-all duration-300 hover:-translate-y-2 hover:border-emerald-300 hover:shadow-2xl hover:shadow-emerald-900/10 hover:ring-1 hover:ring-emerald-300/60"
+                    className="group animate-fadeInUp rounded-3xl border border-slate-200/80 bg-white p-7 transition-all duration-300 hover:-translate-y-2 hover:border-sky-300 hover:shadow-2xl hover:shadow-sky-900/10 hover:ring-1 hover:ring-sky-300/60"
                     style={{ animationDelay: `${Number(service.number) * 90}ms` }}
                   >
                     <div className="flex items-start justify-between">
-                      <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-800 transition group-hover:bg-emerald-100 group-hover:text-emerald-800"><Icon size={22} strokeWidth={1.8} /></span>
+                      <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-800 transition group-hover:bg-sky-100 group-hover:text-sky-800"><Icon size={22} strokeWidth={1.8} /></span>
                       <span className="text-xs font-bold tracking-widest text-slate-300">{service.number}</span>
                     </div>
                     <h3 className="mt-6 text-lg font-bold text-blue-950">{service.title}</h3>
                     <p className="mt-3 min-h-[72px] text-sm leading-6 text-slate-600">{service.description}</p>
                     <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
-                      <span className="text-xs font-semibold text-emerald-800">{service.detail}</span>
-                      <ArrowUpRight size={16} className="text-slate-400 transition group-hover:text-emerald-700" />
+                      <span className="text-xs font-semibold text-sky-800">{service.detail}</span>
+                      <ArrowUpRight size={16} className="text-slate-400 transition group-hover:text-sky-700" />
                     </div>
                   </article>
                 );
@@ -861,7 +815,7 @@ export default function LandingPage() {
         <section id="about" className="scroll-mt-20 px-5 py-24 sm:px-8 lg:px-10 lg:py-28">
           <div className="mx-auto grid max-w-7xl items-center gap-14 lg:grid-cols-2">
             <div className="relative">
-              <div className="absolute -left-4 -top-4 h-24 w-24 rounded-tl-[2rem] border-l-2 border-t-2 border-emerald-300" />
+              <div className="absolute -left-4 -top-4 h-24 w-24 rounded-tl-[2rem] border-l-2 border-t-2 border-sky-300" />
               <SafeImage
                 sources={[
                   '/images/hero-5.jpg',
@@ -871,22 +825,22 @@ export default function LandingPage() {
                 className="relative h-[360px] w-full rounded-[2rem] object-cover shadow-xl sm:h-[440px]"
               />
               <div className="animate-floatDelayed absolute -bottom-6 right-4 max-w-[250px] rounded-2xl bg-blue-950 p-5 text-white shadow-xl sm:-right-5">
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-300">Since 2011 E.C.</p>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-sky-300">Since 2011 E.C.</p>
                 <p className="mt-2 text-sm leading-6 text-blue-50/90">Rooted in the MAU community at Tulu Awuliya.</p>
               </div>
             </div>
             <div className="pt-4 lg:pl-5">
-              <span className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-800">About our cooperative</span>
+              <span className="text-xs font-bold uppercase tracking-[0.2em] text-sky-800">About our cooperative</span>
               <h2 className="mt-4 text-3xl font-semibold leading-tight tracking-tight text-blue-950 sm:text-4xl">When we grow together, everyone moves forward.</h2>
               <p className="mt-5 text-base leading-7 text-slate-600">
                 Established in 2011 E.C. at Tulu Awuliya, Mekdela Amba University Employees SACCO serves the university’s academic and administrative staff, including permanent and contract employees.
               </p>
               <div className="mt-8 grid gap-5 sm:grid-cols-2">
-                <div className="animate-fadeInUp rounded-2xl border border-emerald-100 bg-slate-50 p-5 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl hover:shadow-emerald-900/10">
+                <div className="animate-fadeInUp rounded-2xl border border-sky-100 bg-slate-50 p-5 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl hover:shadow-sky-900/10">
                   <h3 className="font-bold text-blue-950">Our mission</h3>
                   <p className="mt-2 text-sm leading-6 text-slate-600">To support members through cooperative savings, responsible credit, and shared financial participation.</p>
                 </div>
-                <div className="animate-fadeInUp rounded-2xl border border-emerald-100 bg-slate-50 p-5 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl hover:shadow-emerald-900/10" style={{ animationDelay: '120ms' }}>
+                <div className="animate-fadeInUp rounded-2xl border border-sky-100 bg-slate-50 p-5 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl hover:shadow-sky-900/10" style={{ animationDelay: '120ms' }}>
                   <h3 className="font-bold text-blue-950">Our vision</h3>
                   <p className="mt-2 text-sm leading-6 text-slate-600">A transparent, self-reliant staff cooperative supported by accountable governance and efficient digital services.</p>
                 </div>
@@ -894,7 +848,7 @@ export default function LandingPage() {
               <div className="mt-7">
                 <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">Our values</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {values.map((value) => <span key={value} className="rounded-full border border-emerald-100 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-900">{value}</span>)}
+                  {values.map((value) => <span key={value} className="rounded-full border border-sky-100 bg-sky-50 px-4 py-2 text-sm font-semibold text-sky-900">{value}</span>)}
                 </div>
               </div>
               <div className="mt-7">
@@ -911,10 +865,10 @@ export default function LandingPage() {
           <div className="mx-auto max-w-7xl">
             <div className="grid gap-12 lg:grid-cols-[0.8fr_1.2fr] lg:items-end">
               <div>
-                <span className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">Loan policy highlights</span>
+                <span className="text-xs font-bold uppercase tracking-[0.2em] text-sky-300">Loan policy highlights</span>
                 <h2 className="mt-4 text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">Clear checks. Accountable decisions. Tracked repayment.</h2>
                 <p className="mt-5 max-w-lg text-base leading-7 text-blue-100/75">Loan applications follow system-configured eligibility and collateral rules, then move through role-based review before disbursement.</p>
-                <a href="/login" className="mt-7 inline-flex items-center gap-2 text-sm font-bold text-emerald-300 transition hover:text-emerald-200">Access the staff portal <ArrowRight size={17} /></a>
+                <Link to="/login" className="mt-7 inline-flex items-center gap-2 text-sm font-bold text-sky-300 transition hover:text-sky-200">Access the staff portal <ArrowRight size={17} /></Link>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 {loanChecks.map((check, index) => {
@@ -922,10 +876,10 @@ export default function LandingPage() {
                   return (
                     <article
                       key={check.title}
-                      className="animate-fadeInUp rounded-2xl border border-white/10 bg-white/[0.06] p-6 transition-all duration-300 hover:-translate-y-2 hover:border-emerald-300/70 hover:bg-white/[0.09] hover:shadow-2xl hover:shadow-emerald-400/10"
+                      className="animate-fadeInUp rounded-2xl border border-white/10 bg-white/[0.06] p-6 transition-all duration-300 hover:-translate-y-2 hover:border-sky-300/70 hover:bg-white/[0.09] hover:shadow-2xl hover:shadow-sky-400/10"
                       style={{ animationDelay: `${index * 100}ms` }}
                     >
-                      <Icon size={23} className="text-emerald-300" strokeWidth={1.8} />
+                      <Icon size={23} className="text-sky-300" strokeWidth={1.8} />
                       <h3 className="mt-5 font-bold text-white">{check.title}</h3>
                       <p className="mt-2 text-sm leading-6 text-blue-100/70">{check.description}</p>
                     </article>
@@ -941,17 +895,17 @@ export default function LandingPage() {
           <div className="mx-auto max-w-7xl">
             <div className="grid overflow-hidden rounded-[2rem] bg-white shadow-xl shadow-blue-950/5 lg:grid-cols-[0.8fr_1.2fr]">
               <div className="bg-gradient-to-br from-blue-950 to-blue-900 p-8 text-white sm:p-10 lg:p-12">
-                <span className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-300">We’re here to help</span>
+                <span className="text-xs font-bold uppercase tracking-[0.2em] text-sky-300">We’re here to help</span>
                 <h2 className="mt-4 text-3xl font-semibold tracking-tight">Let’s make your next step count.</h2>
                 <p className="mt-4 text-sm leading-6 text-blue-100/75">Have a question about membership, savings, or a loan? Send us a message or visit the SACCO office.</p>
                 <div className="mt-9 space-y-5">
-                  <div className="flex gap-4"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-emerald-300"><MapPin size={19} /></span><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-100/60">Visit us</p><p className="mt-1 text-sm leading-6 text-white">Tulu Awuliya, Legambo<br />South Wollo, Ethiopia</p></div></div>
-                  <div className="flex gap-4"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-emerald-300"><Phone size={19} /></span><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-100/60">Phone support</p><a href={`tel:${supportPhone}`} className="mt-1 block text-sm leading-6 text-white transition hover:text-emerald-300">{supportPhone}</a></div></div>
-                  <div className="flex gap-4"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-emerald-300"><Mail size={19} /></span><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-100/60">Email support</p><a href={`mailto:${supportEmail}`} className="mt-1 block break-all text-sm leading-6 text-white transition hover:text-emerald-300">{supportEmail}</a></div></div>
+                  <div className="flex gap-4"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sky-300"><MapPin size={19} /></span><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-100/60">Visit us</p><p className="mt-1 text-sm leading-6 text-white">Tulu Awuliya, Legambo<br />South Wollo, Ethiopia</p></div></div>
+                  <div className="flex gap-4"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sky-300"><Phone size={19} /></span><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-100/60">Phone support</p><a href={`tel:${supportPhone}`} className="mt-1 block text-sm leading-6 text-white transition hover:text-sky-300">{supportPhone}</a></div></div>
+                  <div className="flex gap-4"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sky-300"><Mail size={19} /></span><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-100/60">Email support</p><a href={`mailto:${supportEmail}`} className="mt-1 block break-all text-sm leading-6 text-white transition hover:text-sky-300">{supportEmail}</a></div></div>
                 </div>
                 <div className="mt-10 flex gap-3 border-t border-white/10 pt-6">
-                  <a href="#contact" aria-label="Ask the office about social channels" title="Ask the office about social channels" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"><MessageCircle size={17} /></a>
-                  <a href="#contact" aria-label="Share our contact details" title="Share our contact details" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"><Share2 size={17} /></a>
+                  <Link to="#contact" aria-label="Ask the office about social channels" title="Ask the office about social channels" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"><MessageCircle size={17} /></Link>
+                  <Link to="#contact" aria-label="Share our contact details" title="Share our contact details" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"><Share2 size={17} /></Link>
                 </div>
               </div>
 
@@ -961,19 +915,19 @@ export default function LandingPage() {
                 <form onSubmit={handleContactSubmit} className="mt-7 space-y-5">
                   <div className="grid gap-5 sm:grid-cols-2">
                     <label className="block text-sm font-semibold text-slate-700">Your name
-                      <input name="name" required autoComplete="name" className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:ring-4 focus:ring-emerald-600/10" placeholder="Name" />
+                      <input name="name" required autoComplete="name" className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-600 focus:bg-white focus:ring-4 focus:ring-sky-600/10" placeholder="Name" />
                     </label>
                     <label className="block text-sm font-semibold text-slate-700">Email address
-                      <input name="email" type="email" required autoComplete="email" className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:ring-4 focus:ring-emerald-600/10" placeholder="you@example.com" />
+                      <input name="email" type="email" required autoComplete="email" className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-600 focus:bg-white focus:ring-4 focus:ring-sky-600/10" placeholder="you@example.com" />
                     </label>
                   </div>
                   <label className="block text-sm font-semibold text-slate-700">Subject
-                    <input name="subject" required className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:ring-4 focus:ring-emerald-600/10" placeholder="How can we help?" />
+                    <input name="subject" required className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-600 focus:bg-white focus:ring-4 focus:ring-sky-600/10" placeholder="How can we help?" />
                   </label>
                   <label className="block text-sm font-semibold text-slate-700">Message
-                    <textarea name="message" required rows={4} className="mt-2 w-full resize-y rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:ring-4 focus:ring-emerald-600/10" placeholder="Write your message..." />
+                    <textarea name="message" required rows={4} className="mt-2 w-full resize-y rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-600 focus:bg-white focus:ring-4 focus:ring-sky-600/10" placeholder="Write your message..." />
                   </label>
-                  {formMessage && <p role="status" className="text-sm leading-6 text-emerald-800">{formMessage}</p>}
+                  {formMessage && <p role="status" className="text-sm leading-6 text-sky-800">{formMessage}</p>}
                   <button type="submit" className="inline-flex items-center justify-center gap-2 rounded-full bg-blue-950 px-6 py-3.5 text-sm font-bold text-white transition hover:bg-blue-900">
                     Open email draft <ArrowUpRight size={17} />
                   </button>
@@ -987,23 +941,23 @@ export default function LandingPage() {
       <footer className="bg-[#07152f] px-5 py-10 text-white sm:px-8 lg:px-10">
         <div className="mx-auto max-w-7xl">
           <div className="flex flex-col gap-8 border-b border-white/10 pb-8 md:flex-row md:items-center md:justify-between">
-            <a href="#home" className="flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-emerald-300"><Landmark size={21} /></span>
+            <Link to="#home" className="flex items-center gap-3">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-sky-300"><Landmark size={21} /></span>
               <span><span className="block text-sm font-extrabold tracking-[0.12em]">MAU SACCO</span><span className="mt-1 block text-[10px] tracking-[0.12em] text-blue-100/60">GROWING TOGETHER</span></span>
-            </a>
+            </Link>
             <nav className="flex flex-wrap gap-x-6 gap-y-3 text-sm text-blue-100/70" aria-label="Footer navigation">
-              {navigation.map((item) => <a key={item.label} href={item.href} className="transition hover:text-emerald-300">{item.label}</a>)}
+              {navigation.map((item) => <Link key={item.label} to={item.href} className="transition hover:text-sky-300">{item.label}</Link>)}
             </nav>
-            <a href="/login" className="inline-flex items-center gap-2 text-sm font-semibold text-emerald-300 transition hover:text-emerald-200">Staff Portal Login <ArrowUpRight size={15} /></a>
+            <Link to="/login" className="inline-flex items-center gap-2 text-sm font-semibold text-sky-300 transition hover:text-sky-200">Staff Portal Login <ArrowUpRight size={15} /></Link>
           </div>
           <div className="flex flex-col gap-5 pt-6 text-xs text-blue-100/50">
             <div className="flex flex-wrap gap-3">
-              <span className="inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-2 text-blue-100/70"><ShieldCheck size={14} className="text-emerald-300" /> JWT authentication</span>
-              <span className="inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-2 text-blue-100/70"><BadgeCheck size={14} className="text-emerald-300" /> Role-based access</span>
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-2 text-blue-100/70"><ShieldCheck size={14} className="text-sky-300" /> JWT authentication</span>
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-2 text-blue-100/70"><BadgeCheck size={14} className="text-sky-300" /> Role-based access</span>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <p>© {currentYear} Mekdela Amba University SACCO. All rights reserved.</p>
-              <p className="inline-flex items-center gap-2"><Phone size={13} /> Member support: <a href={`tel:${supportPhone}`} className="transition hover:text-emerald-300">{supportPhone}</a></p>
+              <p className="inline-flex items-center gap-2"><Phone size={13} /> Member support: <a href={`tel:${supportPhone}`} className="transition hover:text-sky-300">{supportPhone}</a></p>
             </div>
           </div>
         </div>
@@ -1014,7 +968,7 @@ export default function LandingPage() {
           <div role="dialog" aria-modal="true" aria-labelledby="membership-application-title" className="max-h-[94vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-7">
             <div className="mb-5 flex items-start justify-between border-b border-slate-200 pb-4">
               <div>
-                <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">Mekdela Amba University</p>
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-sky-800">Mekdela Amba University</p>
                 <h2 id="membership-application-title" className="mt-1 text-xl font-bold text-blue-950 sm:text-2xl">MAU Staff Membership Application</h2>
                 <p className="mt-1 text-sm text-slate-500">Submit your staff details for Chairperson verification.</p>
               </div>
@@ -1024,10 +978,10 @@ export default function LandingPage() {
             </div>
 
             {applicationResult ? (
-              <div role="status" aria-live="polite" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-center">
-                <CheckCircle size={42} className="mx-auto text-emerald-700" />
-                <h3 className="mt-3 text-xl font-bold text-emerald-950">Application submitted</h3>
-                <p className="mt-2 text-sm text-emerald-900">{applicationResult.message}</p>
+              <div role="status" aria-live="polite" className="rounded-2xl border border-sky-200 bg-sky-50 p-6 text-center">
+                <CheckCircle size={42} className="mx-auto text-sky-700" />
+                <h3 className="mt-3 text-xl font-bold text-sky-950">Application submitted</h3>
+                <p className="mt-2 text-sm text-sky-900">{applicationResult.message}</p>
                 <div className="mx-auto mt-5 grid max-w-md gap-3 sm:grid-cols-2">
                   <div className="rounded-xl bg-white p-4">
                     <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Member code</p>
@@ -1183,21 +1137,21 @@ export default function LandingPage() {
                               type="button"
                               onClick={handleCaptureSelfie}
                               disabled={!selfieCameraActive}
-                              className="mt-3 w-full rounded-lg bg-emerald-700 px-4 py-3 text-sm font-bold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                              className="mt-3 w-full rounded-lg bg-sky-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
                             >
                               Take Photo / Capture
                             </button>
                           </>
                         )}
                         {!applicationPhotos.selfie && selfieCameraUnavailable && (
-                          <div role="status" className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
+                          <div role="status" className="mt-3 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">
                             <p>No webcam detected on this device. Please upload or select a selfie image.</p>
                             <input
                               type="file"
                               accept="image/*"
                               aria-label="Upload or select a selfie image"
                               onChange={(event) => handleApplicationPhotoChange(event, 'selfie')}
-                              className="mt-3 block w-full text-xs file:mr-3 file:rounded-md file:border-0 file:bg-emerald-100 file:px-3 file:py-1.5 file:font-semibold file:text-emerald-950"
+                              className="mt-3 block w-full text-xs file:mr-3 file:rounded-md file:border-0 file:bg-sky-100 file:px-3 file:py-1.5 file:font-semibold file:text-sky-950"
                             />
                             {applicationPhotoLoading.selfie && <p className="mt-2">Reading selfie image…</p>}
                           </div>
@@ -1267,7 +1221,7 @@ export default function LandingPage() {
           <div role="dialog" aria-modal="true" aria-labelledby="application-status-title" className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl sm:p-7">
             <div className="mb-5 flex items-start justify-between border-b border-slate-200 pb-4">
               <div>
-                <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">MAU SACCO</p>
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-sky-800">MAU SACCO</p>
                 <h2 id="application-status-title" className="mt-1 text-xl font-bold text-blue-950">Track Application Status</h2>
                 <p className="mt-1 text-sm text-slate-500">Search with your employee ID, phone number, or member code.</p>
               </div>
@@ -1276,7 +1230,7 @@ export default function LandingPage() {
               </button>
             </div>
             <form onSubmit={handleStatusCheck} className="flex gap-2">
-              <input required value={statusQuery} onChange={(event) => setStatusQuery(event.target.value)} placeholder="Employee ID, phone, or member code" className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15" />
+              <input required value={statusQuery} onChange={(event) => setStatusQuery(event.target.value)} placeholder="Employee ID, phone, or member code" className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-600/15" />
               <button type="submit" disabled={statusLoading} className="inline-flex items-center gap-2 rounded-lg bg-blue-950 px-4 py-2 text-sm font-bold text-white hover:bg-blue-900 disabled:opacity-60">
                 <Search size={16} /> {statusLoading ? 'Checking…' : 'Check'}
               </button>
@@ -1284,13 +1238,13 @@ export default function LandingPage() {
             {statusError && <p role="alert" className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{statusError}</p>}
             {statusResult && (
               <div className={`mt-5 rounded-xl border p-4 ${
-                statusResult.status === 'active' ? 'border-emerald-200 bg-emerald-50' :
+                statusResult.status === 'active' ? 'border-sky-200 bg-sky-50' :
                   statusResult.status === 'rejected' ? 'border-red-200 bg-red-50' : 'border-amber-200 bg-amber-50'
               }`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-bold text-slate-900">{statusResult.full_name}</h3>
                   <span className={`rounded-full px-3 py-1 text-xs font-bold ${
-                    statusResult.status === 'active' ? 'bg-emerald-200 text-emerald-900' :
+                    statusResult.status === 'active' ? 'bg-sky-200 text-sky-900' :
                       statusResult.status === 'rejected' ? 'bg-red-200 text-red-900' : 'bg-amber-200 text-amber-950'
                   }`}>
                     {statusResult.status === 'active' ? 'Approved / Active' : statusResult.status === 'rejected' ? 'Rejected' : statusResult.status === 'pending' ? 'Pending' : statusResult.status}
@@ -1301,10 +1255,10 @@ export default function LandingPage() {
                 <p className="text-sm text-slate-700">Department: {statusResult.department}</p>
                 {statusResult.status === 'pending' && <p className="mt-3 text-sm text-amber-900">Your application is awaiting Chairperson review. You can log in once it has been approved.</p>}
                 {statusResult.status === 'active' && (
-                  <div className="mt-3 rounded-lg bg-white/80 p-3 text-sm text-emerald-950">
+                  <div className="mt-3 rounded-lg bg-white/80 p-3 text-sm text-sky-950">
                     <p>Your membership is active. You can now sign in to the Staff Portal.</p>
                     <p className="mt-1">Username: <strong>{statusResult.username}</strong></p>
-                    <a href="/login" className="mt-2 inline-flex items-center gap-1 font-bold underline">Go to Staff Portal Login <ArrowRight size={14} /></a>
+                    <Link to="/login" className="mt-2 inline-flex items-center gap-1 font-bold underline">Go to Staff Portal Login <ArrowRight size={14} /></Link>
                   </div>
                 )}
                 {statusResult.status === 'rejected' && (

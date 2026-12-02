@@ -252,7 +252,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                   <button
                     type="button"
                     onClick={() => handleStatusChange(member.id, 'active')}
-                    className="inline-flex items-center gap-1 rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    className="inline-flex items-center gap-1 rounded bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700"
                   >
                     <CheckCircle size={14} /> Approve
                   </button>
@@ -410,7 +410,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                         alt: `${verifyingMember.full_name} staff ID card front`,
                       })}
                       aria-label="Enlarge front ID photo"
-                      className="block w-full cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600"
+                      className="block w-full cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-600"
                     >
                       <img src={verifyingMember.id_card_photo} alt={`${verifyingMember.full_name} staff ID card front`} className="h-64 w-full rounded-lg bg-slate-50 object-contain" />
                     </button>
@@ -428,7 +428,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                         alt: `${verifyingMember.full_name} staff ID card back`,
                       })}
                       aria-label="Enlarge back ID photo"
-                      className="block w-full cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600"
+                      className="block w-full cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-600"
                     >
                       <img src={verifyingMember.back_id_photo} alt={`${verifyingMember.full_name} staff ID card back`} className="h-64 w-full rounded-lg bg-slate-50 object-contain" />
                     </button>
@@ -446,7 +446,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                         alt: `${verifyingMember.full_name} live selfie`,
                       })}
                       aria-label="Enlarge live selfie"
-                      className="block w-full cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600"
+                      className="block w-full cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-600"
                     >
                       <img src={verifyingMember.selfie_photo} alt={`${verifyingMember.full_name} live selfie`} className="h-64 w-full rounded-lg bg-slate-50 object-contain" />
                     </button>
@@ -458,7 +458,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
               </section>
             </div>
             <div className="flex justify-end gap-2 border-t pt-4">
-              <button type="button" onClick={() => handleStatusChange(verifyingMember.id, 'active')} className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+              <button type="button" onClick={() => handleStatusChange(verifyingMember.id, 'active')} className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700">
                 <CheckCircle size={15} /> Approve
               </button>
               <button type="button" onClick={() => handleStatusChange(verifyingMember.id, 'rejected')} className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700">
@@ -664,7 +664,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                   <td className="px-3 py-3 font-semibold text-amber-700">{m.warning_count} / 3</td>
                   <td className="px-3 py-3">
                     <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-                      m.status === 'active' ? 'bg-emerald-100 text-emerald-800' : m.status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-700'
+                      m.status === 'active' ? 'bg-sky-100 text-sky-800' : m.status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-700'
                     }`}>
                       {m.status}
                     </span>
@@ -677,7 +677,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                     )}
                     {canApprove && m.status === 'pending' && (
                       <>
-                        <button onClick={() => handleStatusChange(m.id, 'active')} className="inline-flex items-center gap-1 px-2 py-1 bg-emerald-600 text-white text-xs rounded hover:bg-emerald-700 cursor-pointer">
+                        <button onClick={() => handleStatusChange(m.id, 'active')} className="inline-flex items-center gap-1 px-2 py-1 bg-sky-600 text-white text-xs rounded hover:bg-sky-700 cursor-pointer">
                           <CheckCircle size={13} /> Approve
                         </button>
                         <button onClick={() => handleStatusChange(m.id, 'rejected')} className="inline-flex items-center gap-1 px-2 py-1 bg-red-600 text-white text-xs rounded hover:bg-red-700 cursor-pointer">

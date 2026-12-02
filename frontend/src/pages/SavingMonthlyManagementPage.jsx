@@ -112,7 +112,7 @@ export default function SavingMonthlyManagementPage({ onNotify }) {
                     <td className="px-4 py-3">{budgetYear}</td>
                     <td className="px-4 py-3">
                       <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                        isOpen ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
+                        isOpen ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'
                       }`}>
                         {isOpen ? 'Open' : 'Closed'}
                       </span>

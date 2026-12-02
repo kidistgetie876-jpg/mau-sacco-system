@@ -1,5 +1,116 @@
 @import "tailwindcss";
 
+.app-shell {
+  background-color: #f8fafc;
+}
+
+.app-shell > div > header {
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.04);
+}
+
+.app-content {
+  color: #1e293b;
+}
+
+.app-content :is(div, section, article)[class~="bg-white"][class*="rounded-"][class*="border"] {
+  border-color: #e2e8f0;
+  border-radius: 1rem;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 0.05), 0 8px 24px -16px rgb(15 23 42 / 0.2);
+}
+
+.app-content table {
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: 1rem;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 0.05);
+}
+
+.app-content thead {
+  background-color: #f8fafc;
+}
+
+.app-content th {
+  border-bottom: 1px solid #e2e8f0;
+  color: #64748b;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.app-content td {
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.app-content tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.app-content tbody tr:hover {
+  background-color: #f8fafc;
+}
+
+.app-content input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.app-content select,
+.app-content textarea {
+  border-color: #cbd5e1;
+  border-radius: 0.75rem;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.app-content input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus,
+.app-content select:focus,
+.app-content textarea:focus {
+  border-color: #0284c7;
+  box-shadow: 0 0 0 3px rgb(2 132 199 / 0.12);
+  outline: none;
+}
+
+.app-content button {
+  transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+.app-content button:is(
+  [class*="bg-blue-950"],
+  [class*="bg-blue-900"],
+  [class*="bg-blue-800"],
+  [class*="bg-blue-700"],
+  [class*="bg-sky-700"],
+  [class*="bg-sky-600"],
+  [class*="bg-indigo-700"],
+  [class*="bg-indigo-600"]
+) {
+  border-color: transparent;
+  box-shadow: 0 4px 12px rgb(2 132 199 / 0.16);
+}
+
+.app-content button:is(
+  [class*="bg-blue-950"],
+  [class*="bg-blue-900"],
+  [class*="bg-blue-800"],
+  [class*="bg-blue-700"],
+  [class*="bg-sky-700"],
+  [class*="bg-sky-600"],
+  [class*="bg-indigo-700"],
+  [class*="bg-indigo-600"]
+):hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 18px rgb(2 132 199 / 0.22);
+}
+
+.app-content button:focus-visible {
+  outline: 2px solid #0284c7;
+  outline-offset: 2px;
+}
+
+.app-content span.rounded-full.text-xs.font-semibold {
+  padding: 0.25rem 0.625rem;
+  line-height: 1.25rem;
+}
+
 @keyframes kenBurns {
   0% {
     opacity: 0;

@@ -32,8 +32,10 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
   };
 
   const navClass = (tab) =>
-    `w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition cursor-pointer ${
-      activeTab === tab ? 'bg-blue-800 text-white' : 'text-slate-300 hover:bg-slate-800'
+    `w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 cursor-pointer ${
+      activeTab === tab
+        ? 'bg-sky-50 text-sky-800 ring-1 ring-inset ring-sky-100 shadow-sm'
+        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950'
     }`;
 
   return (
@@ -43,18 +45,18 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-30 h-screen w-64 overflow-y-auto bg-slate-900 text-white flex flex-col p-4 shrink-0 transform transition-transform duration-200 lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-30 h-screen w-64 overflow-y-auto border-r border-slate-200 bg-white text-slate-800 flex flex-col p-4 shadow-sm shrink-0 transform transition-transform duration-200 lg:translate-x-0 ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="pb-4 mb-4 border-b border-slate-700 flex items-start justify-between">
+        <div className="pb-4 mb-4 border-b border-slate-200 flex items-start justify-between">
           <div>
-            <h2 className="text-lg font-bold tracking-wide">MAU SACCO</h2>
-            <span className="inline-block mt-1 px-2 py-0.5 text-xs font-semibold rounded bg-teal-600/30 text-teal-300 uppercase">
+            <h2 className="text-lg font-bold tracking-wide text-slate-900">MAU SACCO</h2>
+            <span className="inline-block mt-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-sky-50 text-sky-800 ring-1 ring-inset ring-sky-100 uppercase">
               {user.role.replace('_', ' ')}
             </span>
           </div>
-          <button onClick={onClose} className="lg:hidden text-slate-400 hover:text-white cursor-pointer">
+          <button onClick={onClose} className="lg:hidden rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer">
             <X size={20} />
           </button>
         </div>

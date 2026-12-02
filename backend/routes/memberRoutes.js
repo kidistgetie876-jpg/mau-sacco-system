@@ -218,6 +218,31 @@ router.get('/application-status', (req, res) => {
   res.json(application);
 });
 
+router.get('/:id/warnings', authenticateToken, authorizeRoles('member'), (req, res) => {
+  const memberId = Number(req.params.id);
+  if (!Number.isSafeInteger(memberId) || memberId <= 0) {
+    return res.status(400).json({ error: 'A valid member ID is required.' });
+  }
+
+  const member = db.prepare('SELECT id, user_id FROM members WHERE id = ?').get(memberId);
+  if (!member) return res.status(404).json({ error: 'Member not found.' });
+  if (member.user_id !== req.user.id) {
+    return res.status(403).json({ error: 'You can only view warnings for your own membership.' });
+  }
+
+  const warnings = db.prepare(`
+    SELECT w.id, w.warning_number, w.reason, w.notes, w.issued_at,
+           u.full_name AS issued_by_name
+    FROM warnings w
+    LEFT JOIN users u ON u.id = w.issued_by
+    WHERE w.member_id = ?
+    ORDER BY w.warning_number DESC, w.issued_at DESC, w.id DESC
+  `).all(memberId);
+
+  res.set('Cache-Control', 'no-store');
+  res.json(warnings);
+});
+
 router.get('/:id', authenticateToken, authorizeRoles('chairperson'), (req, res) => {
   const memberId = Number(req.params.id);
   if (!Number.isSafeInteger(memberId) || memberId <= 0) {

@@ -1,5 +1,24 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { ArrowUpRight, X } from 'lucide-react';
 import api from '../api/client';
+
+function ClickableSummaryCard({ children, className = '', onClick }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`group relative w-full cursor-pointer rounded-xl border border-slate-200 bg-white p-5 text-left shadow-sm transition-all duration-200 hover:border-sky-400 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${className}`}
+    >
+      <div className="pr-7">{children}</div>
+      <ArrowUpRight
+        size={17}
+        aria-hidden="true"
+        className="absolute right-4 top-4 text-sky-600 transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
+      />
+    </button>
+  );
+}
 
 export default function DashboardPage({
   user,
@@ -14,14 +33,24 @@ export default function DashboardPage({
   onRefresh,
   onNotify,
 }) {
+  const navigate = useNavigate();
   const [pendingMemberTransactions, setPendingMemberTransactions] = useState([]);
   const [pendingPayrollBatches, setPendingPayrollBatches] = useState([]);
   const [reviewingApproval, setReviewingApproval] = useState('');
+  const [approvalQueueLoading, setApprovalQueueLoading] = useState(true);
+  const [approvalQueueError, setApprovalQueueError] = useState('');
+  const [approvalQueueRetry, setApprovalQueueRetry] = useState(0);
+  const [warningsOpen, setWarningsOpen] = useState(false);
+  const [warnings, setWarnings] = useState([]);
+  const [warningsLoading, setWarningsLoading] = useState(false);
+  const [warningsError, setWarningsError] = useState('');
+  const [warningsRetry, setWarningsRetry] = useState(0);
   const isChairperson = user.role === 'chairperson';
   const canReviewApprovals = isChairperson || user.role === 'accountant';
 
   useEffect(() => {
     if (!canReviewApprovals) return undefined;
+
     let active = true;
     const loadApprovalQueues = async () => {
       try {
@@ -32,20 +61,65 @@ export default function DashboardPage({
         if (active) {
           setPendingMemberTransactions(transactionsResponse.data);
           setPendingPayrollBatches(payrollResponse.data);
+          setApprovalQueueError('');
         }
       } catch (error) {
         if (active) {
-          onNotify('error', error.response?.data?.error || 'Could not load approval queues.');
+          setApprovalQueueError(error.response?.data?.error || 'Could not load approval queues.');
         }
+      } finally {
+        if (active) setApprovalQueueLoading(false);
       }
     };
-    loadApprovalQueues();
+    void loadApprovalQueues();
     const intervalId = window.setInterval(loadApprovalQueues, 60000);
     return () => {
       active = false;
       window.clearInterval(intervalId);
     };
-  }, [canReviewApprovals, onNotify]);
+  }, [approvalQueueRetry, canReviewApprovals]);
+
+  useEffect(() => {
+    if (!warningsOpen || !memberProfile?.id) return undefined;
+
+    let active = true;
+    const loadWarnings = async () => {
+      try {
+        const response = await api.get(`/members/${memberProfile.id}/warnings`);
+        if (active) {
+          setWarnings(response.data);
+          setWarningsError('');
+        }
+      } catch (error) {
+        if (active) {
+          setWarningsError(error.response?.data?.error || 'Could not load your warning history.');
+        }
+      } finally {
+        if (active) setWarningsLoading(false);
+      }
+    };
+
+    void loadWarnings();
+    return () => {
+      active = false;
+    };
+  }, [memberProfile?.id, warningsOpen, warningsRetry]);
+
+  const openWarnings = () => {
+    setWarningsLoading(true);
+    setWarningsError('');
+    setWarningsOpen(true);
+  };
+
+  const navigateToApprovalQueue = () => {
+    navigate('/dashboard#pending-approvals');
+    window.requestAnimationFrame(() => {
+      document.getElementById('pending-approvals')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    });
+  };
 
   const handleApprovalReview = async (kind, item, decision) => {
     const approvalKey = `${kind}-${kind === 'payroll' ? item.batch_id : item.id}`;
@@ -70,9 +144,12 @@ export default function DashboardPage({
       ]);
       setPendingMemberTransactions(transactionsResponse.data);
       setPendingPayrollBatches(payrollResponse.data);
+      setApprovalQueueError('');
       if (onRefresh) await onRefresh();
     } catch (error) {
-      onNotify('error', error.response?.data?.error || 'Approval completed, but the dashboard could not refresh.');
+      const message = error.response?.data?.error || 'Approval completed, but the dashboard could not refresh.';
+      setApprovalQueueError(message);
+      onNotify('error', message);
     } finally {
       setReviewingApproval('');
     }
@@ -103,6 +180,9 @@ export default function DashboardPage({
   }).length;
 
   const memberActiveLoan = loansList.find((l) => l.status === 'disbursed');
+  const maximumWarnings = Number(
+    settings.find((setting) => setting.setting_key === 'max_warnings_before_dismissal')?.setting_value || 3
+  );
 
   return (
     <div className="space-y-6">
@@ -110,22 +190,22 @@ export default function DashboardPage({
       {user.role === 'admin' && adminStats && (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+            <ClickableSummaryCard onClick={() => navigate('/users')}>
               <p className="text-xs font-medium text-slate-500 uppercase">Total Users</p>
               <h3 className="text-2xl font-bold text-blue-900 mt-1">{adminStats.total_users}</h3>
-            </div>
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+            </ClickableSummaryCard>
+            <ClickableSummaryCard onClick={() => navigate('/users')}>
               <p className="text-xs font-medium text-slate-500 uppercase">Active Members</p>
-              <h3 className="text-2xl font-bold text-teal-700 mt-1">{adminStats.active_members}</h3>
-            </div>
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+              <h3 className="text-2xl font-bold text-sky-700 mt-1">{adminStats.active_members}</h3>
+            </ClickableSummaryCard>
+            <ClickableSummaryCard onClick={() => navigate('/users')}>
               <p className="text-xs font-medium text-slate-500 uppercase">Total System Accounts</p>
               <h3 className="text-2xl font-bold text-indigo-700 mt-1">{adminStats.total_system_accounts}</h3>
-            </div>
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+            </ClickableSummaryCard>
+            <ClickableSummaryCard onClick={() => navigate('/admin-logs')}>
               <p className="text-xs font-medium text-slate-500 uppercase">Failed Login Alerts</p>
               <h3 className="text-2xl font-bold text-red-600 mt-1">{adminStats.failed_logins}</h3>
-            </div>
+            </ClickableSummaryCard>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
@@ -137,10 +217,10 @@ export default function DashboardPage({
               <button onClick={() => onNavigate('settings')} className="px-4 py-2 bg-slate-800 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 System Settings
               </button>
-              <button onClick={() => onNavigate('backup')} className="px-4 py-2 bg-teal-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
+              <button onClick={() => onNavigate('backup')} className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 Backup Management
               </button>
-              <button onClick={() => onNavigate('admin_logs')} className="px-4 py-2 bg-indigo-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
+              <button onClick={() => onNavigate('admin_logs')} className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 System Activity Logs ({adminStats.total_logs})
               </button>
             </div>
@@ -152,43 +232,46 @@ export default function DashboardPage({
       {user.role === 'chairperson' && reportSummary && (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+            <ClickableSummaryCard onClick={() => navigate('/members')}>
               <p className="text-xs font-medium text-slate-500 uppercase">Total Members</p>
               <h3 className="text-2xl font-bold text-blue-900 mt-1">{reportSummary.members.total_members}</h3>
-            </div>
-            <div className="bg-white p-5 rounded-xl border border-amber-200 shadow-sm">
+            </ClickableSummaryCard>
+            <ClickableSummaryCard onClick={() => navigate('/members')}>
               <p className="text-xs font-medium text-amber-700 uppercase">Pending Member Applications</p>
               <h3 className="text-2xl font-bold text-amber-700 mt-1">{reportSummary.members.pending_members}</h3>
-            </div>
-            <div className="bg-white p-5 rounded-xl border border-amber-200 shadow-sm">
+            </ClickableSummaryCard>
+            <ClickableSummaryCard onClick={() => navigate('/loans')}>
               <p className="text-xs font-medium text-amber-700 uppercase">Pending Loan Decisions</p>
               <h3 className="text-2xl font-bold text-amber-700 mt-1">{reportSummary.loans.pending_chairperson_loans}</h3>
-            </div>
-            <div className="bg-white p-5 rounded-xl border border-emerald-200 shadow-sm">
-              <p className="text-xs font-medium text-emerald-700 uppercase">Approved / Rejected Loans</p>
-              <h3 className="text-2xl font-bold text-emerald-700 mt-1">
+            </ClickableSummaryCard>
+            <ClickableSummaryCard onClick={() => navigate('/loans')}>
+              <p className="text-xs font-medium text-sky-700 uppercase">Approved / Rejected Loans</p>
+              <h3 className="text-2xl font-bold text-sky-700 mt-1">
                 {reportSummary.loans.approved_loans} <span className="text-sm text-red-600">/ {reportSummary.loans.rejected_loans} Rej</span>
               </h3>
-            </div>
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+            </ClickableSummaryCard>
+            <ClickableSummaryCard onClick={() => navigate('/savings')}>
               <p className="text-xs font-medium text-slate-500 uppercase">Total Savings</p>
-              <h3 className="text-2xl font-bold text-teal-700 mt-1">
+              <h3 className="text-2xl font-bold text-sky-700 mt-1">
                 {(reportSummary.members.total_regular_saving + reportSummary.members.total_non_regular_saving).toLocaleString()} ETB
               </h3>
-            </div>
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+            </ClickableSummaryCard>
+            <ClickableSummaryCard onClick={() => navigate('/loans')}>
               <p className="text-xs font-medium text-slate-500 uppercase">Total Outstanding Loans</p>
               <h3 className="text-2xl font-bold text-indigo-700 mt-1">
                 {reportSummary.loans.total_outstanding_balance.toLocaleString()} ETB
               </h3>
-            </div>
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm sm:col-span-2">
+            </ClickableSummaryCard>
+            <ClickableSummaryCard
+              onClick={() => navigate('/reports')}
+              className="sm:col-span-2"
+            >
               <p className="text-xs font-medium text-slate-500 uppercase">Financial Summary (Income / Expense / Net)</p>
               <h3 className="text-xl font-bold text-slate-800 mt-1">
                 +{reportSummary.ledger.total_income.toLocaleString()} / -{reportSummary.ledger.total_expense.toLocaleString()} ={' '}
                 <span className="text-blue-900">{reportSummary.ledger.net_balance.toLocaleString()} ETB</span>
               </h3>
-            </div>
+            </ClickableSummaryCard>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-wrap gap-3 items-center justify-between">
@@ -200,7 +283,7 @@ export default function DashboardPage({
               <button onClick={() => onNavigate('loans')} className="px-3.5 py-2 bg-blue-900 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 Loan Decisions ({reportSummary.loans.pending_chairperson_loans})
               </button>
-              <button onClick={() => onNavigate('reports')} className="px-3.5 py-2 bg-teal-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
+              <button onClick={() => onNavigate('reports')} className="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 View Cooperative Reports
               </button>
             </div>
@@ -209,18 +292,45 @@ export default function DashboardPage({
       )}
 
       {canReviewApprovals && (
-        <section className="space-y-4 rounded-xl border border-amber-200 bg-amber-50/50 p-5">
+        <section id="pending-approvals" className="scroll-mt-24 space-y-4 rounded-xl border border-amber-200 bg-amber-50/50 p-5">
           <div>
             <h3 className="font-bold text-slate-800">Pending Financial Approvals</h3>
             <p className="mt-1 text-sm text-slate-600">
               Member requests and payroll deductions do not change balances or loan records until approved.
             </p>
           </div>
+          {approvalQueueLoading && (
+            <p role="status" className="flex items-center gap-2 text-sm text-slate-600">
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-sky-700 border-r-transparent" />
+              Loading pending approvals…
+            </p>
+          )}
+          {approvalQueueError && !approvalQueueLoading && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              <span>{approvalQueueError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setApprovalQueueLoading(true);
+                  setApprovalQueueRetry((current) => current + 1);
+                }}
+                className="rounded-md border border-red-300 px-3 py-1 font-semibold hover:bg-red-100"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          {!approvalQueueLoading && !approvalQueueError && (
           <div className="grid gap-4 xl:grid-cols-2">
             <div className="rounded-lg border border-slate-200 bg-white p-4">
-              <h4 className="mb-3 text-sm font-bold text-slate-800">
+              <button
+                type="button"
+                onClick={navigateToApprovalQueue}
+                className="mb-3 inline-flex items-center gap-1 text-sm font-bold text-slate-800 hover:text-sky-700"
+              >
                 Member Transactions ({pendingMemberTransactions.length})
-              </h4>
+                <ArrowUpRight size={14} aria-hidden="true" />
+              </button>
               {pendingMemberTransactions.length === 0 ? (
                 <p className="text-sm text-slate-500">No member transactions awaiting review.</p>
               ) : (
@@ -229,7 +339,11 @@ export default function DashboardPage({
                     const approvalKey = `member-${transaction.id}`;
                     return (
                       <div key={transaction.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
-                        <div className="text-sm">
+                        <button
+                          type="button"
+                          onClick={navigateToApprovalQueue}
+                          className="text-left text-sm hover:text-sky-700"
+                        >
                           <p className="font-semibold text-slate-800">
                             {transaction.member_name} · {transaction.account_type.replace(/_/g, ' ')}
                           </p>
@@ -238,13 +352,13 @@ export default function DashboardPage({
                             {' · '}{Number(transaction.amount).toLocaleString()} ETB
                             {transaction.requested_by_name ? ` · ${transaction.requested_by_name}` : ''}
                           </p>
-                        </div>
+                        </button>
                         <div className="flex gap-2">
                           <button
                             type="button"
                             disabled={Boolean(reviewingApproval)}
                             onClick={() => handleApprovalReview('member', transaction, 'approve')}
-                            className="rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                            className="rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
                           >
                             {reviewingApproval === approvalKey ? 'Working...' : 'Approve'}
                           </button>
@@ -264,9 +378,14 @@ export default function DashboardPage({
               )}
             </div>
             <div className="rounded-lg border border-slate-200 bg-white p-4">
-              <h4 className="mb-3 text-sm font-bold text-slate-800">
+              <button
+                type="button"
+                onClick={navigateToApprovalQueue}
+                className="mb-3 inline-flex items-center gap-1 text-sm font-bold text-slate-800 hover:text-sky-700"
+              >
                 Payroll Batches ({pendingPayrollBatches.length})
-              </h4>
+                <ArrowUpRight size={14} aria-hidden="true" />
+              </button>
               {pendingPayrollBatches.length === 0 ? (
                 <p className="text-sm text-slate-500">No payroll batches awaiting review.</p>
               ) : (
@@ -275,7 +394,11 @@ export default function DashboardPage({
                     const approvalKey = `payroll-${batch.batch_id}`;
                     return (
                       <div key={batch.batch_id} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
-                        <div className="text-sm">
+                        <button
+                          type="button"
+                          onClick={navigateToApprovalQueue}
+                          className="text-left text-sm hover:text-sky-700"
+                        >
                           <p className="font-semibold text-slate-800">
                             {batch.payroll_period} · {batch.member_count} members
                           </p>
@@ -283,13 +406,13 @@ export default function DashboardPage({
                             {Number(batch.total_amount).toLocaleString()} ETB
                             {batch.requested_by_name ? ` · Submitted by ${batch.requested_by_name}` : ''}
                           </p>
-                        </div>
+                        </button>
                         <div className="flex gap-2">
                           <button
                             type="button"
                             disabled={Boolean(reviewingApproval)}
                             onClick={() => handleApprovalReview('payroll', batch, 'approve')}
-                            className="rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                            className="rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
                           >
                             {reviewingApproval === approvalKey ? 'Working...' : 'Approve'}
                           </button>
@@ -309,6 +432,7 @@ export default function DashboardPage({
               )}
             </div>
           </div>
+          )}
         </section>
       )}
 
@@ -316,33 +440,33 @@ export default function DashboardPage({
       {user.role === 'loan_committee' && (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white p-5 rounded-xl border border-blue-200 shadow-sm">
+            <ClickableSummaryCard onClick={() => navigate('/loans')}>
               <p className="text-xs font-medium text-blue-700 uppercase">New Loan Applications</p>
               <h3 className="text-2xl font-bold text-blue-900 mt-1">{newLoanAppsCount}</h3>
-            </div>
-            <div className="bg-white p-5 rounded-xl border border-amber-200 shadow-sm">
+            </ClickableSummaryCard>
+            <ClickableSummaryCard onClick={() => navigate('/loans')}>
               <p className="text-xs font-medium text-amber-700 uppercase">Pending Loan Reviews</p>
               <h3 className="text-2xl font-bold text-amber-700 mt-1">{pendingCommitteeLoans.length}</h3>
-            </div>
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+            </ClickableSummaryCard>
+            <ClickableSummaryCard onClick={() => navigate('/members')}>
               <p className="text-xs font-medium text-slate-500 uppercase">Eligible Members</p>
-              <h3 className="text-2xl font-bold text-teal-700 mt-1">
+              <h3 className="text-2xl font-bold text-sky-700 mt-1">
                 {eligibleMembersCount} <span className="text-sm text-slate-400">/ {membersList.length}</span>
               </h3>
-            </div>
-            <div className="bg-white p-5 rounded-xl border border-emerald-200 shadow-sm">
-              <p className="text-xs font-medium text-emerald-700 uppercase">Recommended Loans</p>
-              <h3 className="text-2xl font-bold text-emerald-700 mt-1">{recommendedLoansCount}</h3>
-            </div>
-            <div className="bg-white p-5 rounded-xl border border-red-200 shadow-sm">
+            </ClickableSummaryCard>
+            <ClickableSummaryCard onClick={() => navigate('/loans')}>
+              <p className="text-xs font-medium text-sky-700 uppercase">Recommended Loans</p>
+              <h3 className="text-2xl font-bold text-sky-700 mt-1">{recommendedLoansCount}</h3>
+            </ClickableSummaryCard>
+            <ClickableSummaryCard onClick={() => navigate('/loans')}>
               <p className="text-xs font-medium text-red-700 uppercase">Rejected Applications</p>
               <h3 className="text-2xl font-bold text-red-600 mt-1">{rejectedLoansCount}</h3>
-            </div>
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+            </ClickableSummaryCard>
+            <ClickableSummaryCard onClick={() => navigate('/loans')}>
               <p className="text-xs font-medium text-slate-500 uppercase">Loan History (Total)</p>
               <h3 className="text-2xl font-bold text-slate-800 mt-1">{loansList.length}</h3>
-            </div>
-            <div className="bg-white p-5 rounded-xl border border-indigo-200 shadow-sm sm:col-span-2">
+            </ClickableSummaryCard>
+            <ClickableSummaryCard onClick={() => navigate('/loans')} className="sm:col-span-2">
               <p className="text-xs font-medium text-indigo-700 uppercase">Outstanding Loan Overview</p>
               <h3 className="text-xl font-bold text-indigo-800 mt-1">
                 {activeLoans.length} Active ({totalOutstanding.toLocaleString()} ETB)
@@ -350,7 +474,7 @@ export default function DashboardPage({
                   <span className="ml-2 text-sm text-red-600">• {overdueLoansCount} Overdue!</span>
                 )}
               </h3>
-            </div>
+            </ClickableSummaryCard>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-wrap gap-3 items-center justify-between">
@@ -359,7 +483,7 @@ export default function DashboardPage({
               <button onClick={() => onNavigate('loans')} className="px-4 py-2 bg-blue-900 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 Loan Evaluation ({pendingCommitteeLoans.length} Pending)
               </button>
-              <button onClick={() => onNavigate('members')} className="px-4 py-2 bg-teal-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
+              <button onClick={() => onNavigate('members')} className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 Verify Eligible Members
               </button>
             </div>
@@ -370,32 +494,32 @@ export default function DashboardPage({
       {/* 4. MEMBER DASHBOARD */}
       {user.role === 'member' && memberProfile && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <ClickableSummaryCard onClick={() => navigate('/savings')}>
             <p className="text-xs font-medium text-slate-500 uppercase">Regular Saving</p>
             <h3 className="text-2xl font-bold text-blue-900 mt-1">
               {memberProfile.regular_saving_balance.toLocaleString()} ETB
             </h3>
-          </div>
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          </ClickableSummaryCard>
+          <ClickableSummaryCard onClick={() => navigate('/savings')}>
             <p className="text-xs font-medium text-slate-500 uppercase">
               Share Capital ({memberProfile.share_count} shares)
             </p>
-            <h3 className="text-2xl font-bold text-indigo-700 mt-1">
+            <h3 className="text-2xl font-bold text-sky-700 mt-1">
               {memberProfile.share_balance.toLocaleString()} ETB
             </h3>
-          </div>
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          </ClickableSummaryCard>
+          <ClickableSummaryCard onClick={() => navigate('/loans')}>
             <p className="text-xs font-medium text-slate-500 uppercase">Active Loan Remaining</p>
-            <h3 className="text-2xl font-bold text-teal-700 mt-1">
+            <h3 className="text-2xl font-bold text-sky-700 mt-1">
               {memberActiveLoan ? `${memberActiveLoan.remaining_balance.toLocaleString()} ETB` : '0 ETB'}
             </h3>
-          </div>
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          </ClickableSummaryCard>
+          <ClickableSummaryCard onClick={openWarnings} className="border-amber-200">
             <p className="text-xs font-medium text-slate-500 uppercase">Warnings</p>
             <h3 className="text-2xl font-bold text-amber-600 mt-1">
-              {memberProfile.warning_count} / 3
+              {memberProfile.warning_count} / {maximumWarnings}
             </h3>
-          </div>
+          </ClickableSummaryCard>
         </div>
       )}
 
@@ -404,19 +528,22 @@ export default function DashboardPage({
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {[
-              ['Total Savings', financialDashboard.total_savings],
-              [`Share Capital (${financialDashboard.total_share_count} shares × ${financialDashboard.share_unit_price} ETB)`, financialDashboard.total_share_capital],
-              ['Total Loan Disbursed', financialDashboard.total_loan_disbursed],
-              ['Total Loan Repaid', financialDashboard.total_loan_repaid],
-              ['Outstanding Loan Balance', financialDashboard.outstanding_loan_balance],
-              ['Pending Transactions', financialDashboard.pending_transactions],
-            ].map(([label, value]) => (
-              <div key={label} className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+              ['Total Savings', financialDashboard.total_savings, '/savings'],
+              [`Share Capital (${financialDashboard.total_share_count} shares × ${financialDashboard.share_unit_price} ETB)`, financialDashboard.total_share_capital, '/savings'],
+              ['Total Loan Disbursed', financialDashboard.total_loan_disbursed, '/loans'],
+              ['Total Loan Repaid', financialDashboard.total_loan_repaid, '/loans'],
+              ['Outstanding Loan Balance', financialDashboard.outstanding_loan_balance, '/loans'],
+              ['Pending Transactions', financialDashboard.pending_transactions, null],
+            ].map(([label, value, route]) => (
+              <ClickableSummaryCard
+                key={label}
+                onClick={route ? () => navigate(route) : navigateToApprovalQueue}
+              >
                 <p className="text-xs font-medium text-slate-500 uppercase">{label}</p>
                 <h3 className="text-2xl font-bold text-blue-900 mt-1">
                   {Number(value).toLocaleString()} {label === 'Pending Transactions' ? '' : 'ETB'}
                 </h3>
-              </div>
+              </ClickableSummaryCard>
             ))}
           </div>
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-wrap gap-3 items-center justify-between">
@@ -425,10 +552,10 @@ export default function DashboardPage({
               <button onClick={() => onNavigate('reports')} className="px-3.5 py-2 bg-blue-900 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 Financial Reports
               </button>
-              <button onClick={() => onNavigate('ledger')} className="px-3.5 py-2 bg-teal-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
+              <button onClick={() => onNavigate('ledger')} className="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 Daily Transactions
               </button>
-              <button onClick={() => onNavigate('savings')} className="px-3.5 py-2 bg-indigo-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
+              <button onClick={() => onNavigate('savings')} className="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 Savings & Deposits
               </button>
               <button onClick={() => onNavigate('payroll')} className="px-3.5 py-2 bg-slate-800 text-white text-xs font-semibold rounded-lg cursor-pointer">
@@ -442,26 +569,26 @@ export default function DashboardPage({
       {/* 5. AUDITOR OVERVIEW */}
       {user.role === 'auditor' && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <ClickableSummaryCard onClick={() => navigate('/members')}>
             <p className="text-xs font-medium text-slate-500 uppercase">Registered Members</p>
             <h3 className="text-2xl font-bold text-blue-900 mt-1">{membersList.length}</h3>
-          </div>
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          </ClickableSummaryCard>
+          <ClickableSummaryCard onClick={() => navigate('/savings')}>
             <p className="text-xs font-medium text-slate-500 uppercase">Total Regular Savings</p>
-            <h3 className="text-2xl font-bold text-teal-700 mt-1">
+            <h3 className="text-2xl font-bold text-sky-700 mt-1">
               {totalRegularSavings.toLocaleString()} ETB
             </h3>
-          </div>
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          </ClickableSummaryCard>
+          <ClickableSummaryCard onClick={() => navigate('/savings')}>
             <p className="text-xs font-medium text-slate-500 uppercase">Total Share Capital</p>
-            <h3 className="text-2xl font-bold text-indigo-700 mt-1">
+            <h3 className="text-2xl font-bold text-sky-700 mt-1">
               {totalShares.toLocaleString()} ETB
             </h3>
-          </div>
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          </ClickableSummaryCard>
+          <ClickableSummaryCard onClick={() => navigate('/loans')}>
             <p className="text-xs font-medium text-slate-500 uppercase">Active Disbursed Loans</p>
             <h3 className="text-2xl font-bold text-slate-800 mt-1">{activeLoans.length}</h3>
-          </div>
+          </ClickableSummaryCard>
         </div>
       )}
 
@@ -481,7 +608,7 @@ export default function DashboardPage({
                 <tr key={s.setting_key}>
                   <td className="px-4 py-3 font-semibold text-slate-800">{s.setting_key}</td>
                   <td className="px-4 py-3">
-                    <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                    <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-100 text-sky-800">
                       {s.setting_value}
                     </span>
                   </td>
@@ -492,6 +619,89 @@ export default function DashboardPage({
           </table>
         </div>
       </div>
+
+      {warningsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setWarningsOpen(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="membership-warnings-title"
+            className="max-h-[85vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <h2 id="membership-warnings-title" className="text-lg font-bold text-slate-900">
+                  Membership warnings
+                </h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  {memberProfile.warning_count} of {maximumWarnings} warnings recorded for your membership.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close warnings"
+                onClick={() => setWarningsOpen(false)}
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {warningsLoading && (
+              <p role="status" className="flex items-center gap-2 text-sm text-slate-600">
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-sky-700 border-r-transparent" />
+                Loading warning history…
+              </p>
+            )}
+            {warningsError && !warningsLoading && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                <span>{warningsError}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWarningsLoading(true);
+                    setWarningsRetry((current) => current + 1);
+                  }}
+                  className="rounded-md border border-red-300 px-3 py-1 font-semibold hover:bg-red-100"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            {!warningsLoading && !warningsError && warnings.length === 0 && (
+              <p className="rounded-lg border border-sky-200 bg-sky-50 p-4 text-sm text-sky-800">
+                No warning records are currently listed for your membership.
+              </p>
+            )}
+            {!warningsLoading && !warningsError && warnings.length > 0 && (
+              <ul className="space-y-3">
+                {warnings.map((warning) => (
+                  <li key={warning.id} className="rounded-xl border border-sky-200 bg-sky-50/60 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-semibold text-slate-900">Warning #{warning.warning_number}</p>
+                      <time className="text-xs text-slate-500" dateTime={warning.issued_at}>
+                        {new Date(warning.issued_at).toLocaleString()}
+                      </time>
+                    </div>
+                    <p className="mt-2 text-sm capitalize text-sky-800">
+                      {warning.reason.replace(/_/g, ' ')}
+                    </p>
+                    {warning.notes && <p className="mt-1 text-sm text-slate-600">{warning.notes}</p>}
+                    {warning.issued_by_name && (
+                      <p className="mt-2 text-xs text-slate-500">Recorded by {warning.issued_by_name}</p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      )}
     </div>
   );
 }
