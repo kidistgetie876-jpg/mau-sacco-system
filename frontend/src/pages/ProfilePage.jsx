@@ -2,25 +2,27 @@ import { useState } from 'react';
 import { Camera } from 'lucide-react';
 import api from '../api/client';
 import { getProfilePhotoUrl } from '../utils/profilePhoto';
+import { useLanguage } from '../i18n/useLanguage';
 
 const maxPhotoSize = 5 * 1024 * 1024;
 const allowedPhotoTypes = ['image/jpeg', 'image/png', 'image/webp'];
 
 export default function ProfilePage({ user, memberProfile, onProfilePhotoSaved, onNotify, onNavigate }) {
+  const { t } = useLanguage();
   const [selectedPhoto, setSelectedPhoto] = useState('');
   const [savingPhoto, setSavingPhoto] = useState(false);
   const [failedPhotoUrl, setFailedPhotoUrl] = useState('');
 
   const profileFields = [
-    ['Full name', user.full_name],
-    ['Username', user.username],
-    ['Role', user.role.replace(/_/g, ' ')],
+    [t('Full name'), user.full_name],
+    [t('Username'), user.username],
+    [t('Role'), t(user.role.replace(/_/g, ' '))],
     ...(memberProfile
       ? [
-          ['Member code', memberProfile.member_code],
-          ['Employee ID', memberProfile.employee_id],
-          ['Department', memberProfile.department],
-          ['Phone', memberProfile.phone],
+          [t('Member code'), memberProfile.member_code],
+          [t('Employee ID'), memberProfile.employee_id],
+          [t('Department'), memberProfile.department],
+          [t('Phone'), memberProfile.phone],
         ]
       : []),
   ].filter(([, value]) => value);
@@ -77,8 +79,8 @@ export default function ProfilePage({ user, memberProfile, onProfilePhotoSaved, 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
       <div className="mb-5">
-        <h2 className="text-xl font-bold text-slate-900">My Profile</h2>
-        <p className="mt-1 text-sm text-slate-500">Your account and membership details.</p>
+        <h2 className="text-xl font-bold text-slate-900">{t('My Profile')}</h2>
+        <p className="mt-1 text-sm text-slate-500">{t('Your account and membership details.')}</p>
       </div>
       <form onSubmit={handleSaveProfile} className="mb-6 flex flex-wrap items-center gap-4 border-b border-slate-100 pb-6">
         <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-full bg-blue-100 text-3xl font-bold text-blue-900 ring-4 ring-blue-50">
@@ -102,7 +104,7 @@ export default function ProfilePage({ user, memberProfile, onProfilePhotoSaved, 
             className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
           >
             <Camera size={17} />
-            {user.profile_photo_url ? 'Change Photo' : 'Upload Photo'}
+            {user.profile_photo_url ? t('Change Photo') : t('Upload Photo')}
           </label>
           <input
             id="profile-photo-upload"
@@ -116,9 +118,9 @@ export default function ProfilePage({ user, memberProfile, onProfilePhotoSaved, 
             disabled={!selectedPhoto || savingPhoto}
             className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {savingPhoto ? 'Saving…' : 'Save Profile'}
+            {savingPhoto ? t('Saving…') : t('Save Profile')}
           </button>
-          <p className="basis-full text-xs text-slate-500">JPEG, PNG, or WebP. Maximum file size: 5 MB.</p>
+          <p className="basis-full text-xs text-slate-500">{t('JPEG, PNG, or WebP. Maximum file size: 5 MB.')}</p>
         </div>
       </form>
       <dl className="grid gap-4 sm:grid-cols-2">

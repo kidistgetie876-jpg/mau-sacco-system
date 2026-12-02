@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { HardDriveDownload, Upload, RotateCcw } from 'lucide-react';
 import api from '../api/client';
+import { useLanguage } from '../i18n/useLanguage';
 
 export default function BackupPage({ onNotify }) {
+  const { t } = useLanguage();
   const [backups, setBackups] = useState([]);
   const [uploading, setUploading] = useState(false);
 
@@ -83,7 +85,7 @@ export default function BackupPage({ onNotify }) {
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 flex flex-wrap justify-between items-center gap-4">
         <div>
           <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-            <HardDriveDownload size={20} className="text-blue-900" /> Offline Demo Data Backup & Recovery
+            <HardDriveDownload size={20} className="text-blue-900" /> {t('Offline Demo Data Backup & Recovery')}
           </h3>
           <p className="text-xs text-slate-500 mt-1">
             Create and download JSON snapshots of this browser's local demo data.
@@ -105,15 +107,15 @@ export default function BackupPage({ onNotify }) {
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-        <h3 className="text-lg font-bold text-slate-800 mb-4">Saved Database Backups</h3>
+        <h3 className="text-lg font-bold text-slate-800 mb-4">{t('Saved Database Backups')}</h3>
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="bg-slate-50 text-slate-600 uppercase text-xs">
               <tr>
-                <th className="px-3 py-3">Backup Filename</th>
-                <th className="px-3 py-3">Size</th>
-                <th className="px-3 py-3">Created At</th>
-                <th className="px-3 py-3">Actions</th>
+                <th className="px-3 py-3">{t('Backup Filename')}</th>
+                <th className="px-3 py-3">{t('Size')}</th>
+                <th className="px-3 py-3">{t('Created At')}</th>
+                <th className="px-3 py-3">{t('Actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">

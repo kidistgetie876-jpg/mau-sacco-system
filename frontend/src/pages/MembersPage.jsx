@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { UserPlus, CheckCircle, XCircle, AlertTriangle, LogOut, Edit3, Trash2, X, Eye } from 'lucide-react';
 import api from '../api/client';
+import { useLanguage } from '../i18n/useLanguage';
 
 const initialForm = {
   full_name: '',
@@ -21,6 +22,7 @@ const initialForm = {
 };
 
 export default function MembersPage({ user, membersList, settings = [], onRefresh, onNotify }) {
+  const { t } = useLanguage();
   const [form, setForm] = useState(initialForm);
   const [submitting, setSubmitting] = useState(false);
   const [selectedMemberIds, setSelectedMemberIds] = useState([]);
@@ -221,8 +223,8 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
         <section className="rounded-xl border-2 border-amber-300 bg-amber-50 p-6 shadow-sm">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-lg font-bold text-amber-950">Pending Staff Membership Applications</h3>
-              <p className="mt-1 text-sm text-amber-800">Review each applicant’s MAU staff ID and details before approval.</p>
+              <h3 className="text-lg font-bold text-amber-950">{t('Pending Staff Membership Applications')}</h3>
+              <p className="mt-1 text-sm text-amber-800">{t('Review each applicant’s MAU staff ID and details before approval.')}</p>
             </div>
             <span className="rounded-full bg-amber-200 px-3 py-1 text-xs font-bold text-amber-950">
               {pendingApplications.length} pending
@@ -278,19 +280,19 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
           <form onSubmit={handleRegister} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Full Name *</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Full Name *')}</label>
                 <input required value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Employee ID</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Employee ID')}</label>
                 <input value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Login Username *</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Login Username *')}</label>
                 <input required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Login Password *</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Login Password *')}</label>
                 <input type="password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
@@ -298,7 +300,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                 <input value={form.ledger_no} onChange={(e) => setForm({ ...form, ledger_no: e.target.value })} placeholder="e.g. 39" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Phone *</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Phone *')}</label>
                 <input required value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
@@ -306,7 +308,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                 <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Department *</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Department *')}</label>
                 <input required value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
@@ -324,7 +326,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Monthly Salary (Min {minSalary} ETB) *</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Monthly Salary (Min {{amount}} ETB) *', { amount: minSalary })}</label>
                 <input type="number" min={minSalary} step="0.01" required value={form.monthly_salary} onChange={(e) => setForm({ ...form, monthly_salary: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
                 <p className="mt-1 text-xs text-slate-500">Minimum: {minSalary} ETB/month</p>
               </div>
@@ -363,7 +365,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
           <div role="dialog" aria-modal="true" aria-labelledby="verify-member-title" className="max-h-[90vh] w-full max-w-6xl space-y-5 overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b pb-3">
               <div>
-                <h3 id="verify-member-title" className="text-lg font-bold text-slate-900">Verify ID &amp; Details</h3>
+                <h3 id="verify-member-title" className="text-lg font-bold text-slate-900">{t('Verify ID & Details')}</h3>
                 <p className="text-sm text-slate-500">{verifyingMember.full_name} · {verifyingMember.employee_id || 'No employee ID'}</p>
               </div>
               <button type="button" aria-label="Close verification details" onClick={() => { setVerifyingMember(null); setExpandedPhoto(null); }} className="text-slate-400 hover:text-slate-700">
@@ -582,7 +584,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
         <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
-          <h3 className="text-lg font-bold text-slate-800">Registered MAU SACCO Members</h3>
+          <h3 className="text-lg font-bold text-slate-800">{t('Registered MAU SACCO Members')}</h3>
           {canDelete && selectedMemberIds.length > 0 && (
             <button
               type="button"
@@ -613,19 +615,19 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                   </th>
                 )}
                 <th className="px-3 py-3">Code / ደ/ቁ</th>
-                <th className="px-3 py-3">Full Name</th>
-                <th className="px-3 py-3">Category / Dept</th>
-                <th className="px-3 py-3">Reg. Saving</th>
-                <th className="px-3 py-3">Shares</th>
-                <th className="px-3 py-3">Warnings</th>
-                <th className="px-3 py-3">Status</th>
-                <th className="px-3 py-3">Actions</th>
+                <th className="px-3 py-3">{t('Full Name')}</th>
+                <th className="px-3 py-3">{t('Category / Dept')}</th>
+                <th className="px-3 py-3">{t('Reg. Saving')}</th>
+                <th className="px-3 py-3">{t('Shares')}</th>
+                <th className="px-3 py-3">{t('Warnings')}</th>
+                <th className="px-3 py-3">{t('Status')}</th>
+                <th className="px-3 py-3">{t('Actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {membersList.length === 0 && (
                 <tr>
-                  <td colSpan={canDelete ? 9 : 8} className="px-4 py-6 text-center text-slate-400">No members registered yet.</td>
+                  <td colSpan={canDelete ? 9 : 8} className="px-4 py-6 text-center text-slate-400">{t('No members registered yet.')}</td>
                 </tr>
               )}
               {membersList.map((m) => (

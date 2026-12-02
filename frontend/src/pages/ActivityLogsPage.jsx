@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Activity, RefreshCw } from 'lucide-react';
 import api from '../api/client';
+import { useLanguage } from '../i18n/useLanguage';
 
 export default function ActivityLogsPage({ onNotify }) {
+  const { t } = useLanguage();
   const [logs, setLogs] = useState([]);
   const [filter, setFilter] = useState('');
 
@@ -23,7 +25,7 @@ export default function ActivityLogsPage({ onNotify }) {
     <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-4">
       <div className="flex flex-wrap justify-between items-center gap-3">
         <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-          <Activity size={20} className="text-blue-900" /> System Activity & Security Logs
+          <Activity size={20} className="text-blue-900" /> {t('System Activity & Security Logs')}
         </h3>
         <div className="flex gap-2">
           <select
@@ -34,13 +36,13 @@ export default function ActivityLogsPage({ onNotify }) {
             }}
             className="px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
           >
-            <option value="">All System Events</option>
-            <option value="LOGIN">Login Events</option>
-            <option value="LOGIN_FAILED">Failed Login Attempts</option>
-            <option value="USER">User / Role Changes</option>
-            <option value="PASSWORD">Password Resets</option>
-            <option value="SETTINGS">Settings Updates</option>
-            <option value="DB_">Backup & Recovery</option>
+            <option value="">{t('All System Events')}</option>
+            <option value="LOGIN">{t('Login Events')}</option>
+            <option value="LOGIN_FAILED">{t('Failed Login Attempts')}</option>
+            <option value="USER">{t('User / Role Changes')}</option>
+            <option value="PASSWORD">{t('Password Resets')}</option>
+            <option value="SETTINGS">{t('Settings Updates')}</option>
+            <option value="DB_">{t('Backup & Recovery')}</option>
           </select>
           <button
             onClick={() => loadLogs(filter)}
@@ -55,10 +57,10 @@ export default function ActivityLogsPage({ onNotify }) {
         <table className="w-full text-sm text-left">
           <thead className="bg-slate-50 text-slate-600 uppercase text-xs sticky top-0">
             <tr>
-              <th className="px-3 py-3">Timestamp</th>
-              <th className="px-3 py-3">User</th>
-              <th className="px-3 py-3">Action</th>
-              <th className="px-3 py-3">Details</th>
+              <th className="px-3 py-3">{t('Timestamp')}</th>
+              <th className="px-3 py-3">{t('User')}</th>
+              <th className="px-3 py-3">{t('Action')}</th>
+              <th className="px-3 py-3">{t('Details')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">

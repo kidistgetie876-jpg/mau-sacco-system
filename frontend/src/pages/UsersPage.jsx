@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { KeyRound, ShieldCheck, Trash2 } from 'lucide-react';
 import api from '../api/client';
+import { useLanguage } from '../i18n/useLanguage';
 
 const ROLES = [
   { value: 'chairperson', label: 'Chairperson' },
@@ -12,6 +13,7 @@ const ROLES = [
 ];
 
 export default function UsersPage({ user, usersList, onRefresh, onNotify }) {
+  const { t } = useLanguage();
   const [roleFilter, setRoleFilter] = useState('all');
   const [selectedUserIds, setSelectedUserIds] = useState([]);
   const [deletingUsers, setDeletingUsers] = useState(false);
@@ -103,12 +105,12 @@ export default function UsersPage({ user, usersList, onRefresh, onNotify }) {
     <div className="space-y-6">
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
         <h3 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
-          <ShieldCheck size={20} className="text-blue-900" /> Create User Account & Assign Role
+          <ShieldCheck size={20} className="text-blue-900" /> {t('Create User Account & Assign Role')}
         </h3>
         <form onSubmit={handleCreateUser} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Full Name *</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Full Name *')}</label>
               <input
                 value={newUser.full_name}
                 onChange={(e) => setNewUser({ ...newUser, full_name: e.target.value })}
@@ -117,7 +119,7 @@ export default function UsersPage({ user, usersList, onRefresh, onNotify }) {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Username *</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Username *')}</label>
               <input
                 value={newUser.username}
                 onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
@@ -126,7 +128,7 @@ export default function UsersPage({ user, usersList, onRefresh, onNotify }) {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Password *</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Password *')}</label>
               <input
                 type="password"
                 value={newUser.password}
@@ -137,7 +139,7 @@ export default function UsersPage({ user, usersList, onRefresh, onNotify }) {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Assign Role *</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Assign Role *')}</label>
               <select
                 value={newUser.role}
                 onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}
@@ -145,7 +147,7 @@ export default function UsersPage({ user, usersList, onRefresh, onNotify }) {
               >
                 {ROLES.map((r) => (
                   <option key={r.value} value={r.value}>
-                    {r.label}
+                    {t(r.label)}
                   </option>
                 ))}
               </select>
@@ -155,7 +157,7 @@ export default function UsersPage({ user, usersList, onRefresh, onNotify }) {
             type="submit"
             className="px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg cursor-pointer"
           >
-            Create User
+            {t('Create User')}
           </button>
         </form>
       </div>
@@ -163,7 +165,7 @@ export default function UsersPage({ user, usersList, onRefresh, onNotify }) {
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
         <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
           <h3 className="text-lg font-bold text-slate-800">
-            User Accounts & Role Permissions ({filteredUsers.length})
+            {t('User Accounts & Role Permissions')} ({filteredUsers.length})
           </h3>
           <div className="flex flex-wrap items-center gap-2">
             {selectedUserIds.length > 0 && (
@@ -210,11 +212,11 @@ export default function UsersPage({ user, usersList, onRefresh, onNotify }) {
                   />
                 </th>
                 <th className="px-3 py-3">ID</th>
-                <th className="px-3 py-3">Full Name</th>
-                <th className="px-3 py-3">Username</th>
-                <th className="px-3 py-3">Role (Editable)</th>
-                <th className="px-3 py-3">Status</th>
-                <th className="px-3 py-3">Actions</th>
+                <th className="px-3 py-3">{t('Full Name')}</th>
+                <th className="px-3 py-3">{t('Username')}</th>
+                <th className="px-3 py-3">{t('Role (Editable)')}</th>
+                <th className="px-3 py-3">{t('Status')}</th>
+                <th className="px-3 py-3">{t('Actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">

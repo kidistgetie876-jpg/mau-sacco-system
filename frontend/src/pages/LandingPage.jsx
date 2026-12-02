@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import api from '../api/client';
+import { useLanguage } from '../i18n/useLanguage';
 
 const navigation = [
   { label: 'Home', href: '#home' },
@@ -230,6 +231,7 @@ function SafeImage({ sources, alt, className, loading = 'lazy' }) {
 }
 
 export default function LandingPage() {
+  const { t } = useLanguage();
   const [menuOpen, setMenuOpen] = useState(false);
   const [formMessage, setFormMessage] = useState('');
   const [applicationModalOpen, setApplicationModalOpen] = useState(false);
@@ -608,40 +610,40 @@ export default function LandingPage() {
         </div>
 
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-8 lg:px-10">
-          <Link to="#home" className="flex min-w-0 items-center gap-3" aria-label="MAU SACCO home">
+          <Link to="#home" className="flex min-w-0 items-center gap-3" aria-label={t('MAU SACCO home')}>
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-100">
               <Building2 size={21} />
             </span>
             <span className="min-w-0">
               <span className="block truncate text-base font-bold tracking-wide text-sky-600 sm:text-lg">MAU SACCO</span>
-              <span className="block text-[11px] font-medium text-slate-500 sm:text-xs">Growing Together</span>
+              <span className="block text-[11px] font-medium text-slate-500 sm:text-xs">{t('Growing Together')}</span>
             </span>
           </Link>
 
           <nav className="hidden items-center gap-3 lg:flex xl:gap-5" aria-label="Main navigation">
             {navigation.map((item) => (
               <Link key={item.label} to={item.href} className="cursor-pointer text-xs font-semibold text-slate-600 transition-colors hover:text-sky-700 xl:text-sm">
-                {item.label}
+                {t(item.label)}
               </Link>
             ))}
           </nav>
 
           <div className="hidden items-center gap-1.5 sm:flex xl:gap-2">
             <Link to="/login" className="rounded-lg border border-sky-200 px-2.5 py-2 text-xs font-semibold text-sky-700 transition-all hover:border-sky-300 hover:bg-sky-50 hover:shadow-sm xl:px-3 xl:text-sm">
-              Staff Portal Login
+              {t('Staff Portal Login')}
             </Link>
             <button type="button" onClick={openStatusModal} className="hidden rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-sky-700 lg:inline-flex xl:px-3 xl:text-sm">
-              Track Status
+              {t('Track Status')}
             </button>
             <button type="button" onClick={openApplicationModal} className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-sky-700 hover:shadow-lg xl:px-3.5 xl:text-sm">
-              Join SACCO <ArrowUpRight className="ml-1 inline" size={16} />
+              {t('Join SACCO')} <ArrowUpRight className="ml-1 inline" size={16} />
             </button>
           </div>
 
           <button
             type="button"
             className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-700 transition-colors hover:bg-sky-50 hover:text-sky-700 lg:hidden"
-            aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-label={menuOpen ? t('Close navigation menu') : t('Open navigation menu')}
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen((open) => !open)}
           >
@@ -659,16 +661,16 @@ export default function LandingPage() {
                   onClick={() => setMenuOpen(false)}
                   className="block rounded-lg px-3 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-sky-50 hover:text-sky-700"
                 >
-                  {item.label}
+                  {t(item.label)}
                 </Link>
               ))}
               <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 sm:hidden">
-                <Link to="/login" className="col-span-2 rounded-lg border border-sky-200 px-3 py-2.5 text-center text-sm font-semibold text-sky-700 hover:bg-sky-50">Staff Portal Login</Link>
-                <button type="button" onClick={() => { setMenuOpen(false); openStatusModal(); }} className="rounded-lg border border-slate-200 px-2 py-2.5 text-center text-xs font-semibold text-slate-700 hover:bg-slate-50">Track Status</button>
-                <button type="button" onClick={() => { setMenuOpen(false); openApplicationModal(); }} className="rounded-lg bg-sky-600 px-2 py-2.5 text-center text-xs font-bold text-white hover:bg-sky-700">Join SACCO</button>
+                <Link to="/login" className="col-span-2 rounded-lg border border-sky-200 px-3 py-2.5 text-center text-sm font-semibold text-sky-700 hover:bg-sky-50">{t('Staff Portal Login')}</Link>
+                <button type="button" onClick={() => { setMenuOpen(false); openStatusModal(); }} className="rounded-lg border border-slate-200 px-2 py-2.5 text-center text-xs font-semibold text-slate-700 hover:bg-slate-50">{t('Track Status')}</button>
+                <button type="button" onClick={() => { setMenuOpen(false); openApplicationModal(); }} className="rounded-lg bg-sky-600 px-2 py-2.5 text-center text-xs font-bold text-white hover:bg-sky-700">{t('Join SACCO')}</button>
               </div>
               <div className="mt-3 hidden gap-2 border-t border-slate-100 pt-3 sm:flex lg:hidden">
-                <button type="button" onClick={() => { setMenuOpen(false); openStatusModal(); }} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Track Status</button>
+                <button type="button" onClick={() => { setMenuOpen(false); openStatusModal(); }} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">{t('Track Status')}</button>
               </div>
             </nav>
           </div>
@@ -700,10 +702,10 @@ export default function LandingPage() {
 
           <div className="absolute inset-x-0 bottom-12 z-10 bg-sky-600/80 px-5 py-5 text-center backdrop-blur-sm sm:px-8 sm:py-6">
             <h1 className="text-2xl font-light tracking-wide text-white sm:text-3xl md:text-5xl">
-              Mekdela Amba University
+              {t('Mekdela Amba University')}
             </h1>
             <p className="mt-1 text-sm text-white/90 sm:text-base md:text-xl">
-              Staff Saving and Credit Cooperative (MAU SACCO)
+              {t('Staff Saving and Credit Cooperative (MAU SACCO)')}
             </p>
           </div>
 

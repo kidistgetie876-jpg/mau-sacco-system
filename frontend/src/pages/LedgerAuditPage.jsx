@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { ShieldAlert, CheckCircle2, RefreshCw, Printer, Gift } from 'lucide-react';
 import api from '../api/client';
+import { useLanguage } from '../i18n/useLanguage';
 
 export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
+  const { t } = useLanguage();
   const [ledger, setLedger] = useState([]);
   const [transactionDate, setTransactionDate] = useState(() => {
     const now = new Date();
@@ -155,15 +157,15 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
       {canViewLedger && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-            <p className="text-xs font-medium text-slate-500 uppercase">Total Income</p>
+            <p className="text-xs font-medium text-slate-500 uppercase">{t('Total Income')}</p>
             <h3 className="text-2xl font-bold text-sky-700 mt-1">{totalIncome.toLocaleString()} ETB</h3>
           </div>
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-            <p className="text-xs font-medium text-slate-500 uppercase">Total Expense</p>
+            <p className="text-xs font-medium text-slate-500 uppercase">{t('Total Expense')}</p>
             <h3 className="text-2xl font-bold text-red-700 mt-1">{totalExpense.toLocaleString()} ETB</h3>
           </div>
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-            <p className="text-xs font-medium text-slate-500 uppercase">Net Ledger Balance</p>
+            <p className="text-xs font-medium text-slate-500 uppercase">{t('Net Ledger Balance')}</p>
             <h3 className="text-2xl font-bold text-blue-900 mt-1">
               {(totalIncome - totalExpense).toLocaleString()} ETB
             </h3>
@@ -229,7 +231,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
       {/* Auditor Submit Finding */}
       {canPostFinding && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-          <h3 className="text-lg font-bold text-slate-800 mb-4">Submit Audit Finding / Recommendation</h3>
+          <h3 className="text-lg font-bold text-slate-800 mb-4">{t('Submit Audit Finding / Recommendation')}</h3>
           <form onSubmit={handleCreateFinding} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <input
               required
@@ -276,7 +278,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
       {/* Audit Findings List */}
       {findings.length > 0 && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-          <h3 className="text-lg font-bold text-slate-800 mb-4">Audit Inspection Findings</h3>
+          <h3 className="text-lg font-bold text-slate-800 mb-4">{t('Audit Inspection Findings')}</h3>
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 text-slate-600 uppercase text-xs">
@@ -343,7 +345,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Total Profit Pool (ETB) *</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Total Profit Pool (ETB) *')}</label>
               <input
                 type="number"
                 required
@@ -389,7 +391,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
       {/* Accountant Income / Expense Form & Ledger */}
       {canPostLedger && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-          <h3 className="text-lg font-bold text-slate-800 mb-4">Record Income / Expense (CBE Bank)</h3>
+          <h3 className="text-lg font-bold text-slate-800 mb-4">{t('Record Income / Expense (CBE Bank)')}</h3>
           <form onSubmit={handleAddEntry} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-end">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Type</label>
@@ -431,7 +433,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">CBE Bank Reference</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">{t('CBE Bank Reference')}</label>
               <input
                 value={form.bank_reference}
                 onChange={(e) => setForm({ ...form, bank_reference: e.target.value })}
@@ -452,7 +454,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
           <div className="flex flex-wrap justify-between items-end gap-3 mb-4">
             <div>
-              <h3 className="text-lg font-bold text-slate-800">Daily Transactions</h3>
+              <h3 className="text-lg font-bold text-slate-800">{t('Daily Transactions')}</h3>
               <p className="text-xs text-slate-500">
                 {dailyTransactions ? `${dailyTransactions.count} transactions recorded` : 'Loading transactions...'}
               </p>
@@ -521,7 +523,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
 
       {canViewLedger && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-          <h3 className="text-lg font-bold text-slate-800 mb-4">Income & Expense Ledger</h3>
+          <h3 className="text-lg font-bold text-slate-800 mb-4">{t('Income & Expense Ledger')}</h3>
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 text-slate-600 uppercase text-xs">
@@ -561,7 +563,7 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
 
       {canViewAudit && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-          <h3 className="text-lg font-bold text-slate-800 mb-4">System Audit Trail</h3>
+          <h3 className="text-lg font-bold text-slate-800 mb-4">{t('System Audit Trail')}</h3>
           <div className="overflow-x-auto max-h-96">
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 text-slate-600 uppercase text-xs sticky top-0">

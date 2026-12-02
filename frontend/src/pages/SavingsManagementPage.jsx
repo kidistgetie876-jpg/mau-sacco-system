@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import api from '../api/client';
 import { CALENDAR_MONTHS, getCurrentCalendarPeriod } from '../utils/calendar';
+import { useLanguage } from '../i18n/useLanguage';
 
 export default function SavingsManagementPage({ user, memberProfile, membersList, settings = [], onRefresh, onNotify }) {
+  const { t } = useLanguage();
   const isMember = user.role === 'member';
   const canRunInterest = user.role === 'accountant';
   const savingRate =
@@ -42,8 +44,9 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
     Number(selectedMemberData?.share_balance ?? 0)
   ).toFixed(2));
   const selectedMemberShareCount = Number(selectedMemberData?.share_count ?? 0);
+  const selectedMemberShareBalance = Number(selectedMemberData?.share_balance ?? 0);
   const selectedMemberHasInitialShares =
-    selectedMemberShareCount > 0 && Number(selectedMemberData?.share_balance ?? 0) > 0;
+    selectedMemberShareCount > 0 && selectedMemberShareBalance > 0;
   const savingsLockedForMember = isMember && !selectedMemberHasInitialShares;
   const canManageSavingPlan = ['accountant', 'member'].includes(user.role);
   const regularSavingWindow = monthlyWindows.find((month) =>
@@ -152,7 +155,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
       onNotify(
         'success',
         response.data.status === 'pending'
-          ? `Share purchase submitted for accountant / bank verification: ${Number(response.data.amount).toLocaleString()} ETB.`
+          ? `Request for ${requestedShareQuantity} share${requestedShareQuantity === 1 ? '' : 's'} (${Number(response.data.amount).toLocaleString()} ETB) submitted for accountant / bank verification.`
           : `Purchased ${requestedShareQuantity} share${requestedShareQuantity === 1 ? '' : 's'} for ${Number(response.data.amount).toLocaleString()} ETB.`
       );
       await loadPassbook(selectedMemberId);
@@ -386,7 +389,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
         <section className="rounded-xl bg-gradient-to-r from-blue-950 via-blue-900 to-sky-800 p-5 text-white shadow-sm">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p className="text-sm font-medium text-blue-100">Member Savings Summary</p>
+              <p className="text-sm font-medium text-blue-100">{t('Member Savings Summary')}</p>
               <h2 className="mt-1 text-xl font-bold">{selectedMemberData.full_name || user.full_name}</h2>
             </div>
             <p className="rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold">
@@ -395,43 +398,43 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
           </div>
           <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-6">
             <div className="rounded-lg bg-white/10 p-3">
-              <p className="text-xs font-medium text-blue-100">Monthly Salary</p>
+              <p className="text-xs font-medium text-blue-100">{t('Monthly Salary')}</p>
               <p className="mt-1 text-lg font-bold">
                 {Number(selectedMemberData.monthly_salary ?? 0).toLocaleString()} ETB
               </p>
             </div>
             <div className="rounded-lg bg-white/10 p-3">
-              <p className="text-xs font-medium text-blue-100">Planned Monthly {selectedSavingType} Saving</p>
+              <p className="text-xs font-medium text-blue-100">{t('Planned Monthly Saving')}</p>
               <p className="mt-1 text-lg font-bold">
                 {Number(selectedMemberData.monthly_regular_saving ?? 0).toLocaleString()} ETB
               </p>
             </div>
             <div className="rounded-lg bg-white/10 p-3">
-              <p className="text-xs font-medium text-blue-100">Regular Savings Balance</p>
+              <p className="text-xs font-medium text-blue-100">{t('Regular Savings Balance')}</p>
               <p className="mt-1 text-lg font-bold">
                 {Number(selectedMemberData.regular_saving_balance ?? 0).toLocaleString()} ETB
               </p>
             </div>
             <div className="rounded-lg bg-white/10 p-3">
-              <p className="text-xs font-medium text-blue-100">Non-Regular Savings Balance</p>
+              <p className="text-xs font-medium text-blue-100">{t('Non-Regular Savings Balance')}</p>
               <p className="mt-1 text-lg font-bold">
                 {Number(selectedMemberData.non_regular_saving_balance ?? 0).toLocaleString()} ETB
               </p>
             </div>
             <div className="rounded-lg bg-white/10 p-3">
-              <p className="text-xs font-medium text-blue-100">Total (አጠቃላይ ድምር)</p>
+              <p className="text-xs font-medium text-blue-100">{t('Total (አጠቃላይ ድምር)')}</p>
               <p className="mt-1 text-lg font-bold">
                 {selectedMemberCombinedTotal.toLocaleString()} ETB
               </p>
             </div>
             <div className="rounded-lg bg-white/10 p-3">
-              <p className="text-xs font-medium text-blue-100">Interest Preference</p>
+              <p className="text-xs font-medium text-blue-100">{t('Interest Preference')}</p>
               <p className="mt-1 text-lg font-bold">
                 {selectedInterestPreference === 'interest_free'
-                  ? 'Interest-Free · 0%'
-                  : `Conventional · ${savingRate}%`}
+                  ? t('Interest-Free · 0%')
+                  : t('Conventional · {{rate}}%', { rate: savingRate })}
               </p>
-              <p className="mt-1 text-xs text-blue-100">Annual rate applies to eligible Regular Savings.</p>
+              <p className="mt-1 text-xs text-blue-100">{t('Annual rate applies to eligible Regular Savings.')}</p>
             </div>
           </div>
         </section>
@@ -441,7 +444,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-wrap gap-4 items-end justify-between">
           <div className="min-w-[260px]">
             <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Select Member Passbook
+              {t('Select Member Passbook')}
             </label>
             <select
               value={selectedMemberId}
@@ -451,7 +454,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
               }}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
             >
-              <option value="">-- Choose Member --</option>
+              <option value="">{t('-- Choose Member --')}</option>
               {membersList.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.member_code} - {m.full_name} ({m.status})
@@ -465,7 +468,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
               onClick={handleRunInterest}
               className="inline-flex items-center gap-2 px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold rounded-lg cursor-pointer"
             >
-              <Sparkles size={16} /> Run Monthly {savingRate}% Saving Interest
+              <Sparkles size={16} /> {t('Run Monthly Saving Interest', { rate: savingRate })}
             </button>
           )}
         </div>
@@ -491,16 +494,27 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
 
       {isMember && selectedMemberId && selectedMemberIsActive && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-          <h3 className="text-lg font-bold text-slate-800">Buy Share / Share Capital</h3>
+          <h3 className="text-lg font-bold text-slate-800">{t('Buy Share / Share Capital')}</h3>
           <p className="mt-1 text-sm text-slate-600">
             {Number.isFinite(sharePrice) && sharePrice > 0
               ? `Each share costs ${sharePrice.toLocaleString()} ETB. Share purchase requests require staff approval before balances update.`
               : 'The share price is unavailable. Please contact an accountant before purchasing.'}
           </p>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-indigo-100 bg-indigo-50 px-4 py-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">{t('Current Share Capital')}</p>
+              <p className="mt-1 text-lg font-bold text-indigo-900">
+                {selectedMemberShareBalance.toLocaleString()} ETB
+              </p>
+            </div>
+            <p className="text-sm font-semibold text-indigo-800">
+              {selectedMemberShareCount.toLocaleString()} {selectedMemberShareCount === 1 ? t('share') : t('shares')} {t('owned')}
+            </p>
+          </div>
           <form onSubmit={handleSharePurchase} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
             <div className="w-full sm:max-w-xs">
               <label htmlFor="member-share-quantity" className="block text-xs font-semibold text-slate-600 mb-1">
-                Number of shares
+                {t('Number of shares')}
               </label>
               <input
                 id="member-share-quantity"
@@ -515,28 +529,34 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
             </div>
             <div className="w-full sm:max-w-xs">
               <label htmlFor="member-share-reference" className="block text-xs font-semibold text-slate-600 mb-1">
-                Bank Slip / Payroll Reference
+                {t('Bank Slip / Payroll Reference')}
               </label>
               <input
                 id="member-share-reference"
                 maxLength="200"
                 value={shareReferenceNo}
                 onChange={(event) => setShareReferenceNo(event.target.value)}
-                placeholder="Optional reference number"
+                placeholder={t('Optional reference number')}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
-            <p className="text-sm font-semibold text-blue-900">
-              Total: {Number.isFinite(sharePrice) && sharePrice > 0 && Number.isSafeInteger(requestedShareQuantity) && requestedShareQuantity >= 1
-                ? (requestedShareQuantity * sharePrice).toLocaleString()
-                : '—'} ETB
-            </p>
+            <div className="rounded-lg border border-sky-100 bg-sky-50 px-3 py-2 text-sm font-semibold text-blue-900">
+              <span className="block text-xs text-slate-600">{t('Total for {{count}} {{unit}}', {
+                count: requestedShareQuantity,
+                unit: requestedShareQuantity === 1 ? t('share') : t('shares'),
+              })}</span>
+              <span>
+                {Number.isFinite(sharePrice) && sharePrice > 0 && Number.isSafeInteger(requestedShareQuantity) && requestedShareQuantity >= 1
+                  ? `${(requestedShareQuantity * sharePrice).toLocaleString()} ETB`
+                  : '—'}
+              </span>
+            </div>
             <button
               type="submit"
               disabled={!canPurchaseShare}
               className="px-4 py-2 bg-sky-600 hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50 text-white text-sm font-semibold rounded-lg"
             >
-              {sharePurchaseSubmitting ? 'Processing…' : 'Buy Shares'}
+              {sharePurchaseSubmitting ? t('Processing…') : t('Buy Shares')}
             </button>
           </form>
         </div>
@@ -546,12 +566,12 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
             <h3 className="text-lg font-bold text-slate-800 mb-3">
               {isMember && savingPlanType === 'non_regular_saving'
-                ? 'Savings Type'
-                : 'Start / Update Monthly Saving Plan (ETB/mo)'}
+                ? t('Savings Type')
+                : t('Start / Update Monthly Saving Plan (ETB/mo)')}
             </h3>
             <div className="w-full sm:max-w-xs">
               <label htmlFor="monthly-saving-type" className="block text-xs font-semibold text-slate-600 mb-1">
-                Savings type
+                {t('Savings type')}
               </label>
               <select
                 id="monthly-saving-type"
@@ -566,10 +586,10 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
               >
                 <option value="regular_saving" disabled={!regularSavingEnabled}>
-                  Regular Saving
+                  {t('Regular Saving')}
                 </option>
                 <option value="non_regular_saving" disabled={!nonRegularSavingEnabled}>
-                  Non-Regular Saving
+                  {t('Non-Regular Saving')}
                 </option>
               </select>
             </div>
@@ -596,7 +616,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                       <>
                         <div className="w-full sm:max-w-xs">
                           <label htmlFor="regular-saving-month" className="block text-xs font-semibold text-slate-600 mb-1">
-                            Target month
+                            {t('Target month')}
                           </label>
                           <select
                             id="regular-saving-month"
@@ -616,7 +636,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                         </div>
                         <div className="w-full sm:max-w-[8rem]">
                           <label htmlFor="regular-saving-year" className="block text-xs font-semibold text-slate-600 mb-1">
-                            Budget year
+                            {t('Budget year')}
                           </label>
                           <input
                             id="regular-saving-year"
@@ -654,13 +674,13 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                           onClick={handleRefreshTargetWindow}
                           className="font-semibold text-blue-800 underline disabled:opacity-50"
                         >
-                          Refresh
+                          {t('Refresh')}
                         </button>
                       </div>
                     )}
                     <div className="w-full sm:max-w-xs">
                       <label htmlFor="savings-interest-preference" className="block text-xs font-semibold text-slate-600 mb-1">
-                        Interest preference
+                        {t('Interest preference')}
                       </label>
                       <select
                         id="savings-interest-preference"
@@ -669,13 +689,13 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                         onChange={(e) => setInterestPreference(e.target.value)}
                         className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
                       >
-                        <option value="conventional">Conventional (with interest)</option>
-                        <option value="interest_free">Interest-Free / Sharia-Compliant</option>
+                        <option value="conventional">{t('Conventional (with interest)')}</option>
+                        <option value="interest_free">{t('Interest-Free / Sharia-Compliant')}</option>
                       </select>
                     </div>
                     <div className="w-full sm:max-w-xs">
                       <label className="block text-xs font-semibold text-slate-600 mb-1">
-                        Monthly saving (minimum 100 ETB)
+                        {t('Monthly saving (minimum 100 ETB)')}
                       </label>
                       {savingPlanType === 'regular_saving' &&
                         !selectedMemberHasInitialShares &&
@@ -704,14 +724,14 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                     {isMember && (
                       <div className="w-full sm:max-w-xs">
                         <label htmlFor="monthly-saving-reference" className="block text-xs font-semibold text-slate-600 mb-1">
-                          Bank Slip / Payroll Reference
+                          {t('Bank Slip / Payroll Reference')}
                         </label>
                         <input
                           id="monthly-saving-reference"
                           maxLength="200"
                           value={savingPlanReferenceNo}
                           onChange={(event) => setSavingPlanReferenceNo(event.target.value)}
-                          placeholder="Optional reference number"
+                          placeholder={t('Optional reference number')}
                           className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                         />
                       </div>
@@ -727,7 +747,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                       }
                       className="px-4 py-2 bg-blue-900 hover:bg-blue-800 disabled:opacity-50 text-white text-sm font-semibold rounded-lg cursor-pointer"
                     >
-                      {savingPlanSubmitting ? 'Saving...' : 'Save Monthly Plan'}
+                      {savingPlanSubmitting ? t('Saving...') : t('Save Monthly Plan')}
                     </button>
                   </fieldset>
                 </form>
@@ -742,12 +762,10 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
         nonRegularSavingEnabled &&
         showNonRegularTransactionForm && (
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-            <h3 className="text-lg font-bold text-slate-800 mb-2">
-              Deposit / Withdraw Non-Regular Savings
-            </h3>
+            <h3 className="text-lg font-bold text-slate-800 mb-2">{t('Deposit / Withdraw Non-Regular Savings')}</h3>
             {isMember && (
               <p className="mb-4 text-sm text-slate-600">
-                Member transactions remain pending until accountant verification.
+                {t('Member transactions remain pending until accountant verification.')}
               </p>
             )}
             <form onSubmit={handleNonRegularTransaction}>
@@ -757,7 +775,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
               >
                 <div className="w-full sm:max-w-xs">
                   <label htmlFor="non-regular-transaction-type" className="block text-xs font-semibold text-slate-600 mb-1">
-                    Transaction type
+                    {t('Transaction type')}
                   </label>
                   <select
                     id="non-regular-transaction-type"
@@ -770,13 +788,13 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                     }
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                   >
-                    <option value="deposit">Deposit</option>
-                    <option value="withdrawal">Withdrawal</option>
+                    <option value="deposit">{t('Deposit')}</option>
+                    <option value="withdrawal">{t('Withdrawal')}</option>
                   </select>
                 </div>
                 <div className="w-full sm:max-w-xs">
                   <label htmlFor="non-regular-transaction-amount" className="block text-xs font-semibold text-slate-600 mb-1">
-                    Amount (ETB)
+                    {t('Amount (ETB)')}
                   </label>
                   <input
                     id="non-regular-transaction-amount"
@@ -795,21 +813,21 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                   />
                   {nonRegularWithdrawalExceedsBalance && (
                     <p role="alert" className="mt-1 text-xs font-medium text-red-700">
-                      Available savings balance: {availableSavingsBalance.toLocaleString()} ETB.
+                      {t('Available savings balance: {{amount}} ETB.', { amount: availableSavingsBalance.toLocaleString() })}
                     </p>
                   )}
                 </div>
                 {isMember ? (
                   <div className="w-full sm:max-w-xs">
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Payment method</label>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Payment method')}</label>
                     <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
-                      Bank Transfer
+                      {t('Bank Transfer')}
                     </p>
                   </div>
                 ) : (
                   <div className="w-full sm:max-w-xs">
                     <label htmlFor="non-regular-payment-method" className="block text-xs font-semibold text-slate-600 mb-1">
-                      Payment method
+                      {t('Payment method')}
                     </label>
                     <select
                       id="non-regular-payment-method"
@@ -822,16 +840,16 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                       }
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                     >
-                      <option value="payroll_deduction">Payroll Deduction</option>
-                      <option value="bank_transfer">Bank Transfer (CBE)</option>
+                      <option value="payroll_deduction">{t('Payroll Deduction')}</option>
+                      <option value="bank_transfer">{t('Bank Transfer (CBE)')}</option>
                     </select>
                   </div>
                 )}
                 <div className="w-full sm:max-w-xs">
                   <label htmlFor="non-regular-transaction-reference" className="block text-xs font-semibold text-slate-600 mb-1">
                     {nonRegularTransaction.tx_type === 'withdrawal'
-                      ? 'Payout Reference (if available)'
-                      : 'Bank Slip / Payroll Reference'}
+                      ? t('Payout Reference (if available)')
+                      : t('Bank Slip / Payroll Reference')}
                   </label>
                   <input
                     id="non-regular-transaction-reference"
@@ -843,13 +861,13 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                         reference_no: event.target.value,
                       }))
                     }
-                    placeholder="Optional reference number"
+                    placeholder={t('Optional reference number')}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
                 <div className="w-full sm:max-w-xs">
                   <label htmlFor="non-regular-transaction-remarks" className="block text-xs font-semibold text-slate-600 mb-1">
-                    Remarks
+                    {t('Remarks')}
                   </label>
                   <input
                     id="non-regular-transaction-remarks"
@@ -872,7 +890,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                   }
                   className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {nonRegularTransactionSubmitting ? 'Submitting…' : 'Submit Transaction'}
+                  {nonRegularTransactionSubmitting ? t('Submitting…') : t('Submit Transaction')}
                 </button>
               </fieldset>
             </form>

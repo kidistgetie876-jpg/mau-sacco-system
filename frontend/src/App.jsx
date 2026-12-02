@@ -19,6 +19,7 @@ import BackupPage from './pages/BackupPage';
 import ActivityLogsPage from './pages/ActivityLogsPage';
 import SavingMonthlyManagementPage from './pages/SavingMonthlyManagementPage';
 import ProfilePage from './pages/ProfilePage';
+import { useLanguage } from './i18n/useLanguage';
 
 const TAB_ROUTES = {
   dashboard: '/dashboard',
@@ -55,6 +56,7 @@ const TAB_ROLES = {
 };
 
 export default function App() {
+  const { t } = useLanguage();
   const location = useLocation();
   const navigate = useNavigate();
   const [user, setUser] = useState(() => {
@@ -271,20 +273,22 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0 lg:ml-64">
         <Topbar
           user={user}
+          memberProfile={memberProfile}
           onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
           onOpenProfile={() => setActiveTab('profile')}
+          onNavigate={setActiveTab}
           onLogout={handleLogout}
           onNotify={notify}
         />
 
         <main className="app-content mx-auto p-4 sm:p-6 max-w-screen-2xl w-full space-y-6">
           <p className="rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-sm text-sky-800">
-            Offline demo mode — changes are saved in this browser only and are not sent to a bank or production database.
+            {t('Offline demo mode — changes are saved in this browser only and are not sent to a bank or production database.')}
           </p>
           {appDataLoading && (
             <p role="status" className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-sm text-sky-800">
               <span className="h-4 w-4 animate-spin rounded-full border-2 border-sky-700 border-r-transparent" />
-              Refreshing application data…
+              {t('Refreshing application data…')}
             </p>
           )}
           {appDataError && (
@@ -295,7 +299,7 @@ export default function App() {
                 onClick={() => void loadData(user)}
                 className="rounded-md border border-red-300 px-3 py-1 font-semibold hover:bg-red-100"
               >
-                Retry
+                {t('Retry')}
               </button>
             </div>
           )}

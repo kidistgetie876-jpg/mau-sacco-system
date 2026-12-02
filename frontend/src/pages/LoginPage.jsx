@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import api from '../api/client';
+import { useLanguage } from '../i18n/useLanguage';
 
 function getLocalGreeting() {
   const hour = new Date().getHours();
@@ -24,6 +25,7 @@ function getLocalGreeting() {
 }
 
 export default function LoginPage({ onLogin }) {
+  const { t } = useLanguage();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [resetUsername, setResetUsername] = useState('');
@@ -159,15 +161,15 @@ export default function LoginPage({ onLogin }) {
           </div>
 
           <p className="mt-5 text-xs font-bold uppercase tracking-[0.2em] text-sky-800">Mekdela Amba University</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-950">MAU SACCO Portal</h1>
+          <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-950">{t('MAU SACCO Portal')}</h1>
           <p className="mx-auto mt-2 max-w-xs text-sm leading-6 text-slate-500">
-            Mekdela Amba University Staff Saving &amp; Credit System
+            {t('Mekdela Amba University Staff Saving & Credit System')}
           </p>
         </div>
 
         <div className="my-7 flex items-center gap-3">
           <span className="h-px flex-1 bg-slate-200" />
-          <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">Staff sign in</span>
+          <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">{t('Staff sign in')}</span>
           <span className="h-px flex-1 bg-slate-200" />
         </div>
 
@@ -192,10 +194,10 @@ export default function LoginPage({ onLogin }) {
         )}
 
         <div className="mb-5 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
-          <p className="font-semibold">Offline demo sign-in</p>
+          <p className="font-semibold">{t('Offline demo sign-in')}</p>
           <p className="mt-1 text-xs leading-5 text-sky-800">
-            Member: <strong>kidist</strong>; other demo roles: admin, chairperson, accountant, loancommittee, auditor.
-            Use password <strong>demo123</strong>. Changes stay in this browser.
+            {t('Member:')} <strong>kidist</strong>; {t('other demo roles:')} admin, chairperson, accountant, loancommittee, auditor.
+            {t('Use password')} <strong>demo123</strong>. {t('Changes stay in this browser.')}
           </p>
         </div>
 
@@ -203,7 +205,7 @@ export default function LoginPage({ onLogin }) {
           <form onSubmit={handleSubmit} className="space-y-5">
               <div>
                 <label htmlFor="username" className="mb-2 block text-sm font-semibold text-slate-700">
-                  Username
+                  {t('Username')}
                 </label>
                 <div className="relative">
                   <UserRound size={18} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -214,7 +216,7 @@ export default function LoginPage({ onLogin }) {
                     value={username}
                     onChange={updateUsername}
                     autoComplete="username"
-                    placeholder="Enter your username"
+                    placeholder={t('Enter your username')}
                     required
                     disabled={loading}
                     aria-invalid={Boolean(error)}
@@ -226,14 +228,14 @@ export default function LoginPage({ onLogin }) {
               <div>
                 <div className="mb-2 flex items-center justify-between gap-3">
                   <label htmlFor="password" className="text-sm font-semibold text-slate-700">
-                    Password
+                    {t('Password')}
                   </label>
                   <button
                     type="button"
                     onClick={openPasswordUpdate}
                     className="text-xs font-semibold text-blue-800 transition hover:text-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
                   >
-                    Forgot Password?
+                    {t('Forgot Password?')}
                   </button>
                 </div>
                 <div className="relative">
@@ -245,7 +247,7 @@ export default function LoginPage({ onLogin }) {
                     value={password}
                     onChange={updatePassword}
                     autoComplete="current-password"
-                    placeholder="Enter your password"
+                    placeholder={t('Enter your password')}
                     required
                     disabled={loading}
                     aria-invalid={Boolean(error)}
@@ -262,17 +264,17 @@ export default function LoginPage({ onLogin }) {
                 {loading ? (
                   <>
                     <LoaderCircle size={18} className="animate-spin" />
-                    Signing in...
+                    {t('Signing in...')}
                   </>
                 ) : (
-                  'Sign in to your account'
+                  t('Sign in to your account')
                 )}
               </button>
           </form>
 
           <div className="mt-6 flex items-center justify-center gap-2 text-xs text-slate-500">
             <ShieldAlert size={14} className="text-sky-700" />
-            Local demo access — no server connection
+            {t('Local demo access — no server connection')}
           </div>
         </>
 

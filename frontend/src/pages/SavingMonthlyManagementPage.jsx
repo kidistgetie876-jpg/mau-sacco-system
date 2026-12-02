@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import api from '../api/client';
 import { CALENDAR_MONTHS, getCurrentCalendarPeriod } from '../utils/calendar';
+import { useLanguage } from '../i18n/useLanguage';
 
 export default function SavingMonthlyManagementPage({ onNotify }) {
+  const { t } = useLanguage();
   const [budgetYear, setBudgetYear] = useState(
     () => getCurrentCalendarPeriod().budget_year
   );
@@ -70,14 +72,14 @@ export default function SavingMonthlyManagementPage({ onNotify }) {
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-800">
-            12-Month Regular Saving Window Management
+            {t('12-Month Regular Saving Window Management')}
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Open or close regular savings for each calendar month and budget year.
+            {t('Open or close regular savings for each calendar month and budget year.')}
           </p>
         </div>
         <label className="text-xs font-semibold text-slate-600">
-          Budget Year
+          {t('Budget Year')}
           <input
             type="number"
             min="1"
@@ -99,17 +101,17 @@ export default function SavingMonthlyManagementPage({ onNotify }) {
         <table className="w-full text-sm text-left">
           <thead className="bg-slate-50 text-xs uppercase text-slate-600">
             <tr>
-              <th className="px-4 py-3">MONTH</th>
-              <th className="px-4 py-3">Budget Year</th>
-              <th className="px-4 py-3">Window Status</th>
-              <th className="px-4 py-3">Action</th>
+              <th className="px-4 py-3">{t('MONTH')}</th>
+              <th className="px-4 py-3">{t('Budget Year')}</th>
+              <th className="px-4 py-3">{t('Window Status')}</th>
+              <th className="px-4 py-3">{t('Action')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
             {loading && monthlyWindows.length === 0 ? (
               <tr>
                 <td colSpan="4" className="px-4 py-5 text-center text-slate-500">
-                  Loading monthly windows...
+                  {t('Loading monthly windows...')}
                 </td>
               </tr>
             ) : (
@@ -124,7 +126,7 @@ export default function SavingMonthlyManagementPage({ onNotify }) {
                       <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
                         isOpen ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'
                       }`}>
-                        {isOpen ? 'Open' : 'Closed'}
+                        {isOpen ? t('Open') : t('Closed')}
                       </span>
                     </td>
                     <td className="px-4 py-3">
@@ -137,8 +139,8 @@ export default function SavingMonthlyManagementPage({ onNotify }) {
                         }`}
                       >
                         {busyMonth === monthName
-                          ? 'Saving...'
-                          : isOpen ? 'Close Window' : 'Open Window'}
+                          ? t('Saving...')
+                          : isOpen ? t('Close Window') : t('Open Window')}
                       </button>
                     </td>
                   </tr>

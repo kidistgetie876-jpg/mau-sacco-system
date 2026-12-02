@@ -1,6 +1,8 @@
 import api from '../api/client';
+import { useLanguage } from '../i18n/useLanguage';
 
 export default function SettingsPage({ settings, setSettings, onNotify }) {
+  const { t } = useLanguage();
   const updateSetting = (index, settingValue) => {
     const updated = [...settings];
     updated[index] = { ...updated[index], setting_value: settingValue };
@@ -23,7 +25,7 @@ export default function SettingsPage({ settings, setSettings, onNotify }) {
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-      <h3 className="text-lg font-bold text-slate-800 mb-4">Update MAU SACCO Parameters</h3>
+      <h3 className="text-lg font-bold text-slate-800 mb-4">{t('Update MAU SACCO Parameters')}</h3>
       <form onSubmit={handleSaveSettings} className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {settings.map((s, idx) => (
@@ -37,8 +39,8 @@ export default function SettingsPage({ settings, setSettings, onNotify }) {
                   onChange={(e) => updateSetting(idx, e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
                 >
-                  <option value="1">Yes (Enabled)</option>
-                  <option value="0">No (Disabled)</option>
+                  <option value="1">{t('Yes (Enabled)')}</option>
+                  <option value="0">{t('No (Disabled)')}</option>
                 </select>
               ) : (
                 <input
@@ -57,7 +59,7 @@ export default function SettingsPage({ settings, setSettings, onNotify }) {
           type="submit"
           className="px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg cursor-pointer"
         >
-          Save Settings
+          {t('Save Settings')}
         </button>
       </form>
     </div>

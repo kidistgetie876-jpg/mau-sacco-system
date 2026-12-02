@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Banknote, CheckCircle, Send, Eye, Plus, Trash2, Printer, MessageSquareWarning } from 'lucide-react';
 import api from '../api/client';
+import { useLanguage } from '../i18n/useLanguage';
 
 const emptyGuarantor = {
   guarantor_name: '',
@@ -14,6 +15,7 @@ const emptyGuarantor = {
 };
 
 export default function LoansPage({ user, memberProfile, membersList, settings = [], onRefresh, onNotify }) {
+  const { t } = useLanguage();
   const [loans, setLoans] = useState([]);
   const [selectedLoanIds, setSelectedLoanIds] = useState([]);
   const [deletingLoans, setDeletingLoans] = useState(false);
@@ -265,23 +267,23 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
     <div className="space-y-6">
       {canApply && enabledLoanTypes.length === 0 && (
         <div className="p-4 rounded-lg border border-amber-200 bg-amber-50 text-sm text-amber-800">
-          Loan applications are currently disabled because all loan types are turned off in system settings.
+          {t('Loan applications are currently disabled because all loan types are turned off in system settings.')}
         </div>
       )}
 
       {canApply && enabledLoanTypes.length > 0 && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
           <h3 className="text-lg font-bold text-slate-800 mb-2 flex items-center gap-2">
-            <Banknote size={20} className="text-blue-900" /> Loan Application Form (የብድር ማመልከቻ)
+            <Banknote size={20} className="text-blue-900" /> {t('Loan Application Form (የብድር ማመልከቻ)')}
           </h3>
 
           {activeMember && (
             <div className="mb-4 p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs sm:text-sm flex flex-wrap gap-4 text-blue-950">
-              <span>Own Capital (Saving + Share): <strong>{ownCapital.toLocaleString()} ETB</strong></span>
-              <span>Max Eligible ({multiplier}x, Cap {maxCap.toLocaleString()} ETB): <strong>{maxEligible.toLocaleString()} ETB</strong></span>
+              <span>{t('Own Capital (Saving + Share):')} <strong>{ownCapital.toLocaleString()} ETB</strong></span>
+              <span>{t('Max Eligible ({{multiplier}}x, Cap {{cap}} ETB):', { multiplier, cap: maxCap.toLocaleString() })} <strong>{maxEligible.toLocaleString()} ETB</strong></span>
               {reqAmt > 0 && (
                 <span>
-                  Est. Monthly Payment: <strong>{estMonthly.toLocaleString()} ETB/mo</strong> (Total ~{estTotal.toLocaleString()} ETB)
+                  {t('Est. Monthly Payment:')} <strong>{estMonthly.toLocaleString()} ETB/mo</strong> ({t('Total')} ~{estTotal.toLocaleString()} ETB)
                 </span>
               )}
             </div>
@@ -291,7 +293,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {!isMember && (
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Member *</label>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Member *')}</label>
                   <select value={form.member_id} onChange={(e) => setForm({ ...form, member_id: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
                     {membersList.map((m) => (
                       <option key={m.id} value={m.id}>{m.member_code} - {m.full_name}</option>
@@ -300,71 +302,71 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
                 </div>
               )}
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Loan Type *</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Loan Type *')}</label>
                 <select value={form.loan_type} onChange={(e) => setForm({ ...form, loan_type: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
                   {interest15LoanEnabled && (
-                    <option value="interest_15">Standard Loan ({annualRate}% Annual Interest)</option>
+                    <option value="interest_15">{t('Standard Loan ({{rate}}% Annual Interest)', { rate: annualRate })}</option>
                   )}
                   {interestFreeLoanEnabled && (
-                    <option value="interest_free_service_10">Interest-Free ({serviceCharge}% Service Charge)</option>
+                    <option value="interest_free_service_10">{t('Interest-Free ({{rate}}% Service Charge)', { rate: serviceCharge })}</option>
                   )}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Requested Amount (ETB) *</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Requested Amount (ETB) *')}</label>
                 <input type="number" required min="1" max={maxCap} value={form.requested_amount} onChange={(e) => setForm({ ...form, requested_amount: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Repayment Months ({minTerm}–{maxTerm}) *</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Repayment Months ({{min}}–{{max}}) *', { min: minTerm, max: maxTerm })}</label>
                 <input type="number" required min={minTerm} max={maxTerm} value={form.term_months} onChange={(e) => setForm({ ...form, term_months: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Collateral Type *</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Collateral Type *')}</label>
                 <select value={form.collateral_type} onChange={(e) => setForm({ ...form, collateral_type: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
-                  <option value="self_capital">Own Saving & Share Only</option>
-                  <option value="guarantor">Salaried Guarantors (1–3)</option>
-                  <option value="house_map">House Map & Plan (ካርታና ፕላን)</option>
-                  <option value="mixed">Mixed Collateral</option>
+                  <option value="self_capital">{t('Own Saving & Share Only')}</option>
+                  <option value="guarantor">{t('Salaried Guarantors (1–3)')}</option>
+                  <option value="house_map">{t('House Map & Plan (ካርታና ፕላን)')}</option>
+                  <option value="mixed">{t('Mixed Collateral')}</option>
                 </select>
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Purpose / Business Plan Summary *</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Purpose / Business Plan Summary *')}</label>
                 <input required value={form.purpose} onChange={(e) => setForm({ ...form, purpose: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Existing Debts (ሌላ ዕዳ ካለ)</label>
-                <input value={form.existing_debts_note} onChange={(e) => setForm({ ...form, existing_debts_note: e.target.value })} placeholder="None or details" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Existing Debts (ሌላ ዕዳ ካለ)')}</label>
+                <input value={form.existing_debts_note} onChange={(e) => setForm({ ...form, existing_debts_note: e.target.value })} placeholder={t('None or details')} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Borrower Spouse Name</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Borrower Spouse Name')}</label>
                 <input value={form.spouse_name} onChange={(e) => setForm({ ...form, spouse_name: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Witness 1</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Witness 1')}</label>
                 <input value={form.witness_1} onChange={(e) => setForm({ ...form, witness_1: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Witness 2</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Witness 2')}</label>
                 <input value={form.witness_2} onChange={(e) => setForm({ ...form, witness_2: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Witness 3</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Witness 3')}</label>
                 <input value={form.witness_3} onChange={(e) => setForm({ ...form, witness_3: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
             </div>
 
             {extraNeeded > 0 && (
               <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
-                Requested amount exceeds own capital by <strong>{extraNeeded.toLocaleString()} ETB</strong>. Please select Guarantors or House Map above.
+                {t('Requested amount exceeds own capital by {{amount}} ETB. Please select Guarantors or House Map above.', { amount: extraNeeded.toLocaleString() })}
               </div>
             )}
 
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <h4 className="text-sm font-bold text-slate-700">Guarantors (ዋሶች — Max 3)</h4>
+                <h4 className="text-sm font-bold text-slate-700">{t('Guarantors (ዋሶች — Max 3)')}</h4>
                 {guarantors.length < 3 && (
                   <button type="button" onClick={handleAddGuarantor} className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-slate-800 text-white rounded-lg cursor-pointer">
-                    <Plus size={14} /> Add Guarantor
+                    <Plus size={14} /> {t('Add Guarantor')}
                   </button>
                 )}
               </div>
@@ -386,7 +388,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
             </div>
 
             <button type="submit" className="px-5 py-2.5 bg-blue-900 hover:bg-blue-800 text-white text-sm font-semibold rounded-lg cursor-pointer">
-              Submit Loan Application
+              {t('Submit Loan Application')}
             </button>
           </form>
         </div>
