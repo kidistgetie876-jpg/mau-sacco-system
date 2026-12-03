@@ -34,6 +34,19 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
   const [divForm, setDivForm] = useState({
     fiscal_year: '',
     total_profit_pool: '',
+    period_start: '',
+    period_end: '',
+  });
+  const [vouchers, setVouchers] = useState([]);
+  const [selectedVoucher, setSelectedVoucher] = useState(null);
+  const [voucherMembers, setVoucherMembers] = useState([]);
+  const [voucherForm, setVoucherForm] = useState({
+    voucher_type: 'receipt',
+    category: 'መደበኛ ቁጠባ',
+    member_id: '',
+    amount: '',
+    description: '',
+    bank_reference: '',
   });
 
   const canViewLedger = ['accountant', 'chairperson', 'auditor', 'admin'].includes(user.role);
@@ -42,6 +55,8 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
   const canViewAudit = ['auditor', 'admin', 'chairperson'].includes(user.role);
   const canPostFinding = ['auditor', 'admin'].includes(user.role);
   const canResolveFinding = ['auditor', 'chairperson', 'admin'].includes(user.role);
+  const canViewVouchers = ['accountant', 'chairperson', 'auditor'].includes(user.role);
+  const canGenerateVoucher = user.role === 'accountant';
 
   const loadAll = async () => {
     try {
@@ -54,6 +69,14 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
         setLedger(lRes.data);
         setFindings(fRes.data);
         setDividends(dRes.data);
+      }
+      if (canViewVouchers) {
+        const [voucherResponse, memberResponse] = await Promise.all([
+          api.get('/savings/vouchers'),
+          canGenerateVoucher ? api.get('/members') : Promise.resolve({ data: [] }),
+        ]);
+        setVouchers(voucherResponse.data);
+        setVoucherMembers(memberResponse.data);
       }
       if (canViewAudit) {
         const aRes = await api.get('/audit-logs');
@@ -140,11 +163,27 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
     try {
       const res = await api.post('/dividends/distribute', divForm);
       onNotify('success', res.data.message);
-      setDivForm({ fiscal_year: '', total_profit_pool: '' });
+      setDivForm({ fiscal_year: '', total_profit_pool: '', period_start: '', period_end: '' });
       loadAll();
       if (onRefresh) onRefresh();
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Dividend distribution failed.');
+    }
+  };
+
+  const handleGenerateVoucher = async (e) => {
+    e.preventDefault();
+    try {
+      const response = await api.post('/savings/vouchers', {
+        ...voucherForm,
+        member_id: Number(voucherForm.member_id),
+        amount: Number(voucherForm.amount),
+      });
+      onNotify('success', response.data.message);
+      setVoucherForm({ ...voucherForm, amount: '', description: '', bank_reference: '' });
+      await loadAll();
+    } catch (err) {
+      onNotify('error', err.response?.data?.error || 'Failed to generate official voucher.');
     }
   };
 
@@ -345,6 +384,26 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
               />
             </div>
             <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Period Start (inclusive) *</label>
+              <input
+                type="date"
+                required
+                value={divForm.period_start}
+                onChange={(e) => setDivForm({ ...divForm, period_start: e.target.value })}
+                className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Period End (exclusive) *</label>
+              <input
+                type="date"
+                required
+                value={divForm.period_end}
+                onChange={(e) => setDivForm({ ...divForm, period_end: e.target.value })}
+                className="px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+            </div>
+            <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Total Profit Pool (ETB) *')}</label>
               <input
                 type="number"
@@ -357,34 +416,178 @@ export default function LedgerAuditPage({ user, onRefresh, onNotify }) {
               />
             </div>
             <button type="submit" className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-sm font-semibold rounded-lg cursor-pointer">
-              Distribute Profit by Shares
+              Distribute Profit by Share Weight
             </button>
           </form>
+          <p className="text-xs text-slate-500">
+            Share weight (η) is the amount held, day-weighted across the selected period, divided by 30.
+            Gross dividend is allocated by total η; 10% tax is withheld and 90% is credited.
+          </p>
 
           {dividends.length > 0 && (
             <div className="overflow-x-auto">
               <table className="w-full text-xs sm:text-sm text-left">
                 <thead className="bg-slate-50 text-slate-600 uppercase text-xs">
                   <tr>
-                    <th className="px-3 py-2">Year</th>
-                    <th className="px-3 py-2">Member</th>
-                    <th className="px-3 py-2">Share Weight</th>
-                    <th className="px-3 py-2">Dividend Credited</th>
+                    <th className="px-3 py-2">ተ.ቁ</th>
+                    <th className="px-3 py-2">የማህበሩ አባላት ስም</th>
+                    <th className="px-3 py-2">ቀን</th>
+                    <th className="px-3 py-2">ዕጣ</th>
+                    <th className="px-3 py-2">የዕጣ ሚዛን</th>
+                    <th className="px-3 py-2">የትርፍ ድርሻ</th>
+                    <th className="px-3 py-2">የግብር ተቀናሽ 10%</th>
+                    <th className="px-3 py-2">የተጣራ ትርፍ</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {dividends.map((d) => (
+                  {dividends.map((d, index) => (
                     <tr key={d.id}>
-                      <td className="px-3 py-2 font-medium">{d.fiscal_year}</td>
+                      <td className="px-3 py-2">{index + 1}</td>
                       <td className="px-3 py-2">{d.full_name} ({d.member_code})</td>
-                      <td className="px-3 py-2">{d.share_weight}%</td>
-                      <td className="px-3 py-2 font-bold text-indigo-700">{d.dividend_amount.toLocaleString()} ETB</td>
+                      <td className="px-3 py-2">{d.period_start || '—'} – {d.period_end || '—'}</td>
+                      <td className="px-3 py-2">{Number(d.share_count || 0).toLocaleString()}</td>
+                      <td className="px-3 py-2">{Number(d.member_eta ?? d.share_weight ?? 0).toFixed(2)}</td>
+                      <td className="px-3 py-2">{Number(d.gross_dividend || 0).toLocaleString()} ETB</td>
+                      <td className="px-3 py-2">{Number(d.dividend_tax || 0).toLocaleString()} ETB</td>
+                      <td className="px-3 py-2 font-bold text-indigo-700">{Number(d.dividend_amount || 0).toLocaleString()} ETB</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {canViewVouchers && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+          <h3 className="mb-4 text-lg font-bold text-slate-800">Official Receipt &amp; Payment Vouchers</h3>
+          {canGenerateVoucher && (
+            <form onSubmit={handleGenerateVoucher} className="mb-6 grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-4">
+              <label className="text-xs font-semibold text-slate-600">
+                Voucher type
+                <select required value={voucherForm.voucher_type} onChange={(e) => setVoucherForm({ ...voucherForm, voucher_type: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+                  <option value="receipt">Receipt Voucher (የገንዘብ መቀበያ ደረሰኝ)</option>
+                  <option value="payment">Payment Voucher (የወጪ ማስመስከሪያ ደረሰኝ)</option>
+                </select>
+              </label>
+              <label className="text-xs font-semibold text-slate-600">
+                Official category
+                <select required value={voucherForm.category} onChange={(e) => setVoucherForm({ ...voucherForm, category: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+                  {[
+                    'ዕጣ',
+                    'መደበኛ ቁጠባ',
+                    'መደበኛ ያልሆነ ቁጠባ',
+                    'ተንቀሳቃሽ ቁጠባ',
+                    'የጊዜ ገደብ ቁጠባ',
+                    'ብድር ዋና',
+                    'የብድር ወለድ',
+                    'መመዝገቢያ',
+                    'የብድር መድህን',
+                    'ቅጣት',
+                  ].map((category) => <option key={category} value={category}>{category}</option>)}
+                </select>
+              </label>
+              <label className="text-xs font-semibold text-slate-600">
+                Member
+                <select required value={voucherForm.member_id} onChange={(e) => setVoucherForm({ ...voucherForm, member_id: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+                  <option value="">Select a member</option>
+                  {voucherMembers.map((member) => <option key={member.id} value={member.id}>{member.full_name} ({member.member_code})</option>)}
+                </select>
+              </label>
+              <label className="text-xs font-semibold text-slate-600">
+                Amount (ETB)
+                <input type="number" min="0.01" step="0.01" required value={voucherForm.amount} onChange={(e) => setVoucherForm({ ...voucherForm, amount: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              </label>
+              <label className="text-xs font-semibold text-slate-600 sm:col-span-2">
+                Description
+                <input value={voucherForm.description} onChange={(e) => setVoucherForm({ ...voucherForm, description: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              </label>
+              <label className="text-xs font-semibold text-slate-600">
+                Bank / payroll reference
+                <input value={voucherForm.bank_reference} onChange={(e) => setVoucherForm({ ...voucherForm, bank_reference: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              </label>
+              <div className="flex items-end">
+                <button type="submit" className="w-full rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800">
+                  Generate Voucher
+                </button>
+              </div>
+            </form>
+          )}
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-slate-50 text-slate-600 uppercase text-xs">
+                <tr>
+                  <th className="px-3 py-2">Voucher No.</th>
+                  <th className="px-3 py-2">Voucher Type</th>
+                  <th className="px-3 py-2">Category</th>
+                  <th className="px-3 py-2">Member</th>
+                  <th className="px-3 py-2">Amount (ETB)</th>
+                  <th className="px-3 py-2">Date</th>
+                  <th className="px-3 py-2">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {vouchers.map((voucher) => (
+                  <tr key={voucher.id}>
+                    <td className="px-3 py-2 font-semibold">{voucher.voucher_no}</td>
+                    <td className="px-3 py-2">{voucher.voucher_type === 'receipt' ? 'የገንዘብ መቀበያ ደረሰኝ' : 'የወጪ ማስመስከሪያ ደረሰኝ'}</td>
+                    <td className="px-3 py-2">{voucher.category}</td>
+                    <td className="px-3 py-2">{voucher.member_name} ({voucher.member_code})</td>
+                    <td className="px-3 py-2">{Number(voucher.amount).toLocaleString()}</td>
+                    <td className="px-3 py-2">{new Date(voucher.issued_at).toLocaleDateString()}</td>
+                    <td className="px-3 py-2">
+                      <button type="button" onClick={() => setSelectedVoucher(voucher)} className="rounded bg-blue-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-800">
+                        View / Print
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {vouchers.length === 0 && (
+                  <tr><td colSpan="7" className="px-3 py-6 text-center text-slate-400">No official vouchers have been issued.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {selectedVoucher && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <style>{`
+            @media print {
+              body * { visibility: hidden !important; }
+              #official-voucher, #official-voucher * { visibility: visible !important; }
+              #official-voucher { position: absolute; left: 0; top: 0; width: 100%; }
+              #official-voucher .print-hide { display: none !important; }
+            }
+          `}</style>
+          <section id="official-voucher" className="w-full max-w-2xl rounded-xl border-2 border-slate-800 bg-white p-8 shadow-xl">
+            <div className="mb-6 border-b-2 border-slate-800 pb-4 text-center">
+              <h2 className="text-xl font-bold">MAU SACCO</h2>
+              <h3 className="mt-1 text-lg font-semibold">
+                {selectedVoucher.voucher_type === 'receipt' ? 'የገንዘብ መቀበያ ደረሰኝ' : 'የወጪ ማስመስከሪያ ደረሰኝ'}
+              </h3>
+              <p className="mt-2 text-sm">Voucher No: <strong>{selectedVoucher.voucher_no}</strong></p>
+            </div>
+            <dl className="grid grid-cols-2 gap-4 text-sm">
+              <div><dt className="text-slate-500">Date</dt><dd className="font-semibold">{new Date(selectedVoucher.issued_at).toLocaleDateString()}</dd></div>
+              <div><dt className="text-slate-500">Category</dt><dd className="font-semibold">{selectedVoucher.category}</dd></div>
+              <div><dt className="text-slate-500">Member</dt><dd className="font-semibold">{selectedVoucher.member_name} ({selectedVoucher.member_code})</dd></div>
+              <div><dt className="text-slate-500">Amount (ETB)</dt><dd className="font-semibold">{Number(selectedVoucher.amount).toLocaleString()}</dd></div>
+              <div className="col-span-2"><dt className="text-slate-500">Description</dt><dd className="font-semibold">{selectedVoucher.description || '—'}</dd></div>
+              <div><dt className="text-slate-500">Bank / Payroll Reference</dt><dd className="font-semibold">{selectedVoucher.bank_reference || '—'}</dd></div>
+              <div><dt className="text-slate-500">Issued By</dt><dd className="font-semibold">{selectedVoucher.issued_by_name || '—'}</dd></div>
+            </dl>
+            <div className="mt-12 grid grid-cols-2 gap-8 text-center text-xs">
+              <div className="border-t border-slate-500 pt-2">Prepared by</div>
+              <div className="border-t border-slate-500 pt-2">Received / Approved by</div>
+            </div>
+            <div className="print-hide mt-8 flex justify-end gap-2">
+              <button type="button" onClick={() => setSelectedVoucher(null)} className="rounded bg-slate-200 px-4 py-2 text-sm font-semibold text-slate-700">Close</button>
+              <button type="button" onClick={() => window.print()} className="rounded bg-blue-900 px-4 py-2 text-sm font-semibold text-white">Print Voucher</button>
+            </div>
+          </section>
         </div>
       )}
 

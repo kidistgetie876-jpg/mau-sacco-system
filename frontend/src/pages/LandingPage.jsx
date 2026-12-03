@@ -44,23 +44,23 @@ const services = [
     number: '01',
     title: 'Regular & non-regular savings',
     description:
-      'Track both savings accounts in your digital passbook. Regular savings earn 7% annual interest and are posted through payroll batches. Regular savings cannot be withdrawn while membership is active.',
-    detail: '7% annual interest on regular savings',
+      'Track both savings accounts in your digital passbook. Eligible regular savings earn interest at the rate set by the SACCO and can be posted through payroll batches.',
+    detail: 'Interest follows current SACCO settings',
   },
   {
     icon: TrendingUp,
     number: '02',
     title: 'Share capital & dividends',
     description:
-      'Purchase shares at 100 ETB each to build ownership equity. Annual profit distributions are calculated in proportion to each eligible member’s share balance.',
-    detail: '100 ETB per share',
+      'Purchase shares at the current unit price to build ownership equity. Annual profit distributions are calculated in proportion to each eligible member’s share balance.',
+    detail: 'Share pricing follows current SACCO settings',
   },
   {
     icon: HandCoins,
     number: '03',
     title: 'Loans & amortization',
     description:
-      'Borrow up to 6× regular savings plus shares, capped at 500,000 ETB. Choose 15% annual declining-balance interest or a 10% service charge; system settings currently allow 1–60 month terms.',
+      'Loan eligibility, rates, caps, and repayment periods follow the active SACCO policy settings.',
     detail: 'Up to 3 guarantors or house-map collateral',
   },
   {
@@ -76,7 +76,7 @@ const services = [
     number: '05',
     title: 'Member exit & settlement',
     description:
-      'At exit, settlement totals regular savings, non-regular savings, and shares, then deducts eligible outstanding loan debt. The 50 ETB registration fee is retained.',
+      'At exit, settlement totals regular savings, non-regular savings, and shares, then deducts eligible outstanding loan debt and retains the registration fee.',
     detail: 'Transparent net payout calculation',
   },
 ];
@@ -87,7 +87,7 @@ const heroSlides = [
     headlineLead: 'Empowering ',
     headlineAccent: 'Financial Growth',
     headlineTail: ' for Mekdela Amba University Staff',
-    subtitle: 'Automated monthly payroll deductions earning 7% annual interest with complete passbook transparency.',
+    subtitle: 'Automated monthly payroll deductions with interest and complete passbook transparency.',
     sources: ['/images/mau1.webp'],
     alt: 'University campus building surrounded by greenery',
   },
@@ -96,7 +96,7 @@ const heroSlides = [
     headlineLead: 'Medium-Term Loans Designed for ',
     headlineAccent: 'Your Life Goals',
     headlineTail: '',
-    subtitle: 'Borrow up to 6x your accumulated capital (up to 500,000 ETB) with flexible 15% declining balance or 10% interest-free service charge.',
+    subtitle: 'Loan eligibility, rates, caps, and repayment periods follow the active SACCO policy settings.',
     sources: ['/images/mau2.webp'],
     alt: 'University students gathering on a campus lawn',
   },
@@ -105,7 +105,7 @@ const heroSlides = [
     headlineLead: 'Build Your Wealth with ',
     headlineAccent: 'Shared Ownership & Annual Dividends',
     headlineTail: '',
-    subtitle: 'Purchase cooperative shares at 100 ETB/share and receive proportional annual profit distributions.',
+    subtitle: 'Purchase cooperative shares at the current unit price and receive proportional annual profit distributions.',
     sources: ['/images/mau3.webp'],
     alt: 'Quiet university library with study tables and bookshelves',
   },
@@ -178,6 +178,8 @@ const supportPhone = '0995015403';
 const supportEmail = 'kidistgetie876@gmail.com';
 const initialApplicationForm = {
   full_name: '',
+  gender: 'Male',
+  interest_preference: 'conventional',
   employee_id: '',
   username: '',
   password: '',
@@ -239,6 +241,7 @@ export default function LandingPage() {
   const [applicationPhotos, setApplicationPhotos] = useState({ front: '', back: '', selfie: '' });
   const [applicationPhotoLoading, setApplicationPhotoLoading] = useState({ front: false, back: false, selfie: false });
   const [applicationRegistrationFee, setApplicationRegistrationFee] = useState(null);
+  const [applicationMinimumSalary, setApplicationMinimumSalary] = useState(null);
   const [applicationStep, setApplicationStep] = useState(1);
   const [applicationResult, setApplicationResult] = useState(null);
   const [applicationError, setApplicationError] = useState('');
@@ -272,8 +275,9 @@ export default function LandingPage() {
   const normalizedApplicantPhone = applicationForm.phone.trim().replace(/[\s().-]/g, '');
   const canContinueApplication =
     requiredApplicationFields.every((value) => value.trim()) &&
+    applicationMinimumSalary !== null &&
     Number.isFinite(Number(applicationForm.monthly_salary)) &&
-    Number(applicationForm.monthly_salary) >= 0 &&
+    Number(applicationForm.monthly_salary) >= applicationMinimumSalary &&
     applicationForm.employee_id.trim().length <= 64 &&
     !hasControlCharacters(applicationForm.employee_id) &&
     /^(?:0|\+?251)[79]\d{8}$/.test(normalizedApplicantPhone);
@@ -364,6 +368,7 @@ export default function LandingPage() {
     setApplicationPhotos({ front: '', back: '', selfie: '' });
     setApplicationPhotoLoading({ front: false, back: false, selfie: false });
     setApplicationRegistrationFee(null);
+    setApplicationMinimumSalary(null);
     setApplicationStep(1);
     setApplicationResult(null);
     setApplicationError('');
@@ -373,10 +378,17 @@ export default function LandingPage() {
       .then(({ data }) => {
         if (registrationFeeRequestRef.current !== requestId) return;
         const registrationFee = Number(data?.registration_fee);
-        if (!Number.isFinite(registrationFee) || registrationFee < 0) {
-          throw new Error('The current registration fee setting is invalid.');
+        const minimumMonthlySalary = Number(data?.min_monthly_salary);
+        if (
+          !Number.isFinite(registrationFee) ||
+          registrationFee < 0 ||
+          !Number.isFinite(minimumMonthlySalary) ||
+          minimumMonthlySalary < 0
+        ) {
+          throw new Error('The current registration or minimum salary setting is invalid.');
         }
         setApplicationRegistrationFee(registrationFee);
+        setApplicationMinimumSalary(minimumMonthlySalary);
       })
       .catch((error) => {
         if (registrationFeeRequestRef.current !== requestId) return;
@@ -486,6 +498,18 @@ export default function LandingPage() {
       ];
       if (requiredFields.some((value) => !value.trim())) {
         setApplicationError('Complete all required fields before continuing.');
+        return;
+      }
+      if (
+        applicationMinimumSalary === null ||
+        !Number.isFinite(Number(applicationForm.monthly_salary)) ||
+        Number(applicationForm.monthly_salary) < applicationMinimumSalary
+      ) {
+        setApplicationError(
+          applicationMinimumSalary === null
+            ? 'The minimum monthly salary setting has not loaded. Close and reopen the application before continuing.'
+            : `Monthly salary must be at least ${applicationMinimumSalary} ETB.`
+        );
         return;
       }
       const normalizedPhone = applicationForm.phone.trim().replace(/[\s().-]/g, '');
@@ -1019,6 +1043,17 @@ export default function LandingPage() {
                         <label className="text-xs font-semibold text-slate-700">MAU employee ID *
                           <input required maxLength={64} value={applicationForm.employee_id} onChange={(event) => handleIdentityFieldChange('employee_id', event.target.value)} className={modalInputClass} />
                         </label>
+                        <fieldset className="rounded-lg border border-slate-300 px-3 py-2">
+                          <legend className="px-1 text-xs font-semibold text-slate-700">Gender *</legend>
+                          <div className="flex gap-4 text-sm">
+                            {['Male', 'Female'].map((gender) => (
+                              <label key={gender} className="inline-flex items-center gap-2">
+                                <input type="radio" name="application-gender" value={gender} required checked={applicationForm.gender === gender} onChange={() => handleIdentityFieldChange('gender', gender)} />
+                                {gender}
+                              </label>
+                            ))}
+                          </div>
+                        </fieldset>
                         <label className="text-xs font-semibold text-slate-700">Phone number *
                           <input required type="tel" autoComplete="tel" pattern="(?:\+?251|0)[79][0-9]{8}" title="Use an Ethiopian mobile number, for example 0912345678 or +251912345678." placeholder="0912345678" value={applicationForm.phone} onChange={(event) => handleIdentityFieldChange('phone', event.target.value)} className={modalInputClass} />
                           <span className="mt-1 block font-normal text-slate-500">Use an Ethiopian mobile number, e.g. 0912345678 or +251912345678.</span>
@@ -1030,7 +1065,7 @@ export default function LandingPage() {
                           <input required value={applicationForm.department} onChange={(event) => setApplicationForm({ ...applicationForm, department: event.target.value })} className={modalInputClass} />
                         </label>
                         <label className="text-xs font-semibold text-slate-700">Monthly salary (ETB) *
-                          <input required type="number" min="0" step="0.01" value={applicationForm.monthly_salary} onChange={(event) => setApplicationForm({ ...applicationForm, monthly_salary: event.target.value })} className={modalInputClass} />
+                          <input required type="number" min={applicationMinimumSalary ?? undefined} step="any" value={applicationForm.monthly_salary} onChange={(event) => setApplicationForm({ ...applicationForm, monthly_salary: event.target.value })} className={modalInputClass} />
                         </label>
                         <label className="text-xs font-semibold text-slate-700">Staff category *
                           <select required value={applicationForm.staff_category} onChange={(event) => setApplicationForm({ ...applicationForm, staff_category: event.target.value })} className={`${modalInputClass} bg-white`}>
@@ -1042,6 +1077,12 @@ export default function LandingPage() {
                           <select required value={applicationForm.employment_type} onChange={(event) => setApplicationForm({ ...applicationForm, employment_type: event.target.value })} className={`${modalInputClass} bg-white`}>
                             <option value="permanent">Permanent</option>
                             <option value="contract">Contract</option>
+                          </select>
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">Interest preference *
+                          <select required value={applicationForm.interest_preference} onChange={(event) => handleIdentityFieldChange('interest_preference', event.target.value)} className={`${modalInputClass} bg-white`}>
+                            <option value="conventional">Conventional (With Interest)</option>
+                            <option value="interest_free">Interest-Free</option>
                           </select>
                         </label>
                         <label className="text-xs font-semibold text-slate-700">Choose a username *

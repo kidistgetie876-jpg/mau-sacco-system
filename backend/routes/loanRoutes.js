@@ -157,11 +157,21 @@ router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'),
   if (!member) return res.status(404).json({ error: 'Member not found.' });
   if (member.status !== 'active') return res.status(400).json({ error: 'Only active members can apply.' });
 
-  const minMonths = getSetting('min_membership_months_for_loan', 6);
+  const minMonths = getSetting('min_membership_months_for_loan');
   const joinedDate = new Date(member.joined_at);
-  const monthsSinceJoin =
-    (Date.now() - joinedDate.getTime()) / (1000 * 60 * 60 * 24 * 30.44);
-  if (monthsSinceJoin < minMonths) {
+  const now = new Date();
+  const anniversaryDay = Math.min(
+    joinedDate.getUTCDate(),
+    new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate()
+  );
+  const calendarMonthsSinceJoin =
+    (now.getUTCFullYear() - joinedDate.getUTCFullYear()) * 12 +
+    now.getUTCMonth() - joinedDate.getUTCMonth() -
+    (now.getUTCDate() < anniversaryDay ? 1 : 0);
+  if (Number.isNaN(joinedDate.getTime())) {
+    return res.status(500).json({ error: 'Member join date is invalid.' });
+  }
+  if (calendarMonthsSinceJoin < minMonths) {
     return res.status(400).json({
       error: `Member must save for at least ${minMonths} months before borrowing.`,
     });
@@ -176,15 +186,15 @@ router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'),
     return res.status(400).json({ error: 'Member already has an active or pending loan.' });
   }
 
-  const minTerm = getSetting('min_loan_months', 1);
-  const maxTerm = getSetting('max_loan_months', 60);
+  const minTerm = getSetting('min_loan_months');
+  const maxTerm = getSetting('max_loan_months');
   const months = Number(term_months);
-  if (months < minTerm || months > maxTerm) {
+  if (!Number.isSafeInteger(months) || months < minTerm || months > maxTerm) {
     return res.status(400).json({ error: `Loan term must be between ${minTerm} and ${maxTerm} months.` });
   }
 
-  const multiplier = getSetting('loan_multiplier', 6);
-  const maxCap = getSetting('max_loan_cap', 500000);
+  const multiplier = getSetting('loan_multiplier');
+  const maxCap = getSetting('max_loan_cap');
   const ownCapital = Number((member.regular_saving_balance + member.share_balance).toFixed(2));
   const maxEligible = Math.min(ownCapital * multiplier, maxCap);
   const reqAmount = Number(requested_amount);
@@ -209,20 +219,20 @@ router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'),
     return res.status(400).json({ error: 'Please provide at least 1 guarantor (up to 3).' });
   }
 
-  const annualRate = getSetting('loan_interest_rate', 15);
-  const serviceRate = getSetting('interest_free_service_charge', 10);
+  const annualRate = getSetting('loan_interest_rate');
+  const serviceRate = getSetting('interest_free_service_charge');
   if (loan_type && !['interest_15', 'interest_free_service_10'].includes(loan_type)) {
     return res.status(400).json({ error: 'Invalid loan type.' });
   }
   const selectedType = loan_type === 'interest_free_service_10' ? 'interest_free_service_10' : 'interest_15';
   if (member.interest_preference === 'interest_free' && selectedType === 'interest_15') {
     return res.status(400).json({
-      error: 'Members with an Interest-Free preference cannot apply for the 15% interest loan.',
+      error: `Members with an Interest-Free preference cannot apply for the ${annualRate}% interest loan.`,
     });
   }
   const loanTypeSetting =
     selectedType === 'interest_15' ? 'enable_interest_15_loan' : 'enable_interest_free_loan';
-  if (getSetting(loanTypeSetting, 1) !== 1) {
+  if (getSetting(loanTypeSetting) !== 1) {
     return res.status(400).json({ error: 'This loan type is disabled in system settings.' });
   }
 

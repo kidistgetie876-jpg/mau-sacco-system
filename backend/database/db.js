@@ -2,6 +2,7 @@ const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 const bcrypt = require('bcryptjs');
 const fs = require('fs');
+const { systemSettingDefinitions } = require('../utils/systemSettings');
 
 const dbDir = path.join(__dirname);
 const dbPath = path.join(dbDir, 'mau_sacco.db');
@@ -39,6 +40,7 @@ function initDatabase() {
       employee_id TEXT,
       member_code TEXT UNIQUE NOT NULL,
       full_name TEXT NOT NULL,
+      gender TEXT CHECK (gender IS NULL OR gender IN ('Male', 'Female')),
       marital_status TEXT DEFAULT 'single' CHECK (marital_status IN ('married', 'single')),
       job_title TEXT,
       department TEXT NOT NULL,
@@ -142,6 +144,34 @@ function initDatabase() {
 
     CREATE INDEX IF NOT EXISTS idx_member_transaction_requests_status
       ON member_transaction_requests(status, created_at);
+
+    CREATE TABLE IF NOT EXISTS saving_withdrawal_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL,
+      amount REAL NOT NULL CHECK (amount > 0),
+      reason TEXT NOT NULL,
+      requested_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Pending' CHECK (
+        status IN ('Pending', 'Approved', 'Rejected')
+      ),
+      threshold_exception INTEGER NOT NULL DEFAULT 0 CHECK (threshold_exception IN (0, 1)),
+      reviewed_by INTEGER,
+      reviewed_at DATETIME,
+      review_note TEXT,
+      rejection_reason TEXT,
+      disbursed_by INTEGER,
+      disbursed_at DATETIME,
+      voucher_id INTEGER,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
+      FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL,
+      FOREIGN KEY (disbursed_by) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_saving_withdrawal_requests_status
+      ON saving_withdrawal_requests(status, disbursed_at, created_at);
+    CREATE INDEX IF NOT EXISTS idx_saving_withdrawal_requests_member
+      ON saving_withdrawal_requests(member_id, status);
 
     -- One interest posting per payroll period
     CREATE TABLE IF NOT EXISTS saving_interest_runs (
@@ -363,15 +393,47 @@ function initDatabase() {
     CREATE TABLE IF NOT EXISTS dividend_distributions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       fiscal_year TEXT NOT NULL,
+      period_start TEXT,
+      period_end TEXT,
       total_profit_pool REAL NOT NULL,
       member_id INTEGER NOT NULL,
+      share_count INTEGER NOT NULL DEFAULT 0,
+      share_amount REAL NOT NULL DEFAULT 0,
+      days_held INTEGER NOT NULL DEFAULT 0,
+      member_eta REAL NOT NULL DEFAULT 0,
+      total_eta REAL NOT NULL DEFAULT 0,
       share_weight REAL NOT NULL,
+      gross_dividend REAL NOT NULL DEFAULT 0,
+      dividend_tax REAL NOT NULL DEFAULT 0,
       dividend_amount REAL NOT NULL,
       distributed_by INTEGER,
       distributed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (member_id) REFERENCES members(id),
       FOREIGN KEY (distributed_by) REFERENCES users(id)
     );
+
+    CREATE TABLE IF NOT EXISTS financial_vouchers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      voucher_no TEXT UNIQUE,
+      voucher_type TEXT NOT NULL CHECK (voucher_type IN ('receipt', 'payment')),
+      category TEXT NOT NULL,
+      passbook_transaction_id INTEGER UNIQUE,
+      ledger_entry_id INTEGER UNIQUE,
+      member_id INTEGER NOT NULL,
+      amount REAL NOT NULL,
+      description TEXT,
+      bank_reference TEXT,
+      issued_by INTEGER,
+      issued_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CHECK (passbook_transaction_id IS NOT NULL OR ledger_entry_id IS NOT NULL),
+      FOREIGN KEY (passbook_transaction_id) REFERENCES passbook_transactions(id),
+      FOREIGN KEY (ledger_entry_id) REFERENCES financial_ledger(id),
+      FOREIGN KEY (member_id) REFERENCES members(id),
+      FOREIGN KEY (issued_by) REFERENCES users(id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_financial_vouchers_issued_at
+      ON financial_vouchers(issued_at, id);
 
     -- 11. Configurable System Settings
     CREATE TABLE IF NOT EXISTS system_settings (
@@ -482,6 +544,7 @@ function initDatabase() {
   const interestPreferenceValue = memberColumns.has('interest_preference')
     ? 'interest_preference'
     : "'conventional'";
+  const genderValue = memberColumns.has('gender') ? 'gender' : 'NULL';
   const idCardPhotoValue = memberColumns.has('id_card_photo') ? 'id_card_photo' : 'NULL';
   const backIdPhotoValue = memberColumns.has('back_id_photo') ? 'back_id_photo' : 'NULL';
   const selfiePhotoValue = memberColumns.has('selfie_photo') ? 'selfie_photo' : 'NULL';
@@ -499,6 +562,7 @@ function initDatabase() {
           employee_id TEXT,
           member_code TEXT UNIQUE NOT NULL,
           full_name TEXT NOT NULL,
+          gender TEXT CHECK (gender IS NULL OR gender IN ('Male', 'Female')),
           marital_status TEXT DEFAULT 'single' CHECK (marital_status IN ('married', 'single')),
           job_title TEXT,
           department TEXT NOT NULL,
@@ -545,7 +609,7 @@ function initDatabase() {
         );
 
         INSERT INTO members_new (
-          id, user_id, ledger_no, member_code, full_name, marital_status, job_title,
+          id, user_id, ledger_no, member_code, full_name, gender, marital_status, job_title,
           department, staff_category, employment_type, phone, office_phone, email,
           zone, woreda, town, kebele, house_no, monthly_salary, annual_income_estimate,
           monthly_regular_saving, monthly_saving_type, interest_preference, registration_fee, bank_account, beneficiary_name,
@@ -554,7 +618,7 @@ function initDatabase() {
           terminated_at, employee_id, id_card_photo, back_id_photo, selfie_photo, rejection_reason
         )
         SELECT
-          id, user_id, ledger_no, member_code, full_name, marital_status, job_title,
+          id, user_id, ledger_no, member_code, full_name, ${genderValue}, marital_status, job_title,
           department, staff_category, employment_type, phone, office_phone, email,
           zone, woreda, town, kebele, house_no, monthly_salary, annual_income_estimate,
           monthly_regular_saving, ${monthlySavingTypeValue}, ${interestPreferenceValue}, registration_fee, bank_account, beneficiary_name,
@@ -576,6 +640,7 @@ function initDatabase() {
   } else {
     for (const [column, definition] of [
       ['employee_id', 'TEXT'],
+      ['gender', "TEXT CHECK (gender IS NULL OR gender IN ('Male', 'Female'))"],
       ['monthly_saving_type', "TEXT NOT NULL DEFAULT 'regular_saving' CHECK (monthly_saving_type IN ('regular_saving', 'non_regular_saving'))"],
       ['interest_preference', "TEXT NOT NULL DEFAULT 'conventional' CHECK (interest_preference IN ('conventional', 'interest_free'))"],
       ['id_card_photo', 'TEXT'],
@@ -598,11 +663,35 @@ function initDatabase() {
   const memberTransactionRequestColumns = new Set(
     db.prepare('PRAGMA table_info(member_transaction_requests)').all().map((column) => column.name)
   );
+  const savingWithdrawalRequestColumns = new Set(
+    db.prepare('PRAGMA table_info(saving_withdrawal_requests)').all().map((column) => column.name)
+  );
+  if (!savingWithdrawalRequestColumns.has('rejection_reason')) {
+    db.exec('ALTER TABLE saving_withdrawal_requests ADD COLUMN rejection_reason TEXT;');
+  }
   if (!memberTransactionRequestColumns.has('unit_share_price')) {
     db.exec('ALTER TABLE member_transaction_requests ADD COLUMN unit_share_price REAL NOT NULL DEFAULT 0;');
   }
   if (!financialLedgerColumns.has('member_id')) {
     db.exec('ALTER TABLE financial_ledger ADD COLUMN member_id INTEGER REFERENCES members(id);');
+  }
+  const dividendColumns = new Set(
+    db.prepare('PRAGMA table_info(dividend_distributions)').all().map((column) => column.name)
+  );
+  for (const [column, definition] of [
+    ['period_start', 'TEXT'],
+    ['period_end', 'TEXT'],
+    ['share_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['share_amount', 'REAL NOT NULL DEFAULT 0'],
+    ['days_held', 'INTEGER NOT NULL DEFAULT 0'],
+    ['member_eta', 'REAL NOT NULL DEFAULT 0'],
+    ['total_eta', 'REAL NOT NULL DEFAULT 0'],
+    ['gross_dividend', 'REAL NOT NULL DEFAULT 0'],
+    ['dividend_tax', 'REAL NOT NULL DEFAULT 0'],
+  ]) {
+    if (!dividendColumns.has(column)) {
+      db.exec(`ALTER TABLE dividend_distributions ADD COLUMN ${column} ${definition};`);
+    }
   }
   db.exec(`
     UPDATE financial_ledger
@@ -630,31 +719,16 @@ function initDatabase() {
   try { db.exec('ALTER TABLE loans ADD COLUMN followup_note TEXT;'); } catch {}
   try { db.exec('ALTER TABLE loan_schedule ADD COLUMN payment_reference TEXT;'); } catch {}
 
-  // Default configurable system settings
-  const insertSetting = db.prepare(`
-    INSERT OR IGNORE INTO system_settings (setting_key, setting_value, description)
-    VALUES (?, ?, ?)
-  `);
-  insertSetting.run('registration_fee', '50', 'Non-refundable registration fee in ETB');
-  const minSalaryDescription = 'Minimum monthly salary required for MAU staff membership (ETB)';
-  insertSetting.run('min_monthly_salary', '100', 'Minimum monthly salary required for MAU staff membership (ETB)');
-  db.prepare('UPDATE system_settings SET description = ? WHERE setting_key = ?')
-    .run(minSalaryDescription, 'min_monthly_salary');
-  insertSetting.run('share_unit_price', '100', 'Price per single share in ETB');
-  insertSetting.run('saving_interest_rate', '7', 'Annual regular saving interest rate (%)');
-  insertSetting.run('loan_interest_rate', '15', 'Annual loan interest rate (%) - declining balance');
-  insertSetting.run('interest_free_service_charge', '10', 'Service charge (%) for interest-free loans');
-  insertSetting.run('loan_multiplier', '6', 'Loan multiplier of (regular saving + share)');
-  insertSetting.run('max_loan_cap', '500000', 'Maximum loan amount in ETB allowed by MAU SACCO');
-  insertSetting.run('min_membership_months_for_loan', '6', 'Minimum saving months required before borrowing');
-  insertSetting.run('min_loan_months', '1', 'Minimum loan period in months');
-  insertSetting.run('max_loan_months', '60', 'Maximum loan period in months (5 years)');
-  insertScanSettings = () => {};
-  insertSetting.run('max_warnings_before_dismissal', '3', 'Dismiss member on 3rd strike');
-  insertSetting.run('enable_regular_saving', '1', 'Enable Regular Saving type (1=Yes, 0=No)');
-  insertSetting.run('enable_non_regular_saving', '1', 'Enable Non-Regular Saving type (1=Yes, 0=No)');
-  insertSetting.run('enable_interest_15_loan', '1', 'Enable 15% Interest Loan type (1=Yes, 0=No)');
-  insertSetting.run('enable_interest_free_loan', '1', 'Enable 10% Interest-Free Loan type (1=Yes, 0=No)');
+  const settingCount = db.prepare('SELECT COUNT(*) AS count FROM system_settings').get().count;
+  if (settingCount === 0) {
+    const insertSetting = db.prepare(`
+      INSERT OR IGNORE INTO system_settings (setting_key, setting_value, description)
+      VALUES (?, ?, ?)
+    `);
+    for (const setting of systemSettingDefinitions) {
+      insertSetting.run(setting.key, setting.defaultValue, setting.description);
+    }
+  }
 
   // Safe migration for old loans table constraints
   const loansDef = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='loans'").get();

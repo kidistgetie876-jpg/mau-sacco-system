@@ -40,19 +40,29 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
   const isAccountant = user.role === 'accountant';
   const canFollowup = ['loan_committee', 'accountant', 'chairperson'].includes(user.role);
 
-  const getSettingNum = (key, fallback) => {
+  const getSettingNum = (key) => {
     const found = settings.find((s) => s.setting_key === key);
-    return found ? Number(found.setting_value) : fallback;
+    return found && String(found.setting_value).trim() !== ''
+      ? Number(found.setting_value)
+      : Number.NaN;
   };
 
-  const minTerm = getSettingNum('min_loan_months', 1);
-  const maxTerm = getSettingNum('max_loan_months', 60);
-  const multiplier = getSettingNum('loan_multiplier', 6);
-  const maxCap = getSettingNum('max_loan_cap', 500000);
-  const annualRate = getSettingNum('loan_interest_rate', 15);
-  const serviceCharge = getSettingNum('interest_free_service_charge', 10);
-  const interest15LoanEnabled = getSettingNum('enable_interest_15_loan', 1) === 1;
-  const interestFreeLoanEnabled = getSettingNum('enable_interest_free_loan', 1) === 1;
+  const minTerm = getSettingNum('min_loan_months');
+  const maxTerm = getSettingNum('max_loan_months');
+  const multiplier = getSettingNum('loan_multiplier');
+  const maxCap = getSettingNum('max_loan_cap');
+  const annualRate = getSettingNum('loan_interest_rate');
+  const serviceCharge = getSettingNum('interest_free_service_charge');
+  const interest15LoanEnabled = getSettingNum('enable_interest_15_loan') === 1;
+  const interestFreeLoanEnabled = getSettingNum('enable_interest_free_loan') === 1;
+  const loanSettingsReady = [
+    minTerm,
+    maxTerm,
+    multiplier,
+    maxCap,
+    annualRate,
+    serviceCharge,
+  ].every(Number.isFinite);
   const enabledLoanTypes = [
     ...(interest15LoanEnabled ? ['interest_15'] : []),
     ...(interestFreeLoanEnabled ? ['interest_free_service_10'] : []),
@@ -62,7 +72,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
     member_id: isMember && memberProfile ? String(memberProfile.id) : '',
     loan_type: enabledLoanTypes[0] || 'interest_15',
     requested_amount: '',
-    term_months: String(minTerm),
+    term_months: Number.isFinite(minTerm) ? String(minTerm) : '',
     purpose: '',
     existing_debts_note: '',
     collateral_type: 'self_capital',
@@ -108,20 +118,22 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
   const ownCapital = activeMember
     ? (activeMember.regular_saving_balance || 0) + (activeMember.share_balance || 0)
     : 0;
-  const maxEligible = Math.min(ownCapital * multiplier, maxCap);
+  const maxEligible = loanSettingsReady ? Math.min(ownCapital * multiplier, maxCap) : 0;
 
   const reqAmt = Number(form.requested_amount || 0);
   const months = Number(form.term_months || minTerm);
   let estMonthly = 0;
   let estTotal = 0;
-  if (reqAmt > 0 && months >= minTerm) {
+  if (reqAmt > 0 && loanSettingsReady && months >= minTerm) {
     if (form.loan_type === 'interest_free_service_10') {
       estTotal = reqAmt + (reqAmt * serviceCharge) / 100;
       estMonthly = Math.round(estTotal / months);
     } else {
       const r = annualRate / 100 / 12;
       const factor = Math.pow(1 + r, months);
-      estMonthly = Math.round((reqAmt * r * factor) / (factor - 1));
+      estMonthly = r === 0
+        ? Math.round(reqAmt / months)
+        : Math.round((reqAmt * r * factor) / (factor - 1));
       estTotal = estMonthly * months;
     }
   }
@@ -134,6 +146,10 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
 
   const handleApply = async (e) => {
     e.preventDefault();
+    if (!loanSettingsReady) {
+      onNotify('error', 'Loan parameters are not fully configured. Ask the administrator to complete system settings.');
+      return;
+    }
     if (!enabledLoanTypes.includes(form.loan_type)) {
       onNotify('error', 'Select a loan type that is enabled in system settings.');
       return;
@@ -277,6 +293,12 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
             <Banknote size={20} className="text-blue-900" /> {t('Loan Application Form (የብድር ማመልከቻ)')}
           </h3>
 
+          {!loanSettingsReady && (
+            <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              Loan parameters are not fully configured. Ask the administrator to complete system settings.
+            </p>
+          )}
+
           {activeMember && (
             <div className="mb-4 p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs sm:text-sm flex flex-wrap gap-4 text-blue-950">
               <span>{t('Own Capital (Saving + Share):')} <strong>{ownCapital.toLocaleString()} ETB</strong></span>
@@ -314,11 +336,11 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Requested Amount (ETB) *')}</label>
-                <input type="number" required min="1" max={maxCap} value={form.requested_amount} onChange={(e) => setForm({ ...form, requested_amount: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                <input type="number" required max={maxEligible} disabled={!loanSettingsReady} value={form.requested_amount} onChange={(e) => setForm({ ...form, requested_amount: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm disabled:bg-slate-100" />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Repayment Months ({{min}}–{{max}}) *', { min: minTerm, max: maxTerm })}</label>
-                <input type="number" required min={minTerm} max={maxTerm} value={form.term_months} onChange={(e) => setForm({ ...form, term_months: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                <input type="number" required min={minTerm} max={maxTerm} step="1" disabled={!loanSettingsReady} value={form.term_months} onChange={(e) => setForm({ ...form, term_months: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm disabled:bg-slate-100" />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Collateral Type *')}</label>

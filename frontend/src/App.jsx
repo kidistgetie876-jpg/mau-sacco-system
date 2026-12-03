@@ -18,6 +18,7 @@ import SettingsPage from './pages/SettingsPage';
 import BackupPage from './pages/BackupPage';
 import ActivityLogsPage from './pages/ActivityLogsPage';
 import SavingMonthlyManagementPage from './pages/SavingMonthlyManagementPage';
+import ChairpersonApprovalPage from './pages/ChairpersonApprovalPage';
 import ProfilePage from './pages/ProfilePage';
 import { useLanguage } from './i18n/useLanguage';
 
@@ -25,6 +26,7 @@ const TAB_ROUTES = {
   dashboard: '/dashboard',
   profile: '/profile',
   saving_monthly_management: '/saving-monthly-management',
+  withdrawal_requests: '/withdrawal-requests',
   users: '/users',
   settings: '/settings',
   backup: '/backup',
@@ -41,7 +43,8 @@ const ROUTE_TABS = Object.fromEntries(
   Object.entries(TAB_ROUTES).map(([tab, route]) => [route, tab])
 );
 const TAB_ROLES = {
-  saving_monthly_management: ['chairperson', 'admin'],
+  saving_monthly_management: ['admin', 'accountant'],
+  withdrawal_requests: ['chairperson', 'accountant'],
   users: ['admin'],
   settings: ['admin'],
   backup: ['admin'],
@@ -258,7 +261,7 @@ export default function App() {
   const canSeePayroll = ['accountant', 'chairperson', 'auditor'].includes(user.role);
   const canSeeLedger = ['accountant', 'chairperson', 'auditor'].includes(user.role);
   const canSeeReports = ['chairperson', 'accountant', 'auditor'].includes(user.role);
-  const canManageMonthlyWindows = ['chairperson', 'admin'].includes(user.role);
+  const canManageMonthlyWindows = ['admin', 'accountant'].includes(user.role);
 
   return (
     <div className="app-shell min-h-screen flex bg-slate-50 text-slate-900">
@@ -343,6 +346,10 @@ export default function App() {
 
           {activeTab === 'saving_monthly_management' && canManageMonthlyWindows && (
             <SavingMonthlyManagementPage onNotify={notify} />
+          )}
+
+          {activeTab === 'withdrawal_requests' && ['chairperson', 'accountant'].includes(user.role) && (
+            <ChairpersonApprovalPage user={user} onNotify={notify} />
           )}
 
           {activeTab === 'users' && isAdmin && (

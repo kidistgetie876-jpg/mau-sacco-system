@@ -1,9 +1,21 @@
 const express = require('express');
 const { db } = require('../database/db');
 const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/auth');
-const { getSetting } = require('../utils/settingsHelper');
+const { getSetting, getIntegerSetting } = require('../utils/settingsHelper');
 
 const router = express.Router();
+
+function parseDateOnly(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value
+    ? null
+    : parsed;
+}
+
+function daysBetweenDates(startDate, endDate) {
+  return Math.round((endDate.getTime() - startDate.getTime()) / 86400000);
+}
 
 router.get(
   '/ledger',
@@ -207,11 +219,23 @@ router.post(
   authenticateToken,
   authorizeRoles('accountant', 'chairperson'),
   (req, res) => {
-    const { fiscal_year, total_profit_pool } = req.body;
+    const { fiscal_year, total_profit_pool, period_start, period_end } = req.body;
     const fiscalYear = typeof fiscal_year === 'string' ? fiscal_year.trim() : '';
     const poolAmount = Number(total_profit_pool);
-    if (!fiscalYear || !Number.isFinite(poolAmount) || poolAmount <= 0) {
-      return res.status(400).json({ error: 'Fiscal year and positive profit pool amount are required.' });
+    const maxDividendPeriodDays = getIntegerSetting('max_dividend_period_days');
+    const dividendTaxRate = getSetting('dividend_tax_rate');
+    const startDate = parseDateOnly(period_start);
+    const endDate = parseDateOnly(period_end);
+    if (!fiscalYear || !Number.isFinite(poolAmount) || poolAmount <= 0 || !startDate || !endDate) {
+      return res.status(400).json({
+        error: 'Fiscal year, valid period_start and period_end dates, and a positive profit pool amount are required.',
+      });
+    }
+    const periodDays = daysBetweenDates(startDate, endDate);
+    if (periodDays <= 0 || periodDays > maxDividendPeriodDays) {
+      return res.status(400).json({
+        error: `The dividend period must be between 1 and ${maxDividendPeriodDays} days.`,
+      });
     }
     const poolCents = Math.round(poolAmount * 100);
     if (poolCents <= 0) {
@@ -230,20 +254,92 @@ router.post(
       }
 
       const eligibleMembers = db
-        .prepare("SELECT * FROM members WHERE status = 'active' AND share_count > 0")
+        .prepare("SELECT * FROM members WHERE status = 'active'")
         .all();
       if (eligibleMembers.length === 0) {
         db.exec('ROLLBACK');
         return res.status(400).json({ error: 'No active shareholders found for dividend distribution.' });
       }
 
-      const totalShares = eligibleMembers.reduce((sum, member) => sum + member.share_count, 0);
+      const shareTransactions = db.prepare(`
+        SELECT member_id, tx_type, amount, date(tx_date) AS transaction_day
+        FROM passbook_transactions
+        WHERE account_type = 'share' AND date(tx_date) >= ? AND date(tx_date) < ?
+        ORDER BY date(tx_date), id
+      `).all(period_start, period_end);
+      const transactionsByMember = new Map();
+      for (const transaction of shareTransactions) {
+        const transactions = transactionsByMember.get(transaction.member_id) || [];
+        transactions.push(transaction);
+        transactionsByMember.set(transaction.member_id, transactions);
+      }
+
       const allocations = eligibleMembers.map((member) => {
-        const weight = member.share_count / totalShares;
-        const exactCents = poolCents * weight;
-        const baseCents = Math.floor(exactCents);
-        return { member, weight, cents: baseCents, remainder: exactCents - baseCents };
-      });
+        const postPeriodTransactions = db.prepare(`
+          SELECT tx_type, amount, share_qty, date(tx_date) AS transaction_day
+          FROM passbook_transactions
+          WHERE member_id = ? AND account_type = 'share' AND date(tx_date) >= ?
+        `).all(member.id, period_start);
+        const balanceAtStart = Number(member.share_balance) - postPeriodTransactions.reduce(
+          (sum, transaction) => sum + (
+            transaction.tx_type === 'withdrawal' ? -Number(transaction.amount) : Number(transaction.amount)
+          ),
+          0
+        );
+        const periodEndShareCount = Number(member.share_count) - postPeriodTransactions
+          .filter((transaction) => transaction.transaction_day >= period_end)
+          .reduce(
+            (sum, transaction) => sum + (
+              transaction.tx_type === 'withdrawal'
+                ? -Number(transaction.share_qty)
+                : Number(transaction.share_qty)
+            ),
+            0
+          );
+        const dayChanges = new Map();
+        for (const transaction of transactionsByMember.get(member.id) || []) {
+          const change = transaction.tx_type === 'withdrawal'
+            ? -Number(transaction.amount)
+            : Number(transaction.amount);
+          dayChanges.set(
+            transaction.transaction_day,
+            (dayChanges.get(transaction.transaction_day) || 0) + change
+          );
+        }
+
+        let balance = balanceAtStart;
+        let shareDays = 0;
+        let daysHeld = 0;
+        for (let day = new Date(startDate); day < endDate; day.setUTCDate(day.getUTCDate() + 1)) {
+          const dayString = day.toISOString().slice(0, 10);
+          balance = Number((balance + (dayChanges.get(dayString) || 0)).toFixed(2));
+          if (balance > 0) {
+            shareDays += balance;
+            daysHeld += 1;
+          }
+        }
+        const memberEta = shareDays / 30;
+        const shareAmount = daysHeld > 0 ? shareDays / daysHeld : 0;
+        return {
+          member,
+          shareCount: Math.max(0, periodEndShareCount),
+          shareAmount,
+          daysHeld,
+          memberEta,
+          cents: 0,
+          remainder: 0,
+        };
+      }).filter((allocation) => allocation.memberEta > 0);
+      const totalEta = allocations.reduce((sum, allocation) => sum + allocation.memberEta, 0);
+      if (totalEta <= 0) {
+        db.exec('ROLLBACK');
+        return res.status(400).json({ error: 'No eligible share balances were held during the dividend period.' });
+      }
+      for (const allocation of allocations) {
+        const exactCents = poolCents * (allocation.memberEta / totalEta);
+        allocation.cents = Math.floor(exactCents);
+        allocation.remainder = exactCents - allocation.cents;
+      }
       const remainingCents = poolCents - allocations.reduce((sum, allocation) => sum + allocation.cents, 0);
       const remainderOrder = [...allocations].sort(
         (a, b) => b.remainder - a.remainder || a.member.id - b.member.id
@@ -253,25 +349,47 @@ router.post(
       }
 
       for (const allocation of allocations) {
-        const { member: m, weight } = allocation;
-        const payout = allocation.cents / 100;
-        if (payout <= 0) continue;
+        const { member: m, memberEta } = allocation;
+        const grossDividend = allocation.cents / 100;
+        const taxCents = Math.round(allocation.cents * (dividendTaxRate / 100));
+        const dividendTax = taxCents / 100;
+        const payout = (allocation.cents - taxCents) / 100;
 
         const newRegBal = Number((m.regular_saving_balance + payout).toFixed(2));
-        db.prepare('UPDATE members SET regular_saving_balance = ? WHERE id = ?').run(newRegBal, m.id);
+        if (payout > 0) {
+          db.prepare('UPDATE members SET regular_saving_balance = ? WHERE id = ?').run(newRegBal, m.id);
 
-        db.prepare(`
-          INSERT INTO passbook_transactions (
-            member_id, account_type, tx_type, amount, balance_after,
-            payment_method, payroll_period, remarks, recorded_by
-          ) VALUES (?, 'regular_saving', 'dividend', ?, ?, 'system', ?, ?, ?)
-        `).run(m.id, payout, newRegBal, fiscalYear, `Annual dividend (${fiscalYear})`, req.user.id);
+          db.prepare(`
+            INSERT INTO passbook_transactions (
+              member_id, account_type, tx_type, amount, balance_after,
+              payment_method, payroll_period, remarks, recorded_by
+            ) VALUES (?, 'regular_saving', 'dividend', ?, ?, 'system', ?, ?, ?)
+          `).run(m.id, payout, newRegBal, fiscalYear, `Annual dividend (${fiscalYear})`, req.user.id);
+        }
 
         db.prepare(`
           INSERT INTO dividend_distributions (
-            fiscal_year, total_profit_pool, member_id, share_weight, dividend_amount, distributed_by
-          ) VALUES (?, ?, ?, ?, ?, ?)
-        `).run(fiscalYear, pool, m.id, Number((weight * 100).toFixed(2)), payout, req.user.id);
+            fiscal_year, period_start, period_end, total_profit_pool, member_id,
+            share_count, share_amount, days_held, member_eta, total_eta, share_weight,
+            gross_dividend, dividend_tax, dividend_amount, distributed_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          fiscalYear,
+          period_start,
+          period_end,
+          pool,
+          m.id,
+          allocation.shareCount,
+          Number(allocation.shareAmount.toFixed(2)),
+          allocation.daysHeld,
+          Number(memberEta.toFixed(6)),
+          Number(totalEta.toFixed(6)),
+          Number(memberEta.toFixed(6)),
+          grossDividend,
+          dividendTax,
+          payout,
+          req.user.id
+        );
       }
 
       db.prepare(`
@@ -282,7 +400,7 @@ router.post(
       logAudit(req.user.id, 'DISTRIBUTE_DIVIDEND', 'dividend_distributions', null, `${fiscalYear}: ${pool} ETB`);
       db.exec('COMMIT');
       res.status(201).json({
-        message: `Distributed ${pool.toLocaleString()} ETB dividend across ${allocations.filter((allocation) => allocation.cents > 0).length} members.`,
+        message: `Distributed ${pool.toLocaleString()} ETB gross dividend across ${allocations.filter((allocation) => allocation.memberEta > 0).length} members; ${dividendTaxRate}% tax withheld.`,
       });
     } catch (err) {
       db.exec('ROLLBACK');
@@ -306,6 +424,12 @@ router.get(
           COALESCE(SUM(CASE WHEN status = 'resigned' THEN 1 ELSE 0 END), 0) AS resigned_members,
           COALESCE(SUM(CASE WHEN staff_category = 'academic' THEN 1 ELSE 0 END), 0) AS academic_members,
           COALESCE(SUM(CASE WHEN staff_category = 'admin' THEN 1 ELSE 0 END), 0) AS admin_members,
+          COALESCE(SUM(CASE WHEN gender = 'Male' THEN 1 ELSE 0 END), 0) AS male_members,
+          COALESCE(SUM(CASE WHEN gender = 'Female' THEN 1 ELSE 0 END), 0) AS female_members,
+          COALESCE(SUM(CASE WHEN monthly_saving_type = 'regular_saving' AND monthly_regular_saving > 0 THEN 1 ELSE 0 END), 0) AS regular_savers,
+          COALESCE(SUM(CASE WHEN monthly_saving_type = 'non_regular_saving' THEN 1 ELSE 0 END), 0) AS non_regular_savers,
+          COALESCE(SUM(CASE WHEN interest_preference = 'conventional' THEN 1 ELSE 0 END), 0) AS conventional_members,
+          COALESCE(SUM(CASE WHEN interest_preference = 'interest_free' THEN 1 ELSE 0 END), 0) AS interest_free_members,
           COALESCE(SUM(regular_saving_balance), 0) AS total_regular_saving,
           COALESCE(SUM(non_regular_saving_balance), 0) AS total_non_regular_saving,
           COALESCE(SUM(share_balance), 0) AS total_share_capital,
@@ -314,7 +438,7 @@ router.get(
       `)
       .get();
     memberStats.total_share_capital = Number(
-      (memberStats.total_shares_count * getSetting('share_unit_price', 100)).toFixed(2)
+      (memberStats.total_shares_count * getSetting('share_unit_price')).toFixed(2)
     );
 
     const loanStats = db
@@ -354,9 +478,13 @@ router.get(
       `)
       .get();
 
-    const totalDividends = db
-      .prepare('SELECT COALESCE(SUM(dividend_amount), 0) AS total FROM dividend_distributions')
-      .get().total;
+    const dividendTotals = db.prepare(`
+      SELECT
+        COALESCE(SUM(dividend_amount), 0) AS net_paid,
+        COALESCE(SUM(gross_dividend), 0) AS gross_distributed,
+        COALESCE(SUM(dividend_tax), 0) AS tax_withheld
+      FROM dividend_distributions
+    `).get();
 
     res.json({
       members: memberStats,
@@ -365,7 +493,9 @@ router.get(
       ledger: {
         ...ledgerStats,
         net_balance: Number((ledgerStats.total_income - ledgerStats.total_expense).toFixed(2)),
-        total_dividends_paid: totalDividends,
+        total_dividends_paid: dividendTotals.net_paid,
+        total_gross_dividends: dividendTotals.gross_distributed,
+        dividend_tax_withheld: dividendTotals.tax_withheld,
       },
     });
   }

@@ -25,18 +25,27 @@ function nextMemberCode() {
 }
 
 router.get('/registration-fee', (req, res) => {
-  const registrationFee = getSetting('registration_fee', 50);
+  const registrationFee = getSetting('registration_fee');
+  const minimumMonthlySalary = getSetting('min_monthly_salary');
   if (!Number.isFinite(registrationFee) || registrationFee < 0) {
     return res.status(500).json({ error: 'The registration fee setting is invalid.' });
   }
+  if (!Number.isFinite(minimumMonthlySalary) || minimumMonthlySalary < 0) {
+    return res.status(500).json({ error: 'The minimum monthly salary setting is invalid.' });
+  }
   res.set('Cache-Control', 'no-store');
-  res.json({ registration_fee: registrationFee });
+  res.json({
+    registration_fee: registrationFee,
+    min_monthly_salary: minimumMonthlySalary,
+  });
 });
 
 router.post('/apply', (req, res) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const {
     full_name,
+    gender,
+    interest_preference,
     employee_id,
     username,
     password,
@@ -63,6 +72,13 @@ router.post('/apply', (req, res) => {
   ) {
     return res.status(400).json({ error: 'Full name, employee ID, phone, department, username, and password are required.' });
   }
+  const interestPreference = interest_preference || 'conventional';
+  if (!['Male', 'Female'].includes(gender)) {
+    return res.status(400).json({ error: 'Gender must be Male or Female.' });
+  }
+  if (!['conventional', 'interest_free'].includes(interestPreference)) {
+    return res.status(400).json({ error: 'Interest preference must be conventional or interest_free.' });
+  }
   if (employee_id.trim().length > 64 || /[\u0000-\u001f\u007f]/.test(employee_id)) {
     return res.status(400).json({ error: 'Employee ID must be 64 characters or fewer and cannot contain control characters.' });
   }
@@ -81,7 +97,7 @@ router.post('/apply', (req, res) => {
     return res.status(400).json({ error: 'Optional application details must be text.' });
   }
 
-  const minSalary = getSetting('min_monthly_salary', 100);
+  const minSalary = getSetting('min_monthly_salary');
   if (!Number.isFinite(minSalary) || minSalary < 0) {
     return res.status(500).json({ error: 'The minimum monthly salary setting is invalid.' });
   }
@@ -107,7 +123,7 @@ router.post('/apply', (req, res) => {
     });
   }
 
-  const registrationFee = getSetting('registration_fee', 50);
+  const registrationFee = getSetting('registration_fee');
   if (!Number.isFinite(registrationFee) || registrationFee < 0) {
     return res.status(500).json({ error: 'The registration fee setting is invalid.' });
   }
@@ -150,16 +166,18 @@ router.post('/apply', (req, res) => {
     const memberCode = nextMemberCode();
     db.prepare(`
       INSERT INTO members (
-        user_id, employee_id, member_code, full_name, phone, email, department,
-        staff_category, employment_type, monthly_salary, monthly_regular_saving,
+        user_id, employee_id, member_code, full_name, gender, interest_preference,
+        phone, email, department, staff_category, employment_type, monthly_salary, monthly_regular_saving,
         registration_fee, bank_account, beneficiary_name, beneficiary_relation,
         status, id_card_photo, back_id_photo, selfie_photo
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'pending', ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'pending', ?, ?, ?)
     `).run(
       userId,
       cleanEmployeeId,
       memberCode,
       full_name.trim(),
+      gender,
+      interestPreference,
       phone.trim(),
       email?.trim() || null,
       department.trim(),
@@ -266,7 +284,7 @@ router.get(
   (req, res) => {
     const members = db.prepare(`
       SELECT m.id, m.user_id, m.ledger_no, m.employee_id, m.member_code, m.full_name,
-             m.marital_status, m.job_title, m.department, m.staff_category,
+             m.gender, m.marital_status, m.job_title, m.department, m.staff_category,
              m.employment_type, m.phone, m.office_phone, m.email, m.zone, m.woreda,
              m.town, m.kebele, m.house_no, m.monthly_salary, m.annual_income_estimate,
              m.monthly_regular_saving, m.monthly_saving_type, m.interest_preference,
@@ -294,6 +312,8 @@ router.post(
       password,
       ledger_no,
       full_name,
+      gender,
+      interest_preference,
       phone,
       email,
       department,
@@ -310,7 +330,7 @@ router.post(
     if (employee_id != null && typeof employee_id !== 'string') {
       return res.status(400).json({ error: 'Employee ID must be text.' });
     }
-    const minSalary = getSetting('min_monthly_salary', 100);
+    const minSalary = getSetting('min_monthly_salary');
     if (!Number.isFinite(minSalary) || minSalary < 0) {
       return res.status(500).json({ error: 'The minimum monthly salary setting is invalid.' });
     }
@@ -330,8 +350,14 @@ router.post(
     )) {
       return res.status(400).json({ error: 'Required member fields are missing.' });
     }
+    if (!['Male', 'Female'].includes(gender)) {
+      return res.status(400).json({ error: 'Gender must be Male or Female.' });
+    }
+    if (!['conventional', 'interest_free'].includes(interest_preference || 'conventional')) {
+      return res.status(400).json({ error: 'Interest preference must be conventional or interest_free.' });
+    }
 
-    const regFee = getSetting('registration_fee', 50);
+    const regFee = getSetting('registration_fee');
 
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -363,11 +389,11 @@ router.post(
       const memRes = db
         .prepare(`
           INSERT INTO members (
-            user_id, ledger_no, employee_id, member_code, full_name, phone, email, department,
-            staff_category, employment_type, monthly_salary, monthly_regular_saving,
+            user_id, ledger_no, employee_id, member_code, full_name, gender, interest_preference,
+            phone, email, department, staff_category, employment_type, monthly_salary, monthly_regular_saving,
             registration_fee, bank_account, beneficiary_name, beneficiary_relation,
             share_count, share_balance, status, approved_by
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
         .run(
           userId,
@@ -375,6 +401,8 @@ router.post(
           employee_id?.trim() || null,
           memberCode,
           full_name.trim(),
+          gender,
+          interest_preference || 'conventional',
           phone.trim(),
           email || null,
           department.trim(),
@@ -416,6 +444,8 @@ router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
   const memberId = Number(req.params.id);
   const {
     full_name,
+    gender,
+    interest_preference,
     ledger_no,
     employee_id,
     phone,
@@ -433,7 +463,7 @@ router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
   if (employee_id != null && typeof employee_id !== 'string') {
     return res.status(400).json({ error: 'Employee ID must be text.' });
   }
-  const minSalary = getSetting('min_monthly_salary', 100);
+  const minSalary = getSetting('min_monthly_salary');
   if (!Number.isFinite(minSalary) || minSalary < 0) {
     return res.status(500).json({ error: 'The minimum monthly salary setting is invalid.' });
   }
@@ -453,11 +483,24 @@ router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
   )) {
     return res.status(400).json({ error: 'Required fields are missing.' });
   }
+  if (!['Male', 'Female'].includes(gender)) {
+    return res.status(400).json({ error: 'Gender must be Male or Female.' });
+  }
+  if (!['conventional', 'interest_free'].includes(interest_preference)) {
+    return res.status(400).json({ error: 'Interest preference must be conventional or interest_free.' });
+  }
 
   const existingMember = db
     .prepare('SELECT id, status, share_count, monthly_regular_saving FROM members WHERE id = ?')
     .get(memberId);
   if (!existingMember) return res.status(404).json({ error: 'Member not found.' });
+  if (
+    req.user.role === 'accountant' &&
+    monthly_regular_saving != null &&
+    Number(monthly_regular_saving) !== Number(existingMember.monthly_regular_saving)
+  ) {
+    return res.status(403).json({ error: 'Monthly payroll saving changes require Chairperson approval.' });
+  }
   if (!['active', 'pending'].includes(existingMember.status)) {
     return res.status(400).json({ error: 'Only active or pending members can be edited.' });
   }
@@ -477,17 +520,21 @@ router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
   let monthlyRegularSaving = existingMember.monthly_regular_saving;
   if (monthly_regular_saving != null && String(monthly_regular_saving).trim() !== '') {
     monthlyRegularSaving = Number(monthly_regular_saving);
+    const minimumMonthlySaving = getSetting('min_monthly_saving');
     if (
       !Number.isFinite(monthlyRegularSaving) ||
       monthlyRegularSaving < 0 ||
       (monthlyRegularSaving > 0 &&
-        monthlyRegularSaving < 100 &&
+        monthlyRegularSaving < minimumMonthlySaving &&
         monthlyRegularSaving !== existingMember.monthly_regular_saving)
     ) {
-      return res.status(400).json({ error: 'Monthly saving plan must be 0 or at least 100 ETB.' });
+      return res.status(400).json({
+        error: `Monthly saving plan must be 0 or at least ${minimumMonthlySaving} ETB.`,
+      });
     }
     if (
-      monthlyRegularSaving >= 100 &&
+      monthlyRegularSaving > 0 &&
+      monthlyRegularSaving >= minimumMonthlySaving &&
       monthlyRegularSaving !== existingMember.monthly_regular_saving &&
       existingMember.share_count < 1
     ) {
@@ -499,12 +546,14 @@ router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
 
   db.prepare(`
     UPDATE members
-    SET full_name = ?, ledger_no = ?, employee_id = ?, phone = ?, email = ?, department = ?,
+    SET full_name = ?, gender = ?, interest_preference = ?, ledger_no = ?, employee_id = ?, phone = ?, email = ?, department = ?,
         staff_category = ?, employment_type = ?, monthly_salary = ?,
         monthly_regular_saving = ?, bank_account = ?, beneficiary_name = ?, beneficiary_relation = ?
     WHERE id = ?
   `).run(
     full_name.trim(),
+    gender,
+    interest_preference,
     ledger_no || null,
     cleanEmployeeId,
     phone.trim(),
@@ -648,7 +697,7 @@ router.post('/:id/warn', authenticateToken, authorizeRoles('accountant', 'chairp
   const member = db.prepare('SELECT * FROM members WHERE id = ?').get(memberId);
   if (!member) return res.status(404).json({ error: 'Member not found.' });
 
-  const maxWarnings = getSetting('max_warnings_before_dismissal', 3);
+  const maxWarnings = getSetting('max_warnings_before_dismissal');
   const nextWarning = Math.min(member.warning_count + 1, maxWarnings);
   const newStatus = nextWarning >= maxWarnings ? 'dismissed' : member.status;
 

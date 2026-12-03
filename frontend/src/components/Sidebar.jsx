@@ -6,6 +6,7 @@ import {
   Banknote,
   CalendarCheck,
   CalendarDays,
+  ClipboardCheck,
   FileSpreadsheet,
   BarChart3,
   Settings,
@@ -19,7 +20,8 @@ import { useLanguage } from '../i18n/useLanguage';
 export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose }) {
   const { t } = useLanguage();
   const isAdmin = user.role === 'admin';
-  const canManageSavingWindows = ['chairperson', 'admin'].includes(user.role);
+  const canManageSavingWindows = ['admin', 'accountant'].includes(user.role);
+  const canReviewWithdrawals = ['chairperson', 'accountant'].includes(user.role);
   const canSeeMembers = ['chairperson', 'accountant', 'loan_committee', 'auditor'].includes(user.role);
   const canSeeSavings = !isAdmin;
   const canSeePassbook = !isAdmin;
@@ -74,6 +76,15 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
               className={navClass('saving_monthly_management')}
             >
               <CalendarDays size={18} /> {t('Saving Monthly Management')}
+            </button>
+          )}
+
+          {canReviewWithdrawals && (
+            <button
+              onClick={() => handleSelect('withdrawal_requests')}
+              className={navClass('withdrawal_requests')}
+            >
+              <ClipboardCheck size={18} /> {t('Withdrawal Requests')}
             </button>
           )}
 

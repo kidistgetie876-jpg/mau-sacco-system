@@ -12,7 +12,7 @@ router.get('/dashboard', authenticateToken, authorizeRoles('accountant'), (req, 
       COALESCE(SUM(share_count), 0) AS total_share_count
     FROM members
   `).get();
-  const shareUnitPrice = getSetting('share_unit_price', 100);
+  const shareUnitPrice = getSetting('share_unit_price');
   const loans = db.prepare(`
     SELECT
       COALESCE(SUM(CASE WHEN disbursed_at IS NOT NULL THEN COALESCE(approved_amount, requested_amount) ELSE 0 END), 0) AS total_disbursed,

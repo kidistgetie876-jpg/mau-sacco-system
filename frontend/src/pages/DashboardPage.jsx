@@ -4,6 +4,20 @@ import { ArrowUpRight, X } from 'lucide-react';
 import api from '../api/client';
 import { useLanguage } from '../i18n/useLanguage';
 
+function completedMembershipMonths(joinedAt, referenceDate = new Date()) {
+  const joinedDate = new Date(joinedAt);
+  if (Number.isNaN(joinedDate.getTime())) return Number.NaN;
+  const anniversaryDay = Math.min(
+    joinedDate.getUTCDate(),
+    new Date(Date.UTC(referenceDate.getUTCFullYear(), referenceDate.getUTCMonth() + 1, 0)).getUTCDate()
+  );
+  return (
+    (referenceDate.getUTCFullYear() - joinedDate.getUTCFullYear()) * 12 +
+    referenceDate.getUTCMonth() - joinedDate.getUTCMonth() -
+    (referenceDate.getUTCDate() < anniversaryDay ? 1 : 0)
+  );
+}
+
 function ClickableSummaryCard({ children, className = '', onClick }) {
   return (
     <button
@@ -172,19 +186,27 @@ export default function DashboardPage({
   const overdueLoansCount = activeLoans.filter((l) => (l.overdue_count || 0) > 0).length;
   const totalOutstanding = activeLoans.reduce((s, l) => s + (l.remaining_balance || 0), 0);
 
-  const minSaveMonths = Number(
-    settings.find((s) => s.setting_key === 'min_membership_months_for_loan')?.setting_value || 6
-  );
+  const minSaveMonthsValue =
+    settings.find((s) => s.setting_key === 'min_membership_months_for_loan')?.setting_value;
+  const minSaveMonths = minSaveMonthsValue == null || String(minSaveMonthsValue).trim() === ''
+    ? Number.NaN
+    : Number(minSaveMonthsValue);
   const eligibleMembersCount = membersList.filter((m) => {
-    if (m.status !== 'active' || m.regular_saving_balance + m.share_balance <= 0) return false;
-    const months = (Date.now() - new Date(m.joined_at).getTime()) / (1000 * 60 * 60 * 24 * 30.44);
+    if (
+      !Number.isFinite(minSaveMonths) ||
+      m.status !== 'active' ||
+      m.regular_saving_balance + m.share_balance <= 0
+    ) return false;
+    const months = completedMembershipMonths(m.joined_at);
     return months >= minSaveMonths;
   }).length;
 
   const memberActiveLoan = loansList.find((l) => l.status === 'disbursed');
-  const maximumWarnings = Number(
-    settings.find((setting) => setting.setting_key === 'max_warnings_before_dismissal')?.setting_value || 3
-  );
+  const maximumWarningsValue =
+    settings.find((setting) => setting.setting_key === 'max_warnings_before_dismissal')?.setting_value;
+  const maximumWarnings = maximumWarningsValue == null || String(maximumWarningsValue).trim() === ''
+    ? Number.NaN
+    : Number(maximumWarningsValue);
 
   return (
     <div className="space-y-6">
@@ -330,7 +352,9 @@ export default function DashboardPage({
                 onClick={navigateToApprovalQueue}
                 className="mb-3 inline-flex items-center gap-1 text-sm font-bold text-slate-800 hover:text-sky-700"
               >
-                {t('Member Requests — Pending Accountant / Bank Verification')} ({pendingMemberTransactions.length})
+                {user.role === 'chairperson'
+                  ? t('Member Requests — Pending Chairperson / Bank Verification')
+                  : t('Member Requests — Pending Accountant / Bank Verification')} ({pendingMemberTransactions.length})
                 <ArrowUpRight size={14} aria-hidden="true" />
               </button>
               {pendingMemberTransactions.length === 0 ? (
@@ -339,8 +363,9 @@ export default function DashboardPage({
                 <div className="space-y-3">
                   {pendingMemberTransactions.map((transaction) => {
                     const approvalKey = `member-${transaction.id}`;
-                    const requestLabel = transaction.request_type === 'saving_plan'
-                      ? t('Monthly saving plan')
+                    const isSavingPlanChange = transaction.request_type === 'saving_plan';
+                    const requestLabel = isSavingPlanChange
+                      ? t('Regular saving plan change')
                       : transaction.account_type === 'share'
                         ? t('Share purchase')
                         : transaction.tx_type;
@@ -357,28 +382,35 @@ export default function DashboardPage({
                           <p className="text-xs text-slate-500">
                             {requestLabel}
                             {' · '}{Number(transaction.amount).toLocaleString()} ETB
+                            {isSavingPlanChange && Number.isFinite(Number(transaction.current_monthly_regular_saving))
+                              ? ` · Current deduction: ${Number(transaction.current_monthly_regular_saving).toLocaleString()} ETB/month`
+                              : ''}
                             {transaction.requested_by_name ? ` · ${transaction.requested_by_name}` : ''}
                             {transaction.reference_no ? ` · Bank ref: ${transaction.reference_no}` : ''}
                           </p>
                         </button>
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            disabled={Boolean(reviewingApproval)}
-                            onClick={() => handleApprovalReview('member', transaction, 'approve')}
-                            className="rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
-                          >
-                            {reviewingApproval === approvalKey ? t('Working...') : t('Approve')}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={Boolean(reviewingApproval)}
-                            onClick={() => handleApprovalReview('member', transaction, 'reject')}
-                            className="rounded-md bg-red-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-                          >
-                            {t('Reject')}
-                          </button>
-                        </div>
+                        {isSavingPlanChange && user.role !== 'chairperson' ? (
+                          <span className="text-xs font-semibold text-amber-700">{t('Chairperson approval required')}</span>
+                        ) : (
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={Boolean(reviewingApproval)}
+                              onClick={() => handleApprovalReview('member', transaction, 'approve')}
+                              className="rounded-md bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
+                            >
+                              {reviewingApproval === approvalKey ? t('Working...') : t('Approve')}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(reviewingApproval)}
+                              onClick={() => handleApprovalReview('member', transaction, 'reject')}
+                              className="rounded-md bg-red-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                            >
+                              {t('Reject')}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   })}

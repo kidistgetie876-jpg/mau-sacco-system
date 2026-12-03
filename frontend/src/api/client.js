@@ -13,19 +13,27 @@ const demoUsers = [
 ];
 
 const defaultSettings = [
-  ['registration_fee', '100'],
+  ['min_monthly_salary', '100'],
+  ['registration_fee', '50'],
   ['share_unit_price', '100'],
   ['min_membership_months_for_loan', '6'],
+  ['max_loan_cap', '500000'],
+  ['withdrawal_saving_limit_threshold', '0'],
+  ['interest_free_service_charge', '10'],
+  ['loan_interest_rate', '15'],
+  ['saving_interest_rate', '7'],
+  ['loan_multiplier', '6'],
+  ['min_loan_months', '1'],
+  ['max_loan_months', '60'],
+  ['min_monthly_saving', '100'],
+  ['regular_saving_window_days', '5'],
+  ['dividend_tax_rate', '10'],
+  ['max_dividend_period_days', '366'],
   ['max_warnings_before_dismissal', '3'],
   ['enable_regular_saving', '1'],
   ['enable_non_regular_saving', '1'],
-  ['enable_loan_applications', '1'],
-  ['enable_short_term_loan', '1'],
-  ['enable_long_term_loan', '1'],
-  ['enable_emergency_loan', '1'],
-  ['regular_saving_interest_rate', '7'],
-  ['non_regular_saving_interest_rate', '5'],
-  ['loan_service_charge_rate', '2'],
+  ['enable_interest_15_loan', '1'],
+  ['enable_interest_free_loan', '1'],
 ].map(([setting_key, setting_value]) => ({ setting_key, setting_value }));
 
 function createInitialStore() {
@@ -59,16 +67,18 @@ function createInitialStore() {
     loans: [],
     transactions: [],
     transactionRequests: [],
+    withdrawalRequests: [],
     warnings: [],
     applications: [],
     payrollBatches: [],
     ledger: [],
+    vouchers: [],
     findings: [],
     dividends: [],
     auditLogs: [],
     backups: [],
     monthlyWindows: [{ budget_year: year, month_name: month, status: 'open' }],
-    nextIds: { member: 5, loan: 1, transaction: 1, transactionRequest: 1, warning: 1, application: 1, ledger: 1, finding: 1, dividend: 1 },
+    nextIds: { member: 5, loan: 1, transaction: 1, transactionRequest: 1, withdrawalRequest: 1, warning: 1, application: 1, ledger: 1, voucher: 1, finding: 1, dividend: 1 },
   };
 }
 
@@ -87,10 +97,19 @@ function loadStore() {
   try {
     const store = JSON.parse(raw);
     if (store?.version === 1 && Array.isArray(store.members) && Array.isArray(store.transactions)) {
+      store.settings = Array.isArray(store.settings) ? store.settings : [];
+      const currentSettings = new Map(store.settings.map((setting) => [setting.setting_key, setting]));
+      for (const setting of defaultSettings) {
+        if (!currentSettings.has(setting.setting_key)) store.settings.push(clone(setting));
+      }
       store.monthlyWindows = Array.isArray(store.monthlyWindows) ? store.monthlyWindows.filter(Boolean) : [];
       store.transactionRequests = Array.isArray(store.transactionRequests) ? store.transactionRequests.filter(Boolean) : [];
+      store.withdrawalRequests = Array.isArray(store.withdrawalRequests) ? store.withdrawalRequests.filter(Boolean) : [];
       store.nextIds = store.nextIds || {};
       store.nextIds.transactionRequest = store.nextIds.transactionRequest || 1;
+      store.nextIds.withdrawalRequest = store.nextIds.withdrawalRequest || 1;
+      store.vouchers = Array.isArray(store.vouchers) ? store.vouchers : [];
+      store.nextIds.voucher = store.nextIds.voucher || 1;
       return store;
     }
   } catch (error) {
@@ -153,8 +172,12 @@ function requireMemberAccess(store, memberId) {
   return member;
 }
 
-function settingValue(store, key, fallback = '') {
-  return store.settings.find((setting) => setting.setting_key === key)?.setting_value ?? fallback;
+function settingValue(store, key) {
+  const setting = store.settings.find((candidate) => candidate.setting_key === key);
+  if (!setting || String(setting.setting_value).trim() === '') {
+    throw createError(503, `System setting "${key}" is not configured.`);
+  }
+  return String(setting.setting_value);
 }
 
 function nextId(store, key) {
@@ -221,14 +244,48 @@ function appendPassbookEntry(store, member, body, amount, accountType, note) {
     payment_method: body.payment_method || 'offline_demo',
     recorded_by: currentUser(store)?.id || null,
     recorded_by_name: currentUser(store)?.full_name || 'Offline Demo',
-    remarks: note || body.remarks || 'Saved locally in offline demo',
-    note: note || body.remarks || 'Saved locally in offline demo',
+    remarks: note || body.remarks || '',
+    note: note || body.remarks || '',
   };
   store.transactions.unshift(transaction);
   return transaction;
 }
 
-function postTransaction(store, body, { staff = false } = {}) {
+const voucherCategoriesByAccount = {
+  share: 'ዕጣ',
+  regular_saving: 'መደበኛ ቁጠባ',
+  non_regular_saving: 'መደበኛ ያልሆነ ቁጠባ',
+};
+
+function issueOfflineVoucher(store, data) {
+  store.vouchers = Array.isArray(store.vouchers) ? store.vouchers : [];
+  const voucherType = data.voucher_type || (data.tx_type === 'withdrawal' ? 'payment' : 'receipt');
+  const lastVoucher = store.vouchers
+    .filter((voucher) => voucher.voucher_type === voucherType)
+    .reduce((latest, voucher) => Math.max(latest, Number(voucher.voucher_no)), 0);
+  const documentedLastNumber = voucherType === 'receipt' ? 442 : 384;
+  const voucherNo = String(Math.max(lastVoucher, documentedLastNumber) + 1).padStart(4, '0');
+  const voucher = {
+    id: nextId(store, 'voucher'),
+    voucher_no: voucherNo,
+    voucher_type: voucherType,
+    category: data.category || voucherCategoriesByAccount[data.account_type],
+    passbook_transaction_id: data.transaction?.id || null,
+    ledger_entry_id: data.ledger_entry_id || null,
+    member_id: data.member.id,
+    member_name: data.member.full_name,
+    member_code: data.member.member_code,
+    amount: Number(data.amount),
+    description: data.description || '',
+    bank_reference: data.bank_reference || '',
+    issued_by_name: currentUser(store)?.full_name || 'Offline Demo',
+    issued_at: now(),
+  };
+  store.vouchers.unshift(voucher);
+  return voucher;
+}
+
+function postTransaction(store, body) {
   const member = requireMemberAccess(store, body.member_id);
   if (member.status !== 'active') throw createError(400, 'Transactions are only available for active members.');
   const accountType = normalizeAccountType(body.account_type);
@@ -240,10 +297,13 @@ function postTransaction(store, body, { staff = false } = {}) {
   if (accountType === 'share' && type === 'withdrawal') {
     throw createError(400, 'Share capital cannot be withdrawn through this form.');
   }
-  if (accountType === 'regular_saving' && settingValue(store, 'enable_regular_saving', '1') !== '1') {
+  if (accountType === 'regular_saving' && type === 'withdrawal') {
+    throw createError(403, 'Regular savings withdrawals require Chairperson approval and Accountant disbursement.');
+  }
+  if (accountType === 'regular_saving' && settingValue(store, 'enable_regular_saving') !== '1') {
     throw createError(400, 'Regular savings are currently disabled.');
   }
-  if (accountType === 'non_regular_saving' && settingValue(store, 'enable_non_regular_saving', '1') !== '1') {
+  if (accountType === 'non_regular_saving' && settingValue(store, 'enable_non_regular_saving') !== '1') {
     throw createError(400, 'Non-Regular savings are currently disabled.');
   }
   if (accountType !== 'share' && Number(member.share_count || 0) < 1) {
@@ -255,26 +315,35 @@ function postTransaction(store, body, { staff = false } = {}) {
 
   const quantity = Number(body.share_qty || 0);
   const amount = accountType === 'share'
-    ? Number((quantity * Number(body.unit_share_price || settingValue(store, 'share_unit_price', '100'))).toFixed(2))
+    ? Number((quantity * Number(body.unit_share_price || settingValue(store, 'share_unit_price'))).toFixed(2))
     : Number(body.amount);
   if (!Number.isFinite(amount) || amount <= 0) throw createError(400, 'Enter an amount greater than zero.');
   if (accountType === 'share' && (!Number.isInteger(quantity) || quantity < 1)) {
     throw createError(400, 'Enter a whole number of shares greater than zero.');
+  }
+  if (type === 'withdrawal' && ['regular_saving', 'non_regular_saving'].includes(accountType)) {
+    const totalSavings =
+      Number(member.regular_saving_balance || 0) +
+      Number(member.non_regular_saving_balance || 0);
+    const withdrawalThreshold = Number(settingValue(store, 'withdrawal_saving_limit_threshold'));
+    if (!Number.isFinite(withdrawalThreshold) || withdrawalThreshold < 0) {
+      throw createError(503, 'Withdrawal saving limit threshold is not configured.');
+    }
+    if (totalSavings < withdrawalThreshold) {
+      throw createError(
+        400,
+        `Combined savings must be at least ${withdrawalThreshold.toLocaleString()} ETB before a withdrawal.`
+      );
+    }
   }
   const normalizedBody = {
     ...body,
     tx_type: type,
     account_type: accountType,
     share_qty: quantity,
-    unit_share_price: Number(body.unit_share_price || settingValue(store, 'share_unit_price', '100')),
+    unit_share_price: Number(body.unit_share_price || settingValue(store, 'share_unit_price')),
   };
-  const entryNote = body.remarks || (
-    staff
-      ? 'Offline demo transaction'
-      : type === 'deposit'
-        ? 'Bank Payroll Deduction'
-        : 'Offline demo withdrawal'
-  );
+  const entryNote = typeof body.remarks === 'string' ? body.remarks.trim() : '';
   let transactions;
   if (type === 'withdrawal' && ['regular_saving', 'non_regular_saving'].includes(accountType)) {
     const otherAccountType = accountType === 'regular_saving' ? 'non_regular_saving' : 'regular_saving';
@@ -287,7 +356,7 @@ function postTransaction(store, body, { staff = false } = {}) {
     const selectedDebit = Math.min(amount, selectedBalance);
     const otherDebit = Number((amount - selectedDebit).toFixed(2));
     if (otherDebit > 0 && otherAccountType === 'regular_saving') {
-      if (settingValue(store, 'enable_regular_saving', '1') !== '1' || !isMonthlyWindowOpen(store, body)) {
+      if (settingValue(store, 'enable_regular_saving') !== '1' || !isMonthlyWindowOpen(store, body)) {
         throw createError(400, 'Regular savings are disabled or the selected monthly window is closed.');
       }
     }
@@ -326,6 +395,19 @@ function postTransaction(store, body, { staff = false } = {}) {
       entryNote
     )];
   }
+  if (['deposit', 'withdrawal'].includes(type)) {
+    for (const transaction of transactions) {
+      issueOfflineVoucher(store, {
+        member,
+        transaction,
+        account_type: transaction.account_type,
+        tx_type: type,
+        amount: transaction.amount,
+        description: transaction.remarks,
+        bank_reference: transaction.reference_no,
+      });
+    }
+  }
   addAuditLog(store, `savings_${type}`, `${member.member_code}: ${amount} ETB (${accountType})`);
   saveStore(store);
   return { ...transactions[0], amount, transactions };
@@ -352,8 +434,8 @@ function createPendingTransactionRequest(store, body) {
     throw createError(400, 'Purchase at least one share before making savings transactions.');
   }
   if (
-    (accountType === 'regular_saving' && settingValue(store, 'enable_regular_saving', '1') !== '1') ||
-    (accountType === 'non_regular_saving' && settingValue(store, 'enable_non_regular_saving', '1') !== '1')
+    (accountType === 'regular_saving' && settingValue(store, 'enable_regular_saving') !== '1') ||
+    (accountType === 'non_regular_saving' && settingValue(store, 'enable_non_regular_saving') !== '1')
   ) {
     throw createError(400, 'This savings type is currently disabled.');
   }
@@ -362,7 +444,7 @@ function createPendingTransactionRequest(store, body) {
   }
 
   const quantity = Number(body.share_qty || 0);
-  const unitSharePrice = Number(settingValue(store, 'share_unit_price', '100'));
+  const unitSharePrice = Number(settingValue(store, 'share_unit_price'));
   const amount = accountType === 'share'
     ? Number((quantity * unitSharePrice).toFixed(2))
     : Number(body.amount);
@@ -373,6 +455,16 @@ function createPendingTransactionRequest(store, body) {
   if (type === 'withdrawal') {
     const totalSavings = Number(member.regular_saving_balance || 0) + Number(member.non_regular_saving_balance || 0);
     if (amount > totalSavings) throw createError(400, 'Insufficient combined savings balance for withdrawal.');
+    const withdrawalThreshold = Number(settingValue(store, 'withdrawal_saving_limit_threshold'));
+    if (!Number.isFinite(withdrawalThreshold) || withdrawalThreshold < 0) {
+      throw createError(503, 'Withdrawal saving limit threshold is not configured.');
+    }
+    if (totalSavings < withdrawalThreshold) {
+      throw createError(
+        400,
+        `Combined savings must be at least ${withdrawalThreshold.toLocaleString()} ETB before a withdrawal.`
+      );
+    }
     if (
       accountType === 'non_regular_saving' &&
       amount > Number(member.non_regular_saving_balance || 0) &&
@@ -424,6 +516,9 @@ function reviewPendingTransaction(store, requestId, data) {
   if (!request) throw createError(409, 'This member transaction request is no longer pending.');
 
   if (data.decision === 'reject') {
+    if (request.request_type === 'saving_plan' && user.role !== 'chairperson') {
+      throw createError(403, 'Regular saving plan changes require Chairperson approval.');
+    }
     request.status = 'rejected';
     request.rejection_reason = String(data.rejection_reason || '').trim();
     request.reviewed_by = user.id;
@@ -437,52 +532,50 @@ function reviewPendingTransaction(store, requestId, data) {
   if (!member || member.status !== 'active') throw createError(400, 'Only active members can receive approved transactions.');
 
   if (request.request_type === 'saving_plan') {
+    if (user.role !== 'chairperson') {
+      throw createError(403, 'Regular saving plan changes require Chairperson approval.');
+    }
     const accountType = normalizeAccountType(request.account_type);
     const amount = Number(request.monthly_regular_saving ?? request.amount);
     if (!['regular_saving', 'non_regular_saving'].includes(accountType)) {
       throw createError(400, 'Invalid saving type in request.');
     }
-    if (!Number.isFinite(amount) || amount < 100) throw createError(400, 'Monthly saving plan must be at least 100 ETB.');
-    if (Number(member.share_count || 0) < 1 || Number(member.share_balance || 0) <= 0) {
+    const minimumMonthlySaving = Number(settingValue(store, 'min_monthly_saving'));
+    if (
+      !Number.isFinite(amount) ||
+      amount < 0 ||
+      (amount > 0 && amount < minimumMonthlySaving)
+    ) {
+      throw createError(400, `Monthly saving plan must be 0 or at least ${minimumMonthlySaving} ETB.`);
+    }
+    if (amount > 0 && (Number(member.share_count || 0) < 1 || Number(member.share_balance || 0) <= 0)) {
       throw createError(400, 'Member must purchase at least one share before starting a saving plan.');
     }
     if (
-      (accountType === 'regular_saving' && settingValue(store, 'enable_regular_saving', '1') !== '1') ||
-      (accountType === 'non_regular_saving' && settingValue(store, 'enable_non_regular_saving', '1') !== '1')
+      (accountType === 'regular_saving' && settingValue(store, 'enable_regular_saving') !== '1') ||
+      (accountType === 'non_regular_saving' && settingValue(store, 'enable_non_regular_saving') !== '1')
     ) {
       throw createError(400, 'This savings type is disabled in system settings.');
     }
-    if (accountType === 'regular_saving' && !isMonthlyWindowOpen(store, request)) {
-      throw createError(400, 'The requested regular saving window is closed.');
-    }
-
     member.monthly_regular_saving = amount;
     member.monthly_saving_type = accountType;
     member.interest_preference = request.interest_preference || 'conventional';
-    appendPassbookEntry(
-      store,
-      member,
-      { ...request, tx_type: 'deposit', account_type: accountType, payment_method: 'bank_transfer' },
-      amount,
-      accountType,
-      'Bank Payroll Deduction'
-    );
     request.status = 'approved';
     request.reviewed_by = user.id;
     request.reviewed_at = now();
-    addAuditLog(store, 'saving_plan_approved', `Approved monthly saving plan request #${request.id}: ${amount} ETB`);
+    addAuditLog(store, 'saving_plan_approved', `Approved monthly payroll deduction change #${request.id}: ${amount} ETB`);
     saveStore(store);
     return {
       status: 'approved',
       request_id: request.id,
-      message: `Monthly saving plan approved and ${amount} ETB Bank Payroll Deduction posted.`,
+      message: `Monthly payroll deduction approved at ${amount} ETB. The new amount will apply to future payroll deductions.`,
     };
   }
 
   postTransaction(store, {
     ...request,
     remarks: request.tx_type === 'deposit' ? 'Bank Payroll Deduction' : request.remarks,
-  }, { staff: true });
+  });
   request.status = 'approved';
   request.reviewed_by = user.id;
   request.reviewed_at = now();
@@ -504,25 +597,8 @@ function makePassbook(store, memberId) {
       non_regular_saving: nonRegular,
       share_capital: shares,
     },
-    transactions: clone([
-      ...store.transactions.filter((transaction) => transaction.member_id === member.id),
-      ...store.transactionRequests
-        .filter((request) => request.member_id === member.id && ['pending', 'rejected'].includes(request.status))
-        .map((request) => ({
-          ...request,
-          id: `request-${request.id}`,
-          tx_date: request.created_at,
-          approval_status: request.status,
-          approval_status_label: request.status === 'pending'
-            ? 'Pending Accountant / Bank Verification'
-            : 'Rejected',
-          remarks: request.status === 'rejected'
-            ? request.rejection_reason || request.remarks
-            : request.remarks,
-        })),
-    ].sort((left, right) => String(right.tx_date || right.transaction_date || '').localeCompare(
-      String(left.tx_date || left.transaction_date || '')
-    ))),
+    source: 'offline-demo',
+    transactions: [],
     saving_window: store.monthlyWindows.find((window) => window?.status === 'open') || null,
   };
 }
@@ -600,7 +676,7 @@ function financeSummary(store) {
     total_savings: summary.members.total_regular_saving + summary.members.total_non_regular_saving,
     total_share_capital: summary.members.total_share_capital,
     total_share_count: store.members.reduce((sum, member) => sum + Number(member.share_count || 0), 0),
-    share_unit_price: Number(settingValue(store, 'share_unit_price', '100')),
+    share_unit_price: Number(settingValue(store, 'share_unit_price')),
     outstanding_loan_balance: activeLoans.reduce((sum, loan) => sum + Number(loan.remaining_balance || 0), 0),
     total_loan_disbursed: activeLoans.reduce((sum, loan) => sum + Number(loan.approved_amount || 0), 0),
     total_loan_repaid: store.loans.reduce((sum, loan) =>
@@ -648,7 +724,10 @@ function getRequestData(method, requestUrl, data, config) {
     if (path === '/reports/summary') return makeResponse(reportSummary(store));
     if (path === '/members') return makeResponse(membersSummary(store));
     if (path === '/members/registration-fee') {
-      return makeResponse({ registration_fee: Number(settingValue(store, 'registration_fee', '100')) });
+      return makeResponse({
+        registration_fee: Number(settingValue(store, 'registration_fee')),
+        min_monthly_salary: Number(settingValue(store, 'min_monthly_salary')),
+      });
     }
     if (path === '/members/application-status') {
       const query = String(params.q || '').trim().toLowerCase();
@@ -665,8 +744,36 @@ function getRequestData(method, requestUrl, data, config) {
         throw createError(403, 'Only accountants and chairpersons can review member requests.');
       }
       return makeResponse(clone(store.transactionRequests
-        .filter((request) => request.status === 'pending')
+        .filter((request) => request.status === 'pending' &&
+          (user.role === 'chairperson' || request.request_type !== 'saving_plan'))
+        .map((request) => ({
+          ...request,
+          current_monthly_regular_saving: store.members.find((member) => member.id === request.member_id)?.monthly_regular_saving,
+        }))
         .sort((left, right) => String(left.created_at).localeCompare(String(right.created_at)))));
+    }
+    if (path === '/savings/withdrawal-requests') {
+      if (!['member', 'chairperson', 'accountant'].includes(user?.role)) {
+        throw createError(403, 'You are not authorized to view withdrawal requests.');
+      }
+      let requests = store.withdrawalRequests.map((request) => {
+        const member = store.members.find((candidate) => candidate.id === request.member_id);
+        return {
+          ...request,
+          member_name: member?.full_name,
+          member_code: member?.member_code,
+          regular_saving_balance: Number(member?.regular_saving_balance || 0),
+        };
+      });
+      if (user.role === 'member') {
+        const member = memberForUser(store, user);
+        requests = requests.filter((request) => request.member_id === member?.id);
+      } else if (user.role === 'accountant') {
+        requests = requests.filter((request) => request.status === 'Approved' && !request.disbursed_at);
+      }
+      return makeResponse(clone(requests.sort((left, right) =>
+        String(right.created_at).localeCompare(String(left.created_at))
+      )));
     }
     if (path === '/payroll/pending-approval-batches') {
       return makeResponse(store.payrollBatches.filter((batch) => batch.status === 'pending'));
@@ -690,6 +797,12 @@ function getRequestData(method, requestUrl, data, config) {
     }
     if (path === '/audit-findings') return makeResponse(clone(store.findings));
     if (path === '/dividends') return makeResponse(clone(store.dividends));
+    if (path === '/savings/vouchers') {
+      if (!['accountant', 'chairperson', 'auditor'].includes(user?.role)) {
+        throw createError(403, 'Only accounting staff, chairpersons, and auditors can view vouchers.');
+      }
+      return makeResponse(clone(store.vouchers));
+    }
     if (path === '/accountant/daily-transactions') {
       const date = String(params.date || now().slice(0, 10));
       const passbookRows = store.transactions
@@ -848,6 +961,12 @@ function getRequestData(method, requestUrl, data, config) {
         ...data,
         tx_type: path.endsWith('/withdrawal') ? 'withdrawal' : data?.tx_type || 'deposit',
       };
+      if (
+        transactionData.tx_type === 'withdrawal' &&
+        normalizeAccountType(transactionData.account_type) === 'regular_saving'
+      ) {
+        throw createError(403, 'Regular savings withdrawals must use the formal Chairperson approval workflow.');
+      }
       if (path !== '/savings/transaction' || user?.role === 'member') {
         const request = createPendingTransactionRequest(store, transactionData);
         return makeResponse({
@@ -858,19 +977,171 @@ function getRequestData(method, requestUrl, data, config) {
           message: 'Transaction submitted for accountant / bank verification. Your balances will update after approval.',
         }, 202);
       }
-      const transaction = postTransaction(store, transactionData, { staff: path === '/savings/transaction' });
+      const transaction = postTransaction(store, transactionData);
       return makeResponse({
         message: 'Transaction saved to this browser’s offline demo passbook.',
         transaction,
         status: 'approved',
       }, 201);
     }
+    if (path === '/savings/withdrawal-requests') {
+      if (user?.role !== 'member') throw createError(403, 'Only members may submit withdrawal requests.');
+      const member = memberForUser(store, user);
+      if (!member || member.status !== 'active') {
+        throw createError(403, 'Only active members may request a savings withdrawal.');
+      }
+      if (settingValue(store, 'enable_regular_saving') !== '1') {
+        throw createError(400, 'Regular saving is disabled in system settings.');
+      }
+      const amount = Number(data?.amount);
+      const reason = typeof data?.reason === 'string' ? data.reason.trim() : '';
+      const requestedDate = typeof data?.requested_date === 'string' ? data.requested_date.trim() : '';
+      if (!Number.isFinite(amount) || amount <= 0) throw createError(400, 'Withdrawal amount must be greater than zero.');
+      if (!reason || reason.length > 1000) throw createError(400, 'A reason of 1 to 1000 characters is required.');
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ||
+        Number.isNaN(Date.parse(`${requestedDate}T00:00:00Z`)) ||
+        new Date(`${requestedDate}T00:00:00Z`).toISOString().slice(0, 10) !== requestedDate
+      ) {
+        throw createError(400, 'A valid request date in YYYY-MM-DD format is required.');
+      }
+      const committed = store.withdrawalRequests
+        .filter((request) => request.member_id === member.id &&
+          (request.status === 'Pending' || (request.status === 'Approved' && !request.disbursed_at)))
+        .reduce((sum, request) => sum + Number(request.amount || 0), 0);
+      const available = Number((Number(member.regular_saving_balance || 0) - committed).toFixed(2));
+      const roundedAmount = Number(amount.toFixed(2));
+      if (roundedAmount > available) {
+        throw createError(400, `Requested amount exceeds available regular savings (${Math.max(0, available).toLocaleString()} ETB).`);
+      }
+      const threshold = Number(settingValue(store, 'withdrawal_saving_limit_threshold'));
+      const remainingSavings = Number((
+        Number(member.regular_saving_balance || 0) +
+        Number(member.non_regular_saving_balance || 0) -
+        committed -
+        roundedAmount
+      ).toFixed(2));
+      const request = {
+        id: nextId(store, 'withdrawalRequest'),
+        member_id: member.id,
+        amount: roundedAmount,
+        reason,
+        requested_date: requestedDate,
+        status: 'Pending',
+        threshold_exception: remainingSavings < threshold ? 1 : 0,
+        created_at: now(),
+      };
+      store.withdrawalRequests.unshift(request);
+      addAuditLog(store, 'SAVING_WITHDRAWAL_REQUESTED', `Member ${member.id} requested ${roundedAmount} ETB from regular savings.`);
+      saveStore(store);
+      return makeResponse({
+        request_id: request.id,
+        status: request.status,
+        threshold_exception: Boolean(request.threshold_exception),
+        message: 'Withdrawal request submitted for Chairperson review.',
+      }, 201);
+    }
+    const withdrawalReviewMatch = path.match(/^\/savings\/withdrawal-requests\/(\d+)\/review$/);
+    if (withdrawalReviewMatch) {
+      if (user?.role !== 'chairperson') throw createError(403, 'Only the Chairperson may review withdrawal requests.');
+      const request = store.withdrawalRequests.find((item) =>
+        item.id === Number(withdrawalReviewMatch[1]) && item.status === 'Pending'
+      );
+      if (!request) throw createError(409, 'This withdrawal request is no longer pending.');
+      const decision = data?.decision;
+      if (!['approve', 'reject'].includes(decision)) throw createError(400, 'Decision must be approve or reject.');
+      const reviewNote = typeof data?.review_note === 'string' ? data.review_note.trim() : '';
+      const rejectionReason = typeof data?.rejection_reason === 'string'
+        ? data.rejection_reason.trim()
+        : decision === 'reject' ? reviewNote : '';
+      if (decision === 'reject' && !rejectionReason) {
+        throw createError(400, 'A reason is required when rejecting a withdrawal request.');
+      }
+      if (decision === 'approve' && request.threshold_exception && !reviewNote) {
+        throw createError(400, 'A Chairperson review note is required to approve a threshold exception.');
+      }
+      const member = store.members.find((candidate) => candidate.id === request.member_id);
+      if (decision === 'approve') {
+        const committed = store.withdrawalRequests
+          .filter((item) => item.member_id === request.member_id && item.id !== request.id &&
+            item.status === 'Approved' && !item.disbursed_at)
+          .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+        const threshold = Number(settingValue(store, 'withdrawal_saving_limit_threshold'));
+        const thresholdException = Number(member?.regular_saving_balance || 0) +
+          Number(member?.non_regular_saving_balance || 0) - committed - Number(request.amount) < threshold;
+        request.threshold_exception = thresholdException ? 1 : 0;
+        if (thresholdException && !reviewNote) {
+          throw createError(400, 'A Chairperson review note is required to approve a threshold exception.');
+        }
+        if (!member || member.status !== 'active' || Number(request.amount) > Number(member.regular_saving_balance || 0) - committed) {
+          throw createError(409, 'Insufficient uncommitted regular savings to approve this request.');
+        }
+      }
+      request.status = decision === 'approve' ? 'Approved' : 'Rejected';
+      request.review_note = decision === 'approve' ? reviewNote || null : null;
+      request.rejection_reason = decision === 'reject' ? rejectionReason : null;
+      request.reviewed_at = now();
+      request.reviewed_by_name = user.full_name;
+      addAuditLog(store, `SAVING_WITHDRAWAL_${request.status.toUpperCase()}`, `Withdrawal request #${request.id} ${request.status.toLowerCase()}.`);
+      saveStore(store);
+      return makeResponse({
+        request_id: request.id,
+        status: request.status,
+        message: decision === 'approve'
+          ? 'Request approved and queued for Accountant disbursement.'
+          : 'Request rejected.',
+      });
+    }
+    const withdrawalDisbursementMatch = path.match(/^\/savings\/withdrawal-requests\/(\d+)\/disburse$/);
+    if (withdrawalDisbursementMatch) {
+      if (user?.role !== 'accountant') throw createError(403, 'Only the Accountant may disburse approved requests.');
+      const request = store.withdrawalRequests.find((item) =>
+        item.id === Number(withdrawalDisbursementMatch[1]) &&
+        item.status === 'Approved' && !item.disbursed_at
+      );
+      if (!request) throw createError(409, 'Only an approved, undistributed request can be paid.');
+      const member = store.members.find((candidate) => candidate.id === request.member_id);
+      if (!member || Number(request.amount) > Number(member.regular_saving_balance || 0)) {
+        throw createError(409, 'Insufficient regular savings balance to disburse this request.');
+      }
+      const transaction = appendPassbookEntry(
+        store,
+        member,
+        { tx_type: 'withdrawal', account_type: 'regular_saving', remarks: `Chairperson-approved withdrawal request #${request.id}` },
+        Number(request.amount),
+        'regular_saving',
+        `Chairperson-approved withdrawal request #${request.id}: ${request.reason}`
+      );
+      const voucher = issueOfflineVoucher(store, {
+        voucher_type: 'payment',
+        tx_type: 'withdrawal',
+        category: 'መደበኛ ቁጠባ',
+        member,
+        transaction,
+        amount: request.amount,
+        description: `Regular savings withdrawal for ${member.full_name} (${member.member_code}); request #${request.id}`,
+        bank_reference: `WR-${String(request.id).padStart(6, '0')}`,
+      });
+      request.disbursed_at = now();
+      request.disbursed_by_name = user.full_name;
+      request.voucher_id = voucher.id;
+      request.voucher_no = voucher.voucher_no;
+      addAuditLog(store, 'SAVING_WITHDRAWAL_DISBURSED', `Disbursed ${request.amount} ETB using Payment Voucher ${voucher.voucher_no}.`);
+      saveStore(store);
+      return makeResponse({
+        message: 'Withdrawal disbursed and Payment Voucher generated.',
+        request_id: request.id,
+        amount: request.amount,
+        balance_after: member.regular_saving_balance,
+        voucher,
+      }, 201);
+    }
     if (path === '/savings/run-monthly-interest') {
-      const rate = Number(settingValue(store, 'regular_saving_interest_rate', '0')) / 100;
+      const rate = Number(settingValue(store, 'saving_interest_rate')) / 100;
       let totalInterest = 0;
       let membersCredited = 0;
       for (const member of store.members.filter((candidate) => candidate.status === 'active')) {
-        const interest = Number((Number(member.regular_saving_balance || 0) * rate / 12).toFixed(2));
+        const interest = Number((Number(member.regular_saving_balance || 0) * rate * 30 / 360).toFixed(2));
         if (interest > 0) {
           appendPassbookEntry(store, member, { tx_type: 'interest', account_type: 'regular_saving', remarks: `Interest - ${data.payroll_period}` }, interest, 'regular_saving', `Interest - ${data.payroll_period}`);
           totalInterest += interest;
@@ -883,8 +1154,49 @@ function getRequestData(method, requestUrl, data, config) {
     if (path === '/loans/apply') {
       const member = memberForUser(store, user);
       if (!member) throw createError(403, 'Only members can submit a loan application.');
+      const minMonths = Number(settingValue(store, 'min_membership_months_for_loan'));
+      const minTerm = Number(settingValue(store, 'min_loan_months'));
+      const maxTerm = Number(settingValue(store, 'max_loan_months'));
+      const multiplier = Number(settingValue(store, 'loan_multiplier'));
+      const maxCap = Number(settingValue(store, 'max_loan_cap'));
+      const annualRate = Number(settingValue(store, 'loan_interest_rate'));
+      const serviceCharge = Number(settingValue(store, 'interest_free_service_charge'));
+      const joinedAt = new Date(member.joined_at);
+      const today = new Date();
+      const monthsSinceJoin = !Number.isNaN(joinedAt.getTime())
+        ? (today.getUTCFullYear() - joinedAt.getUTCFullYear()) * 12 +
+          today.getUTCMonth() - joinedAt.getUTCMonth() -
+          (today.getUTCDate() < joinedAt.getUTCDate() ? 1 : 0)
+        : -1;
+      if (monthsSinceJoin < minMonths) {
+        throw createError(400, `Member must save for at least ${minMonths} months before borrowing.`);
+      }
+      const termMonths = Number(data.term_months);
+      if (!Number.isInteger(termMonths) || termMonths < minTerm || termMonths > maxTerm) {
+        throw createError(400, `Loan term must be between ${minTerm} and ${maxTerm} months.`);
+      }
+      const ownCapital = Number(member.regular_saving_balance || 0) + Number(member.share_balance || 0);
+      const requestedAmount = Number(data.requested_amount);
+      const maxEligible = Math.min(ownCapital * multiplier, maxCap);
+      if (!Number.isFinite(requestedAmount) || requestedAmount <= 0 || requestedAmount > maxEligible) {
+        throw createError(400, `Requested amount exceeds maximum eligible limit of ${maxEligible.toLocaleString()} ETB.`);
+      }
+      const loanType = data.loan_type === 'interest_free_service_10'
+        ? 'interest_free_service_10'
+        : 'interest_15';
+      const typeSetting = loanType === 'interest_15'
+        ? 'enable_interest_15_loan'
+        : 'enable_interest_free_loan';
+      if (settingValue(store, typeSetting) !== '1') {
+        throw createError(400, 'This loan type is disabled in system settings.');
+      }
       const loan = {
         ...data,
+        loan_type: loanType,
+        annual_interest_rate: loanType === 'interest_15' ? annualRate : 0,
+        service_charge_rate: loanType === 'interest_free_service_10' ? serviceCharge : 0,
+        term_months: termMonths,
+        max_eligible_amount: maxEligible,
         id: nextId(store, 'loan'),
         member_id: member.id,
         member_name: member.full_name,
@@ -905,6 +1217,54 @@ function getRequestData(method, requestUrl, data, config) {
       saveStore(store);
       return makeResponse(entry, 201);
     }
+    if (path === '/savings/vouchers') {
+      if (user?.role !== 'accountant') {
+        throw createError(403, 'Only the accountant can generate official vouchers.');
+      }
+      const categories = [
+        'ዕጣ',
+        'መደበኛ ቁጠባ',
+        'መደበኛ ያልሆነ ቁጠባ',
+        'ተንቀሳቃሽ ቁጠባ',
+        'የጊዜ ገደብ ቁጠባ',
+        'ብድር ዋና',
+        'የብድር ወለድ',
+        'መመዝገቢያ',
+        'የብድር መድህን',
+        'ቅጣት',
+      ];
+      const member = store.members.find((candidate) => candidate.id === Number(data?.member_id));
+      const amount = Number(data?.amount);
+      if (!['receipt', 'payment'].includes(data?.voucher_type)) {
+        throw createError(400, 'Voucher type must be receipt or payment.');
+      }
+      if (!categories.includes(data?.category)) throw createError(400, 'Select a valid MAU SACCO voucher category.');
+      if (!member) throw createError(404, 'Member was not found in the local demo data.');
+      if (!Number.isFinite(amount) || amount <= 0) throw createError(400, 'Voucher amount must be greater than zero.');
+      const roundedAmount = Number(amount.toFixed(2));
+      const ledgerEntry = {
+        id: nextId(store, 'ledger'),
+        entry_type: data.voucher_type === 'receipt' ? 'income' : 'expense',
+        category: data.category,
+        amount: roundedAmount,
+        description: data.description || `${data.voucher_type} voucher — ${data.category}`,
+        bank_reference: data.bank_reference || '',
+        member_id: member.id,
+        entry_date: now(),
+      };
+      store.ledger.unshift(ledgerEntry);
+      const voucher = issueOfflineVoucher(store, {
+        member,
+        voucher_type: data.voucher_type,
+        category: data.category,
+        ledger_entry_id: ledgerEntry.id,
+        amount: roundedAmount,
+        description: data.description,
+        bank_reference: data.bank_reference,
+      });
+      saveStore(store);
+      return makeResponse({ message: 'Official voucher issued and ledger entry recorded.', voucher }, 201);
+    }
     if (path === '/audit-findings') {
       const finding = { ...data, id: nextId(store, 'finding'), status: 'open', created_at: now() };
       store.findings.unshift(finding);
@@ -912,10 +1272,144 @@ function getRequestData(method, requestUrl, data, config) {
       return makeResponse(finding, 201);
     }
     if (path === '/dividends/distribute') {
-      const dividend = { ...data, id: nextId(store, 'dividend'), status: 'distributed', created_at: now() };
-      store.dividends.unshift(dividend);
+      const start = new Date(`${data?.period_start}T00:00:00.000Z`);
+      const end = new Date(`${data?.period_end}T00:00:00.000Z`);
+      const days = Math.round((end - start) / 86400000);
+      const poolCents = Math.round(Number(data?.total_profit_pool) * 100);
+      const maxDividendPeriodDays = Number(settingValue(store, 'max_dividend_period_days'));
+      const dividendTaxRate = Number(settingValue(store, 'dividend_tax_rate'));
+      if (
+        !data?.fiscal_year ||
+        Number.isNaN(start.getTime()) ||
+        Number.isNaN(end.getTime()) ||
+        start.toISOString().slice(0, 10) !== data.period_start ||
+        end.toISOString().slice(0, 10) !== data.period_end ||
+        days <= 0 ||
+        days > maxDividendPeriodDays ||
+        poolCents <= 0
+      ) {
+        throw createError(400, `Enter a fiscal year, a valid 1–${maxDividendPeriodDays} day period, and a positive profit pool.`);
+      }
+      if (store.dividends.some((dividend) => dividend.fiscal_year === data.fiscal_year)) {
+        throw createError(409, `Dividend for ${data.fiscal_year} has already been distributed.`);
+      }
+      const allocations = store.members
+        .filter((member) => member.status === 'active')
+        .map((member) => {
+          const events = store.transactions.filter((transaction) =>
+            transaction.member_id === member.id &&
+            transaction.account_type === 'share' &&
+            String(transaction.transaction_date || transaction.tx_date || '').slice(0, 10) >= data.period_start
+          );
+          const openingBalance = Number(member.share_balance || 0) - events.reduce(
+            (sum, transaction) => sum + (
+              transaction.tx_type === 'withdrawal'
+                ? -Number(transaction.amount)
+                : Number(transaction.amount)
+            ),
+            0
+          );
+          const dayChanges = new Map();
+          for (const transaction of events) {
+            const day = String(transaction.transaction_date || transaction.tx_date || '').slice(0, 10);
+            if (day >= data.period_end) continue;
+            const change = transaction.tx_type === 'withdrawal'
+              ? -Number(transaction.amount)
+              : Number(transaction.amount);
+            dayChanges.set(day, (dayChanges.get(day) || 0) + change);
+          }
+          let balance = openingBalance;
+          let shareDays = 0;
+          let daysHeld = 0;
+          for (const dayDate = new Date(start); dayDate < end; dayDate.setUTCDate(dayDate.getUTCDate() + 1)) {
+            const day = dayDate.toISOString().slice(0, 10);
+            balance += dayChanges.get(day) || 0;
+            if (balance > 0) {
+              shareDays += balance;
+              daysHeld += 1;
+            }
+          }
+          const shareCountChanges = events.filter((transaction) =>
+            String(transaction.transaction_date || transaction.tx_date || '').slice(0, 10) >= data.period_end
+          ).reduce(
+            (sum, transaction) => sum + (
+              transaction.tx_type === 'withdrawal'
+                ? -Number(transaction.share_qty || 0)
+                : Number(transaction.share_qty || 0)
+            ),
+            0
+          );
+          return {
+            member,
+            share_count: Math.max(0, Number(member.share_count || 0) - shareCountChanges),
+            share_amount: daysHeld > 0 ? shareDays / daysHeld : 0,
+            days_held: daysHeld,
+            member_eta: shareDays / 30,
+            cents: 0,
+            remainder: 0,
+          };
+        })
+        .filter((allocation) => allocation.member_eta > 0);
+      const totalEta = allocations.reduce((sum, allocation) => sum + allocation.member_eta, 0);
+      if (totalEta <= 0) throw createError(400, 'No eligible share balances were held during the dividend period.');
+      for (const allocation of allocations) {
+        const exactCents = poolCents * allocation.member_eta / totalEta;
+        allocation.cents = Math.floor(exactCents);
+        allocation.remainder = exactCents - allocation.cents;
+      }
+      const remainderOrder = [...allocations].sort(
+        (left, right) => right.remainder - left.remainder || left.member.id - right.member.id
+      );
+      const remainderCents = poolCents - allocations.reduce((sum, allocation) => sum + allocation.cents, 0);
+      for (let index = 0; index < remainderCents; index += 1) remainderOrder[index].cents += 1;
+
+      const dividendRows = allocations.map((allocation) => {
+        const grossCents = allocation.cents;
+        const taxCents = Math.round(grossCents * (dividendTaxRate / 100));
+        const netCents = grossCents - taxCents;
+        const netAmount = netCents / 100;
+        if (netAmount > 0) {
+          appendPassbookEntry(
+            store,
+            allocation.member,
+            { tx_type: 'dividend', account_type: 'regular_saving', payroll_period: data.fiscal_year },
+            netAmount,
+            'regular_saving',
+            `Annual dividend (${data.fiscal_year})`
+          );
+        }
+        return {
+          ...data,
+          id: nextId(store, 'dividend'),
+          member_id: allocation.member.id,
+          member_code: allocation.member.member_code,
+          full_name: allocation.member.full_name,
+          share_count: allocation.share_count,
+          share_amount: Number(allocation.share_amount.toFixed(2)),
+          days_held: allocation.days_held,
+          member_eta: Number(allocation.member_eta.toFixed(6)),
+          total_eta: Number(totalEta.toFixed(6)),
+          share_weight: Number(allocation.member_eta.toFixed(6)),
+          gross_dividend: grossCents / 100,
+          dividend_tax: taxCents / 100,
+          dividend_amount: netAmount,
+          total_profit_pool: poolCents / 100,
+          created_at: now(),
+        };
+      });
+      store.dividends.unshift(...dividendRows);
+      store.ledger.unshift({
+        id: nextId(store, 'ledger'),
+        entry_type: 'expense',
+        category: 'dividend_payout',
+        amount: poolCents / 100,
+        description: `Annual profit dividend distribution (${data.fiscal_year})`,
+        created_at: now(),
+      });
       saveStore(store);
-      return makeResponse({ message: 'Dividend distribution recorded locally.', dividend });
+      return makeResponse({
+        message: `Distributed ${(poolCents / 100).toLocaleString()} ETB gross dividend across ${allocations.length} members; ${dividendTaxRate}% tax withheld.`,
+      }, 201);
     }
     if (path === '/payroll/process') {
       const batch = {
@@ -1091,23 +1585,28 @@ function getRequestData(method, requestUrl, data, config) {
       if (!['regular_saving', 'non_regular_saving'].includes(accountType)) {
         throw createError(400, 'Invalid saving type.');
       }
-      if (!Number.isFinite(amount) || amount < 100) {
-        throw createError(400, 'Monthly saving plan must be at least 100 ETB.');
+      const minimumMonthlySaving = Number(settingValue(store, 'min_monthly_saving'));
+      if (
+        !Number.isFinite(amount) ||
+        amount < 0 ||
+        (amount > 0 && amount < minimumMonthlySaving)
+      ) {
+        throw createError(400, `Monthly saving plan must be 0 or at least ${minimumMonthlySaving} ETB.`);
       }
       if (
-        (accountType === 'regular_saving' && settingValue(store, 'enable_regular_saving', '1') !== '1') ||
-        (accountType === 'non_regular_saving' && settingValue(store, 'enable_non_regular_saving', '1') !== '1')
+        (accountType === 'regular_saving' && settingValue(store, 'enable_regular_saving') !== '1') ||
+        (accountType === 'non_regular_saving' && settingValue(store, 'enable_non_regular_saving') !== '1')
       ) {
         throw createError(400, 'This savings type is disabled in system settings.');
       }
-      if (accountType === 'regular_saving' && !isMonthlyWindowOpen(store, data)) {
+      if (requestUser?.role !== 'member' && accountType === 'regular_saving' && !isMonthlyWindowOpen(store, data)) {
         throw createError(400, 'The selected monthly savings window is closed.');
       }
       if (referenceNo.length > 200) {
         throw createError(400, 'Bank or payroll reference must be 200 characters or fewer.');
       }
       if (requestUser?.role === 'member') {
-        if (Number(member.share_count || 0) <= 0 || Number(member.share_balance || 0) <= 0) {
+        if (amount > 0 && (Number(member.share_count || 0) <= 0 || Number(member.share_balance || 0) <= 0)) {
           throw createError(400, 'Please purchase your initial share(s) first before starting savings.');
         }
         const request = {
@@ -1126,7 +1625,7 @@ function getRequestData(method, requestUrl, data, config) {
           month_name: data?.month_name || '',
           budget_year: Number(data?.budget_year || 0),
           reference_no: referenceNo,
-          remarks: 'Monthly saving plan contribution',
+          remarks: 'Regular saving payroll deduction change request',
           requested_by: requestUser.id,
           requested_by_name: requestUser.full_name,
           member_name: member.full_name,
@@ -1139,11 +1638,11 @@ function getRequestData(method, requestUrl, data, config) {
         saveStore(store);
         return makeResponse({
           status: 'pending',
-          status_label: 'Pending Accountant / Bank Verification',
+          status_label: 'Pending Chairperson Approval',
           request_id: request.id,
           amount,
           reference_no: referenceNo,
-          message: `Monthly ${accountType.replace(/_/g, ' ')} plan and ${amount} ETB contribution submitted for accountant / bank verification.`,
+          message: `Monthly ${accountType.replace(/_/g, ' ')} payroll deduction change to ${amount} ETB submitted for Chairperson approval.`,
         }, 202);
       }
       if (requestUser?.role !== 'accountant') {
@@ -1152,27 +1651,42 @@ function getRequestData(method, requestUrl, data, config) {
       member.monthly_regular_saving = amount;
       member.monthly_saving_type = accountType;
       member.interest_preference = data?.interest_preference || 'conventional';
-      appendPassbookEntry(
-        store,
-        member,
-        {
-          tx_type: 'deposit',
+      let voucher = null;
+      if (amount > 0) {
+        const transaction = appendPassbookEntry(
+          store,
+          member,
+          {
+            tx_type: 'deposit',
+            account_type: accountType,
+            payment_method: 'system',
+            reference_no: referenceNo,
+            payroll_period: accountType === 'regular_saving' ? `${data.month_name}/${data.budget_year}` : '',
+            remarks: 'Monthly saving plan contribution',
+          },
+          amount,
+          accountType,
+          'Monthly saving plan contribution'
+        );
+        voucher = issueOfflineVoucher(store, {
+          member,
+          transaction,
           account_type: accountType,
-          payment_method: 'system',
-          reference_no: referenceNo,
-          payroll_period: accountType === 'regular_saving' ? `${data.month_name}/${data.budget_year}` : '',
-          remarks: 'Monthly saving plan contribution',
-        },
-        amount,
-        accountType,
-        'Monthly saving plan contribution'
-      );
+          tx_type: 'deposit',
+          amount,
+          description: 'Monthly saving plan contribution',
+          bank_reference: referenceNo,
+        });
+      }
       saveStore(store);
       return makeResponse({
-        message: `Monthly saving plan updated and ${amount} ETB posted locally.`,
+        message: amount > 0
+          ? `Monthly saving plan updated and ${amount} ETB posted locally.`
+          : 'Monthly saving plan stopped; no deposit was recorded.',
         monthly_regular_saving: amount,
         monthly_saving_type: accountType,
         interest_preference: member.interest_preference,
+        vouchers: voucher ? [voucher] : [],
       });
     }
     const findingMatch = path.match(/^\/audit-findings\/(\d+)\/resolve$/);

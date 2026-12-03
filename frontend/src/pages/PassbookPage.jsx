@@ -3,6 +3,13 @@ import { BookOpen } from 'lucide-react';
 import api from '../api/client';
 import { useLanguage } from '../i18n/useLanguage';
 
+function formatTransactionDate(transaction) {
+  const value = transaction.tx_date || transaction.transaction_date || transaction.created_at;
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString();
+}
+
 export default function PassbookPage({ user, memberProfile, membersList, onNotify }) {
   const { t } = useLanguage();
   const isMember = user.role === 'member';
@@ -44,8 +51,11 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
   }, [activeMemberId, onNotify]);
 
   const activePassbook = passbook && String(passbook.member.id) === activeMemberId
+    && passbook.source === 'sqlite'
     ? passbook
     : null;
+  const offlineDemoPassbook = passbook?.source === 'offline-demo' &&
+    String(passbook.member.id) === activeMemberId;
   const passbookTransactions = Array.isArray(activePassbook?.transactions)
     ? activePassbook.transactions
     : [];
@@ -193,6 +203,12 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
           </label>
         )}
       </header>
+
+      {offlineDemoPassbook && (
+        <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          {t('Live SQLite passbook records are unavailable in offline demo mode. Offline transactions are not displayed.')}
+        </p>
+      )}
 
       {member && (
         <article className="passbook-booklet overflow-hidden rounded-sm border border-slate-300 border-l-4 shadow-lg">
@@ -371,7 +387,7 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
                   </tr>
                 </thead>
                 <tbody className="passbook-ledger-body divide-y divide-slate-200">
-              {activeMemberId && !activePassbook && loadErrorMemberId !== activeMemberId && (
+              {activeMemberId && !activePassbook && !offlineDemoPassbook && loadErrorMemberId !== activeMemberId && (
                 <tr>
                   <td colSpan={visibleColumnCount} className="px-4 py-6 text-center text-slate-500">{t('Loading passbook...')}</td>
                 </tr>
@@ -400,7 +416,7 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
               {visibleTransactions.map((transaction) => (
                 <tr key={transaction.id} className="passbook-ledger-row">
                   <td className="px-3 py-3 text-slate-600">
-                    {new Date(transaction.tx_date).toLocaleDateString()}
+                    {formatTransactionDate(transaction)}
                   </td>
                   <td className="px-3 py-3 capitalize">{transaction.account_type.replace('_', ' ')}</td>
                   <td className="px-3 py-3">

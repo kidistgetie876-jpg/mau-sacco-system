@@ -8,14 +8,26 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
   const { t } = useLanguage();
   const isMember = user.role === 'member';
   const canRunInterest = user.role === 'accountant';
-  const savingRate =
-    settings.find((s) => s.setting_key === 'saving_interest_rate')?.setting_value || '7';
+  const savingRate = settings.find((s) => s.setting_key === 'saving_interest_rate')?.setting_value ?? '';
+  const loanRate = settings.find((s) => s.setting_key === 'loan_interest_rate')?.setting_value ?? '';
+  const interestFreeRate =
+    settings.find((s) => s.setting_key === 'interest_free_service_charge')?.setting_value ?? '';
+  const minimumMonthlySavingValue =
+    settings.find((s) => s.setting_key === 'min_monthly_saving')?.setting_value;
+  const minimumMonthlySaving = minimumMonthlySavingValue == null || String(minimumMonthlySavingValue).trim() === ''
+    ? Number.NaN
+    : Number(minimumMonthlySavingValue);
+  const withdrawalThresholdValue =
+    settings.find((s) => s.setting_key === 'withdrawal_saving_limit_threshold')?.setting_value;
+  const withdrawalThreshold = withdrawalThresholdValue == null || String(withdrawalThresholdValue).trim() === ''
+    ? Number.NaN
+    : Number(withdrawalThresholdValue);
   const regularSavingEnabled =
     Number(settings.find((s) => s.setting_key === 'enable_regular_saving')?.setting_value ?? 1) === 1;
   const nonRegularSavingEnabled =
     Number(settings.find((s) => s.setting_key === 'enable_non_regular_saving')?.setting_value ?? 1) === 1;
   const sharePrice = Number(
-    settings.find((s) => s.setting_key === 'share_unit_price')?.setting_value ?? 100
+    settings.find((s) => s.setting_key === 'share_unit_price')?.setting_value
   );
   const [selectedMemberId, setSelectedMemberId] = useState(() => {
     if (isMember && memberProfile) return String(memberProfile.id);
@@ -59,6 +71,11 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
   const [interestPreference, setInterestPreference] = useState('conventional');
   const [savingPlanSubmitting, setSavingPlanSubmitting] = useState(false);
   const [savingPlanReferenceNo, setSavingPlanReferenceNo] = useState('');
+  const [withdrawalRequests, setWithdrawalRequests] = useState([]);
+  const [withdrawalAmount, setWithdrawalAmount] = useState('');
+  const [withdrawalReason, setWithdrawalReason] = useState('');
+  const [withdrawalDate, setWithdrawalDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [withdrawalSubmitting, setWithdrawalSubmitting] = useState(false);
   const [nonRegularTransactionMemberId, setNonRegularTransactionMemberId] = useState(null);
   const [nonRegularTransaction, setNonRegularTransaction] = useState({
     tx_type: 'deposit',
@@ -84,6 +101,15 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
   const showNonRegularTransactionForm =
     savingPlanType === 'non_regular_saving' &&
     nonRegularTransactionMemberId === selectedMemberId;
+
+  useEffect(() => {
+    if (!isMember) return;
+    api.get('/savings/withdrawal-requests')
+      .then((response) => setWithdrawalRequests(Array.isArray(response.data) ? response.data : []))
+      .catch((error) => {
+        onNotify('error', error.response?.data?.error || t('Unable to load withdrawal requests.'));
+      });
+  }, [isMember, onNotify, t]);
   const availableSavingsBalance = Number((
     Number(selectedMemberData?.regular_saving_balance ?? 0) +
     Number(selectedMemberData?.non_regular_saving_balance ?? 0)
@@ -94,6 +120,9 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
     nonRegularTransaction.amount !== '' &&
     Number.isFinite(requestedNonRegularAmount) &&
     requestedNonRegularAmount > availableSavingsBalance;
+  const nonRegularWithdrawalBelowThreshold =
+    nonRegularTransaction.tx_type === 'withdrawal' &&
+    (!Number.isFinite(withdrawalThreshold) || availableSavingsBalance < withdrawalThreshold);
 
   const loadPassbook = async (id) => {
     if (!id) return;
@@ -177,6 +206,15 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
     }
     if (nonRegularWithdrawalExceedsBalance) {
       onNotify('error', `Insufficient savings balance. Available balance: ${availableSavingsBalance.toLocaleString()} ETB.`);
+      return;
+    }
+    if (nonRegularWithdrawalBelowThreshold) {
+      onNotify(
+        'error',
+        Number.isFinite(withdrawalThreshold)
+          ? `Combined savings must be at least ${withdrawalThreshold.toLocaleString()} ETB before a withdrawal.`
+          : 'The withdrawal threshold setting is missing. Contact the system administrator.'
+      );
       return;
     }
 
@@ -327,22 +365,32 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
 
   const handleSavingPlanUpdate = async (e) => {
     e.preventDefault();
-    if (savingsLockedForMember) {
+    const monthlyRegularSaving = Number(savingPlanAmount);
+    if (
+      !Number.isFinite(monthlyRegularSaving) ||
+      monthlyRegularSaving < 0 ||
+      (monthlyRegularSaving > 0 &&
+        (!Number.isFinite(minimumMonthlySaving) || monthlyRegularSaving < minimumMonthlySaving))
+    ) {
+      onNotify(
+        'error',
+        Number.isFinite(minimumMonthlySaving)
+          ? `Monthly saving plan must be 0 or at least ${minimumMonthlySaving} ETB.`
+          : 'The minimum monthly saving setting is missing. Contact the system administrator.'
+      );
+      return;
+    }
+    if (savingsLockedForMember && (!isMember || monthlyRegularSaving > 0)) {
       onNotify('error', 'Please purchase your initial share(s) first before starting savings.');
       return;
     }
-    const monthlyRegularSaving = Number(savingPlanAmount);
-    if (!Number.isFinite(monthlyRegularSaving) || monthlyRegularSaving < 100) {
-      onNotify('error', 'Monthly saving plan must be at least 100 ETB.');
-      return;
-    }
-    if (savingPlanType === 'regular_saving' && !selectedMemberHasInitialShares) {
+    if (savingPlanType === 'regular_saving' && monthlyRegularSaving > 0 && !selectedMemberHasInitialShares) {
       onNotify('error', 'Member must purchase at least 1 share before starting a regular saving plan.');
       return;
     }
     setSavingPlanSubmitting(true);
     try {
-      if (savingPlanType === 'regular_saving' && !(await refreshTargetMonthlyWindow())) {
+      if (!isMember && savingPlanType === 'regular_saving' && !(await refreshTargetMonthlyWindow())) {
         onNotify(
           'error',
           `The regular saving window for ${targetPeriod.month_name}/${targetPeriod.budget_year} is currently closed.`
@@ -364,6 +412,33 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
       onNotify('error', err.response?.data?.error || 'Failed to update monthly saving plan.');
     } finally {
       setSavingPlanSubmitting(false);
+    }
+  };
+
+  const handleWithdrawalRequest = async (event) => {
+    event.preventDefault();
+    const amount = Number(withdrawalAmount);
+    if (!Number.isFinite(amount) || amount <= 0 || !withdrawalReason.trim() || !withdrawalDate) {
+      onNotify('error', t('Enter a valid amount, reason, and request date.'));
+      return;
+    }
+    setWithdrawalSubmitting(true);
+    try {
+      const response = await api.post('/savings/withdrawal-requests', {
+        amount,
+        reason: withdrawalReason.trim(),
+        requested_date: withdrawalDate,
+      });
+      setWithdrawalAmount('');
+      setWithdrawalReason('');
+      const requestsResponse = await api.get('/savings/withdrawal-requests');
+      setWithdrawalRequests(Array.isArray(requestsResponse.data) ? requestsResponse.data : []);
+      onNotify('success', response.data.message);
+      await onRefresh();
+    } catch (error) {
+      onNotify('error', error.response?.data?.error || t('Failed to submit withdrawal request.'));
+    } finally {
+      setWithdrawalSubmitting(false);
     }
   };
 
@@ -493,6 +568,121 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
       )}
 
       {isMember && selectedMemberId && selectedMemberIsActive && (
+        <section className="rounded-xl border border-amber-200 bg-white p-6 shadow-sm">
+          <h3 className="text-lg font-bold text-slate-800">{t('Request Regular Savings Withdrawal')}</h3>
+          <p className="mt-1 text-sm text-slate-600">
+            {t('Regular savings are not withdrawn directly. Submit a reasoned request for Chairperson review; approved requests go to the Accountant for payment and voucher issuance.')}
+          </p>
+          <p className="mt-2 text-sm font-semibold text-slate-700">
+            {t('Available regular savings')}: {Number(selectedMemberData?.regular_saving_balance || 0).toLocaleString()} ETB
+          </p>
+          <form onSubmit={handleWithdrawalRequest} className="mt-4 grid gap-4 md:grid-cols-2">
+            <div>
+              <label htmlFor="withdrawal-member-id" className="mb-1 block text-xs font-semibold text-slate-600">
+                {t('Member ID')}
+              </label>
+              <input
+                id="withdrawal-member-id"
+                value={selectedMemberData?.member_code || selectedMemberData?.id || ''}
+                readOnly
+                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="withdrawal-amount" className="mb-1 block text-xs font-semibold text-slate-600">
+                {t('Amount to withdraw (ETB)')}
+              </label>
+              <input
+                id="withdrawal-amount"
+                type="number"
+                min="0.01"
+                max={Number(selectedMemberData?.regular_saving_balance || 0)}
+                step="0.01"
+                required
+                value={withdrawalAmount}
+                onChange={(event) => setWithdrawalAmount(event.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="withdrawal-date" className="mb-1 block text-xs font-semibold text-slate-600">
+                {t('Request date')}
+              </label>
+              <input
+                id="withdrawal-date"
+                type="date"
+                required
+                value={withdrawalDate}
+                onChange={(event) => setWithdrawalDate(event.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="withdrawal-reason" className="mb-1 block text-xs font-semibold text-slate-600">
+                {t('Reason for withdrawal')}
+              </label>
+              <textarea
+                id="withdrawal-reason"
+                required
+                maxLength="1000"
+                rows="2"
+                value={withdrawalReason}
+                onChange={(event) => setWithdrawalReason(event.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <button
+                type="submit"
+                disabled={withdrawalSubmitting}
+                className="rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {withdrawalSubmitting ? t('Submitting…') : t('Submit Withdrawal Request')}
+              </button>
+            </div>
+          </form>
+          <div className="mt-6 border-t border-slate-200 pt-4">
+            <h4 className="font-semibold text-slate-800">{t('My Withdrawal Requests')}</h4>
+            {withdrawalRequests.length === 0 ? (
+              <p className="mt-2 text-sm text-slate-500">{t('No withdrawal requests yet.')}</p>
+            ) : (
+              <div className="mt-3 space-y-2">
+                {withdrawalRequests.map((request) => (
+                  <article key={request.id} className="rounded-lg border border-slate-200 p-3 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold">{Number(request.amount).toLocaleString()} ETB · {request.requested_date}</span>
+                      <span className={`rounded-full px-2 py-1 text-xs font-semibold ${
+                        request.status === 'Approved'
+                          ? 'bg-green-100 text-green-800'
+                          : request.status === 'Rejected'
+                            ? 'bg-red-100 text-red-800'
+                            : 'bg-amber-100 text-amber-800'
+                      }`}>{t(request.status)}</span>
+                    </div>
+                    <p className="mt-1 text-slate-600">{request.reason}</p>
+                    {request.threshold_exception ? (
+                      <p className="mt-1 text-xs font-semibold text-amber-800">
+                        {t('This request falls below the configured savings threshold and requires exception review.')}
+                      </p>
+                    ) : null}
+                    {request.status === 'Rejected' && (request.rejection_reason || request.review_note) ? (
+                      <p className="mt-2 rounded border border-red-200 bg-red-50 p-2 text-xs text-red-800">
+                        <span className="font-semibold">{t('Rejection Reason')}:</span> {request.rejection_reason || request.review_note}
+                      </p>
+                    ) : null}
+                    {request.status !== 'Rejected' && request.review_note ? (
+                      <p className="mt-1 text-xs text-slate-500">{t('Review note')}: {request.review_note}</p>
+                    ) : null}
+                    {request.voucher_no ? <p className="mt-1 text-xs text-slate-500">{t('Payment Voucher')}: {request.voucher_no}</p> : null}
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {isMember && selectedMemberId && selectedMemberIsActive && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
           <h3 className="text-lg font-bold text-slate-800">{t('Buy Share / Share Capital')}</h3>
           <p className="mt-1 text-sm text-slate-600">
@@ -602,14 +792,14 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                       ? 'Interest-Free preference applies 0% interest to Regular savings.'
                       : `Conventional Regular savings earn ${savingRate}% annual interest.`}{' '}
                   {interestPreference === 'interest_free' &&
-                    'The 15% interest loan is unavailable; the current 10% service-charge loan remains available.'}{' '}
+                    `The ${loanRate}% interest loan is unavailable; the current ${interestFreeRate}% service-charge loan remains available.`}{' '}
                   {isMember
-                    ? 'This plan and initial contribution remain pending accountant / bank verification until approved; approved plans are included in future payroll deductions.'
+                    ? 'This monthly payroll deduction change stays pending until the Chairperson approves it. Approval updates future deductions only; submit a separate deposit request to move money into savings.'
                     : 'Submitting posts this amount as a deposit now and sets it for future payroll deductions.'}
                 </p>
                 <form onSubmit={handleSavingPlanUpdate}>
                   <fieldset
-                    disabled={savingsLockedForMember || !selectedSavingTypeEnabled}
+                    disabled={(savingsLockedForMember && !isMember) || !selectedSavingTypeEnabled}
                     className="flex flex-col lg:flex-row lg:flex-wrap lg:items-end gap-3"
                   >
                     {savingPlanType === 'regular_saving' && (
@@ -685,7 +875,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                       <select
                         id="savings-interest-preference"
                         value={interestPreference}
-                        disabled={savingPlanType === 'regular_saving' && !regularSavingWindowOpen}
+                        disabled={!isMember && savingPlanType === 'regular_saving' && !regularSavingWindowOpen}
                         onChange={(e) => setInterestPreference(e.target.value)}
                         className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
                       >
@@ -695,24 +885,27 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                     </div>
                     <div className="w-full sm:max-w-xs">
                       <label className="block text-xs font-semibold text-slate-600 mb-1">
-                        {t('Monthly saving (minimum 100 ETB)')}
+                        {t('Monthly deduction (0 or minimum {{amount}} ETB)', {
+                          amount: Number.isFinite(minimumMonthlySaving) ? minimumMonthlySaving : '—',
+                        })}
                       </label>
                       {savingPlanType === 'regular_saving' &&
                         !selectedMemberHasInitialShares &&
                         !isMember && (
                           <p className="mb-1 text-xs text-amber-700">Purchase at least one share to activate this plan.</p>
                         )}
-                      {savingPlanType === 'regular_saving' && !regularSavingWindowOpen && (
+                      {savingPlanType === 'regular_saving' && !regularSavingWindowOpen && !isMember && (
                         <p className="mb-1 text-xs text-amber-700">
                           The {targetPeriod.month_name}/{targetPeriod.budget_year} window is closed; regular plan changes and deposits are locked.
                         </p>
                       )}
                       <input
                         type="number"
-                        min="100"
+                        min="0"
                         step="0.01"
                         required
                         disabled={
+                          !isMember &&
                           savingPlanType === 'regular_saving' &&
                           (!selectedMemberHasInitialShares || !regularSavingWindowOpen)
                         }
@@ -739,10 +932,10 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                     <button
                       type="submit"
                       disabled={
-                        savingsLockedForMember ||
+                        (savingsLockedForMember && (!isMember || Number(savingPlanAmount) > 0)) ||
                         !selectedSavingTypeEnabled ||
                         savingPlanSubmitting ||
-                        (savingPlanType === 'regular_saving' &&
+                        (!isMember && savingPlanType === 'regular_saving' &&
                           (!selectedMemberHasInitialShares || !regularSavingWindowOpen))
                       }
                       className="px-4 py-2 bg-blue-900 hover:bg-blue-800 disabled:opacity-50 text-white text-sm font-semibold rounded-lg cursor-pointer"
@@ -799,7 +992,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                   <input
                     id="non-regular-transaction-amount"
                     type="number"
-                    min="0.01"
                     step="0.01"
                     required
                     value={nonRegularTransaction.amount}
@@ -814,6 +1006,13 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                   {nonRegularWithdrawalExceedsBalance && (
                     <p role="alert" className="mt-1 text-xs font-medium text-red-700">
                       {t('Available savings balance: {{amount}} ETB.', { amount: availableSavingsBalance.toLocaleString() })}
+                    </p>
+                  )}
+                  {nonRegularWithdrawalBelowThreshold && (
+                    <p role="alert" className="mt-1 text-xs font-medium text-amber-700">
+                      {Number.isFinite(withdrawalThreshold)
+                        ? `Combined savings must be at least ${withdrawalThreshold.toLocaleString()} ETB before a withdrawal.`
+                        : 'Withdrawal threshold is not configured.'}
                     </p>
                   )}
                 </div>

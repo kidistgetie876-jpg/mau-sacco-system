@@ -5,6 +5,8 @@ import { useLanguage } from '../i18n/useLanguage';
 
 const initialForm = {
   full_name: '',
+  gender: 'Male',
+  interest_preference: 'conventional',
   username: '',
   password: '',
   employee_id: '',
@@ -30,14 +32,24 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
   const [verifyingMember, setVerifyingMember] = useState(null);
   const [expandedPhoto, setExpandedPhoto] = useState(null);
   const [loadingVerificationId, setLoadingVerificationId] = useState(null);
-  const minSalary = Number(
-    settings.find((s) => s.setting_key === 'min_monthly_salary')?.setting_value ?? 100
-  );
+  const minSalaryValue = settings.find((s) => s.setting_key === 'min_monthly_salary')?.setting_value;
+  const minSalary = minSalaryValue == null || String(minSalaryValue).trim() === ''
+    ? Number.NaN
+    : Number(minSalaryValue);
+  const minimumMonthlySavingValue = settings.find(
+    (setting) => setting.setting_key === 'min_monthly_saving'
+  )?.setting_value;
+  const minimumMonthlySaving = minimumMonthlySavingValue == null || String(minimumMonthlySavingValue).trim() === ''
+    ? Number.NaN
+    : Number(minimumMonthlySavingValue);
 
   // Edit Member States
   const [editingMember, setEditingMember] = useState(null);
+  const [memberFilter, setMemberFilter] = useState('all');
   const [editForm, setEditForm] = useState({
     full_name: '',
+    gender: 'Male',
+    interest_preference: 'conventional',
     ledger_no: '',
     employee_id: '',
     phone: '',
@@ -52,7 +64,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
     beneficiary_relation: '',
   });
 
-  const regFee = settings.find((s) => s.setting_key === 'registration_fee')?.setting_value || '50';
+  const regFee = settings.find((s) => s.setting_key === 'registration_fee')?.setting_value ?? '';
 
   const canRegister = user.role === 'chairperson';
   const canApprove = user.role === 'chairperson';
@@ -61,6 +73,38 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
   const canEdit = ['chairperson', 'accountant'].includes(user.role);
   const canDelete = ['chairperson', 'admin'].includes(user.role);
   const pendingApplications = membersList.filter((member) => member.status === 'pending');
+  const activeMembers = membersList;
+  const memberCounts = {
+    male: activeMembers.filter((member) => member.gender === 'Male').length,
+    female: activeMembers.filter((member) => member.gender === 'Female').length,
+    regular: activeMembers.filter(
+      (member) => member.monthly_saving_type === 'regular_saving' && Number(member.monthly_regular_saving) > 0
+    ).length,
+    nonRegular: activeMembers.filter((member) => member.monthly_saving_type === 'non_regular_saving').length,
+    conventional: activeMembers.filter((member) => member.interest_preference === 'conventional').length,
+    interestFree: activeMembers.filter((member) => member.interest_preference === 'interest_free').length,
+  };
+  const filters = [
+    { key: 'all', label: 'All Members', count: membersList.length },
+    { key: 'male', label: 'Male', count: memberCounts.male },
+    { key: 'female', label: 'Female', count: memberCounts.female },
+    { key: 'regular', label: 'Regular Savers', count: memberCounts.regular },
+    { key: 'nonRegular', label: 'Non-Regular Savers', count: memberCounts.nonRegular },
+    { key: 'conventional', label: 'Conventional (With Interest)', count: memberCounts.conventional },
+    { key: 'interestFree', label: 'Interest-Free', count: memberCounts.interestFree },
+  ];
+  const filteredMembers = membersList.filter((member) => {
+    if (memberFilter === 'male' || memberFilter === 'female') {
+      return member.gender === (memberFilter === 'male' ? 'Male' : 'Female');
+    }
+    if (memberFilter === 'regular') {
+      return member.monthly_saving_type === 'regular_saving' && Number(member.monthly_regular_saving) > 0;
+    }
+    if (memberFilter === 'nonRegular') return member.monthly_saving_type === 'non_regular_saving';
+    if (memberFilter === 'conventional') return member.interest_preference === 'conventional';
+    if (memberFilter === 'interestFree') return member.interest_preference === 'interest_free';
+    return true;
+  });
   const allMembersSelected =
     membersList.length > 0 &&
     membersList.every((member) => selectedMemberIds.includes(Number(member.id)));
@@ -169,6 +213,8 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
     setEditingMember(m);
     setEditForm({
       full_name: m.full_name || '',
+      gender: m.gender || 'Male',
+      interest_preference: m.interest_preference || 'conventional',
       ledger_no: m.ledger_no || '',
       employee_id: m.employee_id || '',
       phone: m.phone || '',
@@ -187,6 +233,24 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
   const handleUpdateMember = async (e) => {
     e.preventDefault();
     if (!validateSalary(editForm.monthly_salary)) return;
+    const updatedSavingAmount = Number(editForm.monthly_regular_saving);
+    if (
+      editForm.monthly_regular_saving !== '' &&
+      (!Number.isFinite(minimumMonthlySaving) ||
+        !Number.isFinite(updatedSavingAmount) ||
+        updatedSavingAmount < 0 ||
+        (updatedSavingAmount > 0 &&
+          updatedSavingAmount < minimumMonthlySaving &&
+          updatedSavingAmount !== Number(editingMember.monthly_regular_saving)))
+    ) {
+      onNotify(
+        'error',
+        Number.isFinite(minimumMonthlySaving)
+          ? `Monthly saving plan must be 0 or at least ${minimumMonthlySaving} ETB.`
+          : 'The minimum monthly saving setting is missing. Contact the system administrator.'
+      );
+      return;
+    }
     try {
       await api.put(`/members/${editingMember.id}`, editForm);
       onNotify('success', `Member ${editingMember.member_code} updated successfully.`);
@@ -283,6 +347,31 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                 <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Full Name *')}</label>
                 <input required value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
+              <fieldset className="rounded-lg border border-slate-200 px-3 py-2">
+                <legend className="px-1 text-xs font-semibold text-slate-600">Gender *</legend>
+                <div className="flex gap-4 text-sm">
+                  {['Male', 'Female'].map((gender) => (
+                    <label key={gender} className="inline-flex items-center gap-2">
+                      <input type="radio" name="member-gender" value={gender} required checked={form.gender === gender} onChange={() => setForm({ ...form, gender })} />
+                      {gender}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <fieldset className="rounded-lg border border-slate-200 px-3 py-2">
+                <legend className="px-1 text-xs font-semibold text-slate-600">Interest preference *</legend>
+                <div className="flex flex-wrap gap-4 text-sm">
+                  {[
+                    ['conventional', 'Conventional (With Interest)'],
+                    ['interest_free', 'Interest-Free'],
+                  ].map(([value, label]) => (
+                    <label key={value} className="inline-flex items-center gap-2">
+                      <input type="radio" name="member-interest-preference" value={value} required checked={form.interest_preference === value} onChange={() => setForm({ ...form, interest_preference: value })} />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Employee ID')}</label>
                 <input value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
@@ -327,7 +416,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Monthly Salary (Min {{amount}} ETB) *', { amount: minSalary })}</label>
-                <input type="number" min={minSalary} step="0.01" required value={form.monthly_salary} onChange={(e) => setForm({ ...form, monthly_salary: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                <input type="number" min={Number.isFinite(minSalary) ? minSalary : undefined} step="any" required value={form.monthly_salary} onChange={(e) => setForm({ ...form, monthly_salary: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
                 <p className="mt-1 text-xs text-slate-500">Minimum: {minSalary} ETB/month</p>
               </div>
               <div>
@@ -517,6 +606,31 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Full Name</label>
                   <input required value={editForm.full_name} onChange={(e) => setEditForm({ ...editForm, full_name: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
                 </div>
+                <fieldset className="rounded-lg border border-slate-200 px-3 py-2">
+                  <legend className="px-1 text-xs font-semibold text-slate-600">Gender *</legend>
+                  <div className="flex gap-4 text-sm">
+                    {['Male', 'Female'].map((gender) => (
+                      <label key={gender} className="inline-flex items-center gap-2">
+                        <input type="radio" name="edit-member-gender" value={gender} required checked={editForm.gender === gender} onChange={() => setEditForm({ ...editForm, gender })} />
+                        {gender}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+                <fieldset className="rounded-lg border border-slate-200 px-3 py-2">
+                  <legend className="px-1 text-xs font-semibold text-slate-600">Interest preference *</legend>
+                  <div className="flex flex-wrap gap-4 text-sm">
+                    {[
+                      ['conventional', 'Conventional (With Interest)'],
+                      ['interest_free', 'Interest-Free'],
+                    ].map(([value, label]) => (
+                      <label key={value} className="inline-flex items-center gap-2">
+                        <input type="radio" name="edit-member-interest-preference" value={value} required checked={editForm.interest_preference === value} onChange={() => setEditForm({ ...editForm, interest_preference: value })} />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Employee ID</label>
                   <input value={editForm.employee_id} onChange={(e) => setEditForm({ ...editForm, employee_id: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
@@ -553,12 +667,14 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Monthly Salary (Min {minSalary} ETB) *</label>
-                  <input type="number" min={minSalary} step="0.01" required value={editForm.monthly_salary} onChange={(e) => setEditForm({ ...editForm, monthly_salary: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                  <input type="number" min={Number.isFinite(minSalary) ? minSalary : undefined} step="any" required value={editForm.monthly_salary} onChange={(e) => setEditForm({ ...editForm, monthly_salary: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
                   <p className="mt-1 text-xs text-slate-500">Minimum: {minSalary} ETB/month</p>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Monthly Saving Plan (ETB/mo)</label>
-                  <input type="number" min="0" value={editForm.monthly_regular_saving} onChange={(e) => setEditForm({ ...editForm, monthly_regular_saving: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Monthly Saving Plan (ETB/mo){user.role === 'accountant' ? ' — Chairperson approval required' : ''}
+                  </label>
+                  <input type="number" min="0" disabled={user.role === 'accountant'} value={editForm.monthly_regular_saving} onChange={(e) => setEditForm({ ...editForm, monthly_regular_saving: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm disabled:bg-slate-100 disabled:text-slate-500" />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">CBE Bank Account</label>
@@ -596,6 +712,38 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
             </button>
           )}
         </div>
+        <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+          {[
+            ['Male Members', memberCounts.male],
+            ['Female Members', memberCounts.female],
+            ['Regular Savers', memberCounts.regular],
+            ['Non-Regular Savers', memberCounts.nonRegular],
+            ['Conventional (With Interest)', memberCounts.conventional],
+            ['Interest-Free', memberCounts.interestFree],
+          ].map(([label, count]) => (
+            <div key={label} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <p className="text-xs font-medium text-slate-500">{label}</p>
+              <p className="mt-1 text-xl font-bold text-slate-900">{count}</p>
+            </div>
+          ))}
+        </div>
+        <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="Filter members">
+          {filters.map((filter) => (
+            <button
+              key={filter.key}
+              type="button"
+              onClick={() => setMemberFilter(filter.key)}
+              aria-pressed={memberFilter === filter.key}
+              className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${
+                memberFilter === filter.key
+                  ? 'border-blue-900 bg-blue-900 text-white'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {filter.label} ({filter.count})
+            </button>
+          ))}
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="bg-slate-50 text-slate-600 uppercase text-xs">
@@ -625,12 +773,12 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {membersList.length === 0 && (
+              {filteredMembers.length === 0 && (
                 <tr>
-                  <td colSpan={canDelete ? 9 : 8} className="px-4 py-6 text-center text-slate-400">{t('No members registered yet.')}</td>
+                  <td colSpan={canDelete ? 9 : 8} className="px-4 py-6 text-center text-slate-400">{memberFilter === 'all' ? t('No members registered yet.') : 'No members match this filter.'}</td>
                 </tr>
               )}
-              {membersList.map((m) => (
+              {filteredMembers.map((m) => (
                 <tr key={m.id}>
                   {canDelete && (
                     <td className="px-3 py-3">
@@ -655,11 +803,14 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                   </td>
                   <td className="px-3 py-3">
                     <span className="font-medium text-slate-900">{m.full_name}</span>
-                    <span className="block text-xs text-slate-500">{m.phone}</span>
+                    <span className="block text-xs text-slate-500">{m.gender || '—'} · {m.phone}</span>
                   </td>
                   <td className="px-3 py-3">
                     <span className="capitalize">{m.staff_category}</span> ({m.employment_type})
                     <span className="block text-xs text-slate-500">{m.department}</span>
+                    <span className="block text-xs text-slate-500">
+                      {m.interest_preference === 'interest_free' ? 'Interest-Free' : 'Conventional (With Interest)'}
+                    </span>
                   </td>
                   <td className="px-3 py-3 font-medium">{m.regular_saving_balance.toLocaleString()} ETB</td>
                   <td className="px-3 py-3">{m.share_balance.toLocaleString()} ETB ({m.share_count})</td>
