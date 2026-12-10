@@ -102,6 +102,27 @@ const systemSettingDefinitions = [
     type: 'positiveInteger',
   },
   {
+    key: 'official_bank_name',
+    defaultValue: 'Commercial Bank of Ethiopia (CBE)',
+    description: 'Official SACCO deposit bank name',
+    type: 'text',
+    maxLength: 120,
+  },
+  {
+    key: 'official_bank_account_number',
+    defaultValue: '1000404831627',
+    description: 'Official SACCO deposit account number',
+    type: 'text',
+    maxLength: 64,
+  },
+  {
+    key: 'official_bank_account_name',
+    defaultValue: 'MAU SACCO',
+    description: 'Official SACCO deposit account name',
+    type: 'text',
+    maxLength: 120,
+  },
+  {
     key: 'enable_regular_saving',
     defaultValue: '1',
     description: 'Enable Regular Saving type (1=Yes, 0=No)',
@@ -130,5 +151,14 @@ const systemSettingDefinitions = [
 const systemSettingDefinitionByKey = new Map(
   systemSettingDefinitions.map((definition) => [definition.key, definition])
 );
+const officialBankSettingKeys = [
+  'official_bank_name',
+  'official_bank_account_number',
+  'official_bank_account_name',
+];
 
-module.exports = { systemSettingDefinitions, systemSettingDefinitionByKey };
+module.exports = {
+  officialBankSettingKeys,
+  systemSettingDefinitions,
+  systemSettingDefinitionByKey,
+};

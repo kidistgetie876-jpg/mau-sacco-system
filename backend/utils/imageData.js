@@ -31,6 +31,7 @@ function parseValidatedImageDataUrl(dataUrl) {
   return {
     buffer,
     extension: format === 'jpeg' ? '.jpg' : `.${format}`,
+    mimeType: format === 'jpeg' ? 'image/jpeg' : `image/${format}`,
   };
 }
 

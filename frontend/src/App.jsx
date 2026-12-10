@@ -3,75 +3,94 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import api from './api/client';
 import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
+import SystemShutdownCard from './components/SystemShutdownCard';
 import LoginPage from './pages/LoginPage';
 import LandingPage from './pages/LandingPage';
 import DashboardPage from './pages/DashboardPage';
-import MembersPage from './pages/MembersPage';
-import PassbookPage from './pages/PassbookPage';
-import SavingsManagementPage from './pages/SavingsManagementPage';
-import LoansPage from './pages/LoansPage';
-import PayrollPage from './pages/PayrollPage';
-import LedgerAuditPage from './pages/LedgerAuditPage';
-import ReportsPage from './pages/ReportsPage';
-import UsersPage from './pages/UsersPage';
-import SettingsPage from './pages/SettingsPage';
-import BackupPage from './pages/BackupPage';
-import ActivityLogsPage from './pages/ActivityLogsPage';
-import SavingMonthlyManagementPage from './pages/SavingMonthlyManagementPage';
-import ChairpersonApprovalPage from './pages/ChairpersonApprovalPage';
-import ProfilePage from './pages/ProfilePage';
+import MembersPage from './pages/members/MembersPage';
+import PassbookPage from './pages/savings/PassbookPage';
+import BankSlipsPage from './pages/savings/BankSlipsPage';
+import SavingsManagementPage from './pages/savings/SavingsManagementPage';
+import LoansPage from './pages/loans/LoansPage';
+import PayrollPage from './pages/reports/PayrollPage';
+import LedgerAuditPage from './pages/reports/LedgerAuditPage';
+import AccountantBankSlipsPage from './pages/reports/AccountantBankSlipsPage';
+import AccountantVouchersPage from './pages/reports/AccountantVouchersPage';
+import ReportsPage from './pages/reports/ReportsPage';
+import UsersPage from './pages/settings/UsersPage';
+import SettingsPage from './pages/settings/SettingsPage';
+import SystemAccessPage from './pages/settings/SystemAccessPage';
+import BackupPage from './pages/settings/BackupPage';
+import ActivityLogsPage from './pages/settings/ActivityLogsPage';
+import SavingMonthlyManagementPage from './pages/savings/SavingMonthlyManagementPage';
+import ChairpersonApprovalPage from './pages/reports/ChairpersonApprovalPage';
+import ProfilePage from './pages/settings/ProfilePage';
+import StoreSlipPage from './pages/savings/StoreSlipPage';
+import ShareCommitmentsPage from './pages/savings/ShareCommitmentsPage';
 import { useLanguage } from './i18n/useLanguage';
+import { SystemStatusContext } from './contexts/SystemStatusContext';
 
 const TAB_ROUTES = {
   dashboard: '/dashboard',
   profile: '/profile',
   saving_monthly_management: '/saving-monthly-management',
   withdrawal_requests: '/withdrawal-requests',
+  withdrawal_disbursements: '/withdrawal-disbursements',
   users: '/users',
-  settings: '/settings',
   backup: '/backup',
   admin_logs: '/admin-logs',
   members: '/members',
   savings: '/savings',
+  bank_slips: '/bank-slips',
   passbook: '/passbook',
   loans: '/loans',
   payroll: '/payroll',
   ledger: '/ledger',
+  accountant_bank_slips: '/accountant/bank-slip-verification',
+  accountant_vouchers: '/accountant/official-vouchers',
   reports: '/reports',
+  stored_slips: '/store-slip',
+  share_commitments: '/share-commitments',
+  system_lockdown: '/system-lockdown',
+  policy_settings: '/policy-settings',
+  bank_account_configuration: '/bank-account-configuration',
 };
 const ROUTE_TABS = Object.fromEntries(
   Object.entries(TAB_ROUTES).map(([tab, route]) => [route, tab])
 );
 const TAB_ROLES = {
-  saving_monthly_management: ['admin', 'accountant'],
-  withdrawal_requests: ['chairperson', 'accountant'],
+  saving_monthly_management: ['chairperson'],
+  withdrawal_requests: ['chairperson'],
+  withdrawal_disbursements: ['accountant'],
   users: ['admin'],
-  settings: ['admin'],
+  system_lockdown: ['admin'],
+  policy_settings: ['chairperson'],
+  bank_account_configuration: ['chairperson'],
   backup: ['admin'],
   admin_logs: ['admin'],
-  members: ['chairperson', 'accountant', 'loan_committee', 'auditor'],
+  members: ['chairperson', 'accountant', 'finance', 'loan_committee', 'auditor'],
   savings: ['member', 'chairperson', 'accountant', 'loan_committee', 'auditor'],
+  bank_slips: ['member'],
   passbook: ['member', 'chairperson', 'accountant', 'loan_committee', 'auditor'],
   loans: ['member', 'chairperson', 'accountant', 'loan_committee', 'auditor'],
-  payroll: ['accountant', 'chairperson', 'auditor'],
+  payroll: ['finance', 'accountant', 'chairperson', 'auditor'],
   ledger: ['accountant', 'chairperson', 'auditor'],
+  accountant_bank_slips: ['accountant'],
+  accountant_vouchers: ['accountant', 'chairperson', 'auditor'],
   reports: ['chairperson', 'accountant', 'auditor'],
+  stored_slips: ['member', 'finance', 'accountant', 'chairperson'],
+  share_commitments: ['member', 'chairperson', 'finance'],
 };
 
 export default function App() {
   const { t } = useLanguage();
   const location = useLocation();
   const navigate = useNavigate();
-  const [user, setUser] = useState(() => {
-    if (!localStorage.getItem('mau_token')?.startsWith('mau-offline-demo-')) return null;
-    const saved = localStorage.getItem('mau_user');
-    if (!saved) return null;
-    try {
-      return JSON.parse(saved);
-    } catch {
-      return null;
-    }
-  });
+  const [user, setUser] = useState(null);
+  const [sessionLoading, setSessionLoading] = useState(
+    () => Boolean(localStorage.getItem('mau_token'))
+  );
+  const [sessionError, setSessionError] = useState('');
   const [memberProfile, setMemberProfile] = useState(null);
   const activeTab = ROUTE_TABS[location.pathname] || 'dashboard';
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -86,7 +105,58 @@ export default function App() {
   const [appDataLoading, setAppDataLoading] = useState(false);
   const [appDataError, setAppDataError] = useState('');
   const [notice, setNotice] = useState({ type: '', text: '' });
+  const [systemStatus, setSystemStatus] = useState({
+    closed: false,
+    isSystemClosed: false,
+    systemClosed: false,
+    reason: '',
+    title: '',
+    subtitle: '',
+    closedAt: null,
+    closedBy: null,
+  });
+  const [systemStatusError, setSystemStatusError] = useState('');
+  const [accessControls, setAccessControls] = useState({ modules: {}, sidebarVisibility: {} });
+  const [accessControlsError, setAccessControlsError] = useState('');
   const isLoginRoute = location.pathname === '/login';
+
+  const refreshSystemStatus = useCallback(async () => {
+    try {
+      const response = await api.get('/system/status');
+      setSystemStatus(response.data);
+      setSystemStatusError('');
+      return true;
+    } catch (error) {
+      setSystemStatusError(
+        error.response?.data?.error || 'Unable to verify the current system status.'
+      );
+      return false;
+    }
+  }, []);
+
+  const refreshAccessControls = useCallback(async () => {
+    try {
+      const response = await api.get('/system/access-controls');
+      setAccessControls(response.data);
+      setAccessControlsError('');
+      return true;
+    } catch (error) {
+      setAccessControlsError(
+        error.response?.data?.error || 'Unable to load current portal access controls.'
+      );
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSystemStatus();
+    void refreshAccessControls();
+    const intervalId = window.setInterval(() => {
+      void refreshSystemStatus();
+      void refreshAccessControls();
+    }, 15000);
+    return () => window.clearInterval(intervalId);
+  }, [refreshAccessControls, refreshSystemStatus]);
 
   const notify = useCallback((type, text) => {
     setNotice({ type, text });
@@ -95,7 +165,6 @@ export default function App() {
 
   const handleLogout = useCallback(() => {
     localStorage.removeItem('mau_token');
-    localStorage.removeItem('mau_user');
     setUser(null);
     setMemberProfile(null);
     setUsersList([]);
@@ -106,14 +175,51 @@ export default function App() {
     setReportSummary(null);
     setSettings([]);
     setAppDataError('');
+    setSessionError('');
     navigate('/login', { replace: true });
   }, [navigate]);
 
+  useEffect(() => {
+    const handleUnauthorized = () => handleLogout();
+    window.addEventListener('mau:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('mau:unauthorized', handleUnauthorized);
+  }, [handleLogout]);
+
   const handleProfilePhotoSaved = (profilePhotoUrl) => {
     const updatedUser = { ...user, profile_photo_url: profilePhotoUrl };
-    localStorage.setItem('mau_user', JSON.stringify(updatedUser));
     setUser(updatedUser);
   };
+
+  const handleRecoveryEmailSaved = (email) => {
+    setUser((currentUser) => currentUser ? { ...currentUser, email } : currentUser);
+  };
+
+  useEffect(() => {
+    if (!localStorage.getItem('mau_token')) return undefined;
+    let active = true;
+    api.get('/auth/me')
+      .then((response) => {
+        if (active) {
+          setUser(response.data.user);
+          setMemberProfile(response.data.memberProfile);
+        }
+      })
+      .catch((error) => {
+        if (!active) return;
+        if (![401, 403].includes(error.response?.status)) {
+          setSessionError(
+            error.response?.data?.error ||
+              'Unable to verify your saved session with the MAU SACCO backend.'
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setSessionLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const loadData = useCallback(async (currentUser) => {
     if (!currentUser) return;
@@ -124,14 +230,12 @@ export default function App() {
       setMemberProfile(meRes.data.memberProfile);
       if ((currentUser.profile_photo_url || null) !== (meRes.data.user.profile_photo_url || null)) {
         const updatedUser = { ...currentUser, ...meRes.data.user };
-        localStorage.setItem('mau_user', JSON.stringify(updatedUser));
         setUser(updatedUser);
       }
 
-      const settingsRes = await api.get('/settings');
-      setSettings(settingsRes.data);
-
       if (currentUser.role === 'admin') {
+        const settingsRes = await api.get('/settings');
+        setSettings(settingsRes.data);
         const [uRes, statsRes] = await Promise.all([api.get('/users'), api.get('/admin/stats')]);
         setUsersList(uRes.data);
         setAdminStats(statsRes.data);
@@ -143,6 +247,25 @@ export default function App() {
         return;
       }
 
+      if (currentUser.role === 'finance') {
+        const [settingsRes, membersRes] = await Promise.all([
+          api.get('/settings'),
+          api.get('/members'),
+        ]);
+        setSettings(settingsRes.data);
+        setFinancialDashboard(null);
+        setMembersList(Array.isArray(membersRes.data) ? membersRes.data : []);
+        setLoansList([]);
+        setReportSummary(null);
+        setUsersList([]);
+        setAdminStats(null);
+        setAppDataError('');
+        return;
+      }
+
+      const settingsRes = await api.get('/settings');
+      setSettings(settingsRes.data);
+
       const loansRes = await api.get('/loans');
       setLoansList(loansRes.data);
 
@@ -153,7 +276,7 @@ export default function App() {
         setFinancialDashboard(null);
       }
 
-      if (['chairperson', 'accountant', 'loan_committee', 'auditor'].includes(currentUser.role)) {
+      if (['chairperson', 'accountant', 'finance', 'loan_committee', 'auditor'].includes(currentUser.role)) {
         const mRes = await api.get('/members');
         setMembersList(mRes.data);
       } else {
@@ -168,18 +291,25 @@ export default function App() {
       }
       setAppDataError('');
     } catch (err) {
-      if (err.response?.status === 401 || err.response?.status === 403) {
-        handleLogout();
-      } else {
+      if (err.response?.status !== 401 && err.response?.status !== 403) {
         const message = err.response?.data?.error || 'Unable to refresh application data.';
         setAppDataError(message);
       }
     } finally {
       setAppDataLoading(false);
     }
-  }, [handleLogout]);
+  }, []);
 
   const setActiveTab = useCallback((tab) => {
+    if (systemStatus.isSystemClosed && user && user.role !== 'admin') return;
+    if (
+      user &&
+      ((user.role !== 'admin' && accessControls.modules?.[tab] === false) ||
+        accessControls.sidebarVisibility?.[user.role]?.[tab] === false)
+    ) {
+      notify('error', 'This portal section is currently unavailable for your role.');
+      return;
+    }
     const targetRoute = TAB_ROUTES[tab] || TAB_ROUTES.dashboard;
     if (location.pathname === targetRoute && user) {
       void loadData(user);
@@ -187,11 +317,11 @@ export default function App() {
       navigate(targetRoute);
     }
     setSidebarOpen(false);
-  }, [location.pathname, loadData, navigate, user]);
+  }, [accessControls, location.pathname, loadData, navigate, notify, systemStatus.isSystemClosed, user]);
 
   useEffect(() => {
-    if (user) void loadData(user);
-  }, [user, activeTab, loadData]);
+    if (user && (!systemStatus.isSystemClosed || user.role === 'admin')) void loadData(user);
+  }, [user, activeTab, loadData, systemStatus.isSystemClosed]);
 
   useEffect(() => {
     if (!user || activeTab !== 'dashboard') return undefined;
@@ -202,23 +332,92 @@ export default function App() {
   }, [user, activeTab, loadData]);
 
   useEffect(() => {
+    if (user?.role !== 'member' || !['dashboard', 'savings'].includes(activeTab)) return undefined;
+    let active = true;
+    let requestInFlight = false;
+    const refreshMemberProfile = async () => {
+      if (requestInFlight) return;
+      requestInFlight = true;
+      try {
+        const response = await api.get('/auth/me');
+        if (active) setMemberProfile(response.data.memberProfile);
+      } catch (error) {
+        if (active && ![401, 403].includes(error.response?.status)) {
+          setAppDataError(error.response?.data?.error || 'Unable to refresh member account balances.');
+        }
+      } finally {
+        requestInFlight = false;
+      }
+    };
+    const intervalId = window.setInterval(() => {
+      void refreshMemberProfile();
+    }, 5000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [activeTab, user?.role]);
+
+  useEffect(() => {
+    if (
+      !['chairperson', 'accountant', 'finance', 'loan_committee', 'auditor'].includes(user?.role) ||
+      activeTab !== 'members'
+    ) return undefined;
+    let active = true;
+    let requestInFlight = false;
+    const refreshMembers = async () => {
+      if (requestInFlight) return;
+      requestInFlight = true;
+      try {
+        const response = await api.get('/members');
+        if (active) setMembersList(response.data);
+      } catch (error) {
+        if (active && ![401, 403].includes(error.response?.status)) {
+          setAppDataError(error.response?.data?.error || 'Unable to refresh the Members list.');
+        }
+      } finally {
+        requestInFlight = false;
+      }
+    };
+    const intervalId = window.setInterval(() => {
+      void refreshMembers();
+    }, 5000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [activeTab, user?.role]);
+
+  useEffect(() => {
+    if (sessionLoading || sessionError) return;
     if (!user) {
       if (location.pathname !== '/' && location.pathname !== '/login') {
-        navigate('/', { replace: true });
+        navigate('/login', { replace: true });
       }
       return;
     }
 
     const requestedTab = ROUTE_TABS[location.pathname];
     const allowedRoles = TAB_ROLES[requestedTab];
+    const accessBlocked = requestedTab && (
+      (user.role !== 'admin' && (
+        systemStatus.isSystemClosed ||
+        accessControls.modules?.[requestedTab] === false
+      )) ||
+      accessControls.sidebarVisibility?.[user.role]?.[requestedTab] === false
+    );
     if (
       !requestedTab ||
       location.pathname === '/login' ||
-      (allowedRoles && !allowedRoles.includes(user.role))
+      (allowedRoles && !allowedRoles.includes(user.role)) ||
+      (accessBlocked && requestedTab !== 'dashboard' && (
+        accessControls.modules?.dashboard !== false &&
+        accessControls.sidebarVisibility?.[user.role]?.dashboard !== false
+      ))
     ) {
       navigate(TAB_ROUTES.dashboard, { replace: true });
     }
-  }, [user, location.pathname, navigate]);
+  }, [accessControls, sessionError, sessionLoading, systemStatus.isSystemClosed, user, location.pathname, navigate]);
 
   useEffect(() => {
     if (!user || activeTab !== 'members') return undefined;
@@ -242,8 +441,61 @@ export default function App() {
     };
   }, [activeTab, user]);
 
+  if (sessionLoading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
+        <p role="status" className="text-sm font-medium text-slate-700">
+          {t('Connecting to the MAU SACCO backend…')}
+        </p>
+      </main>
+    );
+  }
+
+  if (!user && sessionError) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
+        <div role="alert" className="max-w-lg rounded-xl border border-red-200 bg-white p-6 text-sm text-red-800 shadow-sm">
+          <p>{sessionError}</p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="rounded-lg bg-blue-900 px-4 py-2 font-semibold text-white"
+            >
+              {t('Retry')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                localStorage.removeItem('mau_token');
+                setSessionError('');
+                navigate('/login', { replace: true });
+              }}
+              className="rounded-lg border border-slate-300 px-4 py-2 font-semibold text-slate-700"
+            >
+              {t('Continue to login')}
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   if (!user) {
-    if (!isLoginRoute) return <LandingPage />;
+    if (!isLoginRoute) {
+      if (systemStatus.isSystemClosed) {
+        return (
+          <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
+            <SystemShutdownCard
+              reason={systemStatus.reason}
+              onCheckStatus={refreshSystemStatus}
+              onReturnToLogin={() => navigate('/login')}
+            />
+          </main>
+        );
+      }
+      return <LandingPage accessControls={accessControls} />;
+    }
 
     return (
       <LoginPage
@@ -257,15 +509,27 @@ export default function App() {
   }
 
   const isAdmin = user.role === 'admin';
-  const canSeeMembers = ['chairperson', 'accountant', 'loan_committee', 'auditor'].includes(user.role);
-  const canSeePayroll = ['accountant', 'chairperson', 'auditor'].includes(user.role);
+  const isNonAdminClosed = systemStatus.isSystemClosed && !isAdmin;
+  const isActiveTabBlocked = !isNonAdminClosed && (
+    (!isAdmin && accessControls.modules?.[activeTab] === false) ||
+    accessControls.sidebarVisibility?.[user.role]?.[activeTab] === false
+  );
+  const canSeeMembers = ['chairperson', 'accountant', 'finance', 'loan_committee', 'auditor'].includes(user.role);
+  const canSeePayroll = ['finance', 'accountant', 'chairperson', 'auditor'].includes(user.role);
   const canSeeLedger = ['accountant', 'chairperson', 'auditor'].includes(user.role);
   const canSeeReports = ['chairperson', 'accountant', 'auditor'].includes(user.role);
-  const canManageMonthlyWindows = ['admin', 'accountant'].includes(user.role);
+  const canManageMonthlyWindows = user.role === 'chairperson';
 
   return (
+    <SystemStatusContext.Provider value={{
+      systemStatus,
+      accessControls,
+      refreshSystemStatus,
+      refreshAccessControls,
+    }}>
     <div className="app-shell min-h-screen flex bg-slate-50 text-slate-900">
       <Sidebar
+        key={activeTab}
         user={user}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
@@ -273,7 +537,7 @@ export default function App() {
         onClose={() => setSidebarOpen(false)}
       />
 
-      <div className="flex-1 flex flex-col min-w-0 lg:ml-64">
+      <div className={`flex-1 flex flex-col min-w-0 ${isNonAdminClosed ? '' : 'lg:ml-64'}`}>
         <Topbar
           user={user}
           memberProfile={memberProfile}
@@ -285,16 +549,13 @@ export default function App() {
         />
 
         <main className="app-content mx-auto p-4 sm:p-6 max-w-screen-2xl w-full space-y-6">
-          <p className="rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-sm text-sky-800">
-            {t('Offline demo mode — changes are saved in this browser only and are not sent to a bank or production database.')}
-          </p>
-          {appDataLoading && (
+          {appDataLoading && !isNonAdminClosed && (
             <p role="status" className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-sm text-sky-800">
               <span className="h-4 w-4 animate-spin rounded-full border-2 border-sky-700 border-r-transparent" />
               {t('Refreshing application data…')}
             </p>
           )}
-          {appDataError && (
+          {appDataError && !isNonAdminClosed && (
             <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
               <span>{appDataError}</span>
               <button
@@ -318,6 +579,45 @@ export default function App() {
             </div>
           )}
 
+          {systemStatusError && (
+            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+              {systemStatusError}
+            </p>
+          )}
+
+          {accessControlsError && isAdmin && (
+            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+              {accessControlsError}
+            </p>
+          )}
+
+          {systemStatus.isSystemClosed && isAdmin && (
+            <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-950">
+              <p className="font-bold">{systemStatus.title}</p>
+              <p className="mt-1 text-sm">{systemStatus.subtitle}</p>
+              <p className="mt-1 text-sm"><strong>Closure reason:</strong> {systemStatus.reason}</p>
+            </div>
+          )}
+
+          {isNonAdminClosed ? (
+            <SystemShutdownCard
+              reason={systemStatus.reason}
+              onCheckStatus={refreshSystemStatus}
+              onReturnToLogin={handleLogout}
+            />
+          ) : isActiveTabBlocked ? (
+            <section
+              role="alert"
+              className="mx-auto max-w-3xl rounded-2xl border border-amber-300 bg-white p-8 text-center shadow-sm"
+            >
+              <h2 className="text-2xl font-bold text-slate-900">Section Unavailable</h2>
+              <p className="mt-2 text-slate-700">
+                This portal section has been disabled by an administrator.
+              </p>
+              <p className="mt-4 text-sm text-slate-500">Return to an available section or contact an administrator.</p>
+            </section>
+          ) : (
+          <>
           {activeTab === 'dashboard' && (
             <DashboardPage
               user={user}
@@ -339,6 +639,7 @@ export default function App() {
               user={user}
               memberProfile={memberProfile}
               onProfilePhotoSaved={handleProfilePhotoSaved}
+              onRecoveryEmailSaved={handleRecoveryEmailSaved}
               onNotify={notify}
               onNavigate={setActiveTab}
             />
@@ -348,16 +649,34 @@ export default function App() {
             <SavingMonthlyManagementPage onNotify={notify} />
           )}
 
-          {activeTab === 'withdrawal_requests' && ['chairperson', 'accountant'].includes(user.role) && (
+          {activeTab === 'withdrawal_requests' && user.role === 'chairperson' && (
+            <ChairpersonApprovalPage user={user} onNotify={notify} />
+          )}
+
+          {activeTab === 'withdrawal_disbursements' && user.role === 'accountant' && (
             <ChairpersonApprovalPage user={user} onNotify={notify} />
           )}
 
           {activeTab === 'users' && isAdmin && (
-            <UsersPage user={user} usersList={usersList} onRefresh={() => loadData(user)} onNotify={notify} />
+            <UsersPage
+              user={user}
+              usersList={usersList}
+              onRefresh={() => loadData(user)}
+              onNotify={notify}
+              onRecoveryEmailSaved={handleRecoveryEmailSaved}
+            />
           )}
 
-          {activeTab === 'settings' && isAdmin && (
-            <SettingsPage settings={settings} setSettings={setSettings} onNotify={notify} />
+          {activeTab === 'system_lockdown' && isAdmin && (
+            <SystemAccessPage onNotify={notify} />
+          )}
+
+          {activeTab === 'policy_settings' && user.role === 'chairperson' && (
+            <SettingsPage user={user} view="policy_settings" settings={settings} setSettings={setSettings} onNotify={notify} />
+          )}
+
+          {activeTab === 'bank_account_configuration' && user.role === 'chairperson' && (
+            <SettingsPage user={user} view="bank_account_configuration" settings={settings} setSettings={setSettings} onNotify={notify} />
           )}
 
           {activeTab === 'backup' && isAdmin && <BackupPage onNotify={notify} />}
@@ -374,6 +693,10 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'share_commitments' && TAB_ROLES.share_commitments.includes(user.role) && (
+            <ShareCommitmentsPage user={user} memberProfile={memberProfile} onNotify={notify} />
+          )}
+
           {activeTab === 'savings' && !isAdmin && (
             <SavingsManagementPage
               user={user}
@@ -383,6 +706,10 @@ export default function App() {
               onRefresh={() => loadData(user)}
               onNotify={notify}
             />
+          )}
+
+          {activeTab === 'bank_slips' && user.role === 'member' && (
+            <BankSlipsPage memberProfile={memberProfile} settings={settings} onNotify={notify} />
           )}
 
           {activeTab === 'passbook' && !isAdmin && (
@@ -406,18 +733,33 @@ export default function App() {
           )}
 
           {activeTab === 'payroll' && canSeePayroll && (
-            <PayrollPage user={user} onRefresh={() => loadData(user)} onNotify={notify} />
+            <PayrollPage user={user} settings={settings} onRefresh={() => loadData(user)} onNotify={notify} />
           )}
 
           {activeTab === 'ledger' && canSeeLedger && (
-            <LedgerAuditPage user={user} onRefresh={() => loadData(user)} onNotify={notify} />
+            <LedgerAuditPage user={user} view="ledger" onRefresh={() => loadData(user)} onNotify={notify} />
+          )}
+
+          {activeTab === 'accountant_bank_slips' && user.role === 'accountant' && (
+            <AccountantBankSlipsPage user={user} settings={settings} onNavigate={setActiveTab} onNotify={notify} onRefresh={() => loadData(user)} />
+          )}
+
+          {activeTab === 'accountant_vouchers' && TAB_ROLES.accountant_vouchers.includes(user.role) && (
+            <AccountantVouchersPage user={user} settings={settings} onNotify={notify} />
           )}
 
           {activeTab === 'reports' && canSeeReports && (
             <ReportsPage reportSummary={reportSummary} loansList={loansList} />
           )}
+
+          {activeTab === 'stored_slips' && TAB_ROLES.stored_slips.includes(user.role) && (
+            <StoreSlipPage settings={settings} user={user} onNotify={notify} />
+          )}
+          </>
+          )}
         </main>
       </div>
     </div>
+    </SystemStatusContext.Provider>
   );
 }

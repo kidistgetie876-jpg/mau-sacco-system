@@ -1,8 +1,11 @@
 const { db } = require('../database/db');
+const { logSystemEvent } = require('./systemLogger');
 
 const USER_REFERENCE_CLEANUP_SQL = [
   'UPDATE audit_logs SET user_id = NULL WHERE user_id = ?',
+  'UPDATE system_logs SET user_id = NULL WHERE user_id = ?',
   'UPDATE members SET approved_by = NULL WHERE approved_by = ?',
+  'UPDATE bank_slips SET verified_by = NULL WHERE verified_by = ?',
   'UPDATE passbook_transactions SET recorded_by = NULL WHERE recorded_by = ?',
   'UPDATE payroll_deductions SET recorded_by = NULL WHERE recorded_by = ?',
   'UPDATE loans SET reviewed_by = NULL WHERE reviewed_by = ?',
@@ -10,6 +13,7 @@ const USER_REFERENCE_CLEANUP_SQL = [
   'UPDATE loan_schedule SET recorded_by = NULL WHERE recorded_by = ?',
   'UPDATE warnings SET issued_by = NULL WHERE issued_by = ?',
   'UPDATE financial_ledger SET recorded_by = NULL WHERE recorded_by = ?',
+  'UPDATE financial_vouchers SET issued_by = NULL WHERE issued_by = ?',
   'UPDATE dividend_distributions SET distributed_by = NULL WHERE distributed_by = ?',
   'UPDATE audit_findings SET created_by = NULL WHERE created_by = ?',
   'UPDATE audit_findings SET resolved_by = NULL WHERE resolved_by = ?',
@@ -28,6 +32,7 @@ function insertAuditLog(userId, action, entityType, entityId, details) {
     INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details)
     VALUES (?, ?, ?, ?, ?)
   `).run(userId, action, entityType, entityId, details);
+  logSystemEvent(db, userId, action, details);
 }
 
 function unlinkUserReferences(userId) {
@@ -37,6 +42,11 @@ function unlinkUserReferences(userId) {
 }
 
 function deleteMemberRecords(memberId, actorUserId, { deleteLinkedUser = true } = {}) {
+  db.prepare('DELETE FROM member_transaction_requests WHERE member_id = ?').run(memberId);
+  db.prepare('DELETE FROM saving_withdrawal_requests WHERE member_id = ?').run(memberId);
+  db.prepare('DELETE FROM bank_slips WHERE member_id = ?').run(memberId);
+  db.prepare('DELETE FROM financial_vouchers WHERE member_id = ?').run(memberId);
+  db.prepare('DELETE FROM payroll_approval_items WHERE member_id = ?').run(memberId);
   db.prepare(`
     DELETE FROM loan_schedule
     WHERE loan_id IN (SELECT id FROM loans WHERE member_id = ?)

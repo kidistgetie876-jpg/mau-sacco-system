@@ -7,8 +7,23 @@ const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/a
 const router = express.Router();
 const dbDir = path.join(__dirname, '..', 'database');
 const backupsDir = path.join(dbDir, 'backups');
+const SYSTEM_LOG_ROLES = new Set([
+  'admin',
+  'chairperson',
+  'loan_committee',
+  'accountant',
+  'finance',
+  'auditor',
+  'member',
+]);
 if (!fs.existsSync(backupsDir)) {
   fs.mkdirSync(backupsDir, { recursive: true });
+}
+
+function isValidDateFilter(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsedDate = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === value;
 }
 
 // 1. Admin Dashboard Monitoring Stats
@@ -32,25 +47,49 @@ router.get('/stats', authenticateToken, authorizeRoles('admin'), (req, res) => {
 
 // 2. System Activity & Security Logs
 router.get('/logs', authenticateToken, authorizeRoles('admin'), (req, res) => {
-  const actionFilter = req.query.action || '';
-  const query = actionFilter
-    ? `
-      SELECT a.*, u.username, u.role
-      FROM audit_logs a
-      LEFT JOIN users u ON a.user_id = u.id
-      WHERE a.action LIKE ?
-      ORDER BY a.id DESC LIMIT 300
-    `
-    : `
-      SELECT a.*, u.username, u.role
-      FROM audit_logs a
-      LEFT JOIN users u ON a.user_id = u.id
-      ORDER BY a.id DESC LIMIT 300
-    `;
+  const action = String(req.query.action || '').trim();
+  const role = String(req.query.role || '').trim();
+  const startDate = String(req.query.start_date || '').trim();
+  const endDate = String(req.query.end_date || '').trim();
+  if (role && !SYSTEM_LOG_ROLES.has(role)) {
+    return res.status(400).json({ error: 'Invalid user role filter.' });
+  }
+  if ((startDate && !isValidDateFilter(startDate)) || (endDate && !isValidDateFilter(endDate))) {
+    return res.status(400).json({ error: 'Date filters must be valid dates in YYYY-MM-DD format.' });
+  }
+  if (startDate && endDate && startDate > endDate) {
+    return res.status(400).json({ error: 'The start date must be on or before the end date.' });
+  }
 
-  const logs = actionFilter
-    ? db.prepare(query).all(`%${actionFilter}%`)
-    : db.prepare(query).all();
+  const conditions = [];
+  const parameters = [];
+  if (action) {
+    conditions.push('LOWER(s.action) LIKE LOWER(?)');
+    parameters.push(`%${action}%`);
+  }
+  if (role) {
+    conditions.push('u.role = ?');
+    parameters.push(role);
+  }
+  if (startDate) {
+    conditions.push('date(s.created_at) >= date(?)');
+    parameters.push(startDate);
+  }
+  if (endDate) {
+    conditions.push('date(s.created_at) <= date(?)');
+    parameters.push(endDate);
+  }
+
+  const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const logs = db.prepare(`
+    SELECT s.id, s.user_id, s.action, s.details, s.ip_address, s.created_at,
+           COALESCE(u.username, 'unknown') AS username, u.role
+    FROM system_logs s
+    LEFT JOIN users u ON s.user_id = u.id
+    ${whereClause}
+    ORDER BY s.id DESC
+  `).all(...parameters);
+  res.set('Cache-Control', 'no-store');
   res.json(logs);
 });
 

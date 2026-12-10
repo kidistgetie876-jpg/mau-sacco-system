@@ -1,5 +1,45 @@
 @import "tailwindcss";
 
+@page receipt {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@media print {
+  body.printing-receipt * {
+    visibility: hidden !important;
+  }
+
+  body.printing-receipt .receipt-print-root,
+  body.printing-receipt .receipt-print-root * {
+    visibility: visible !important;
+  }
+
+  body.printing-receipt .receipt-print-root {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    page: receipt;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    color: #0f172a !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  body.printing-receipt .receipt-print-root * {
+    box-shadow: none !important;
+  }
+
+  body.printing-receipt .receipt-print-root button {
+    display: none !important;
+  }
+}
+
 .app-shell {
   background-color: #f8fafc;
 }

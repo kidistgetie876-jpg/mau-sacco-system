@@ -4,6 +4,7 @@ const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/a
 const { getSetting } = require('../utils/settingsHelper');
 const { generateLoanSchedule } = require('../utils/loanCalculator');
 const { insertAuditLog, normalizeIds } = require('../utils/deletionHelpers');
+const { getActiveWorkflowAuthorization } = require('../utils/workflowAuthorizations');
 
 const router = express.Router();
 
@@ -146,6 +147,15 @@ router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'),
     guarantors,
   } = req.body;
 
+  const loanAuthorization = getActiveWorkflowAuthorization('LOAN');
+  if (!loanAuthorization) {
+    return res.status(409).json({
+      error: 'Loan applications are closed. There is no active LOAN authorization from the Chairperson.',
+      purpose: 'LOAN',
+      status: 'closed',
+    });
+  }
+
   let targetMemberId = Number(member_id);
   if (req.user.role === 'member') {
     const ownMember = db.prepare('SELECT id FROM members WHERE user_id = ?').get(req.user.id);
@@ -244,8 +254,17 @@ router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'),
     termMonths: months,
   });
 
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
+    const activeAuthorization = getActiveWorkflowAuthorization('LOAN');
+    if (!activeAuthorization) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({
+        error: 'Loan applications were closed before this application could be recorded.',
+        purpose: 'LOAN',
+        status: 'closed',
+      });
+    }
     const countRow = db.prepare('SELECT COUNT(*) AS count FROM loans').get();
     const loanCode = `LN-${new Date().getFullYear()}-${String(countRow.count + 1).padStart(4, '0')}`;
 

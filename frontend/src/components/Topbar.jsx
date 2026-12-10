@@ -15,20 +15,22 @@ import {
 import api from '../api/client';
 import { getProfilePhotoUrl } from '../utils/profilePhoto';
 import { useLanguage } from '../i18n/useLanguage';
+import { useSystemStatus } from '../contexts/SystemStatusContext';
 
 export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenProfile, onNavigate, onLogout, onNotify }) {
   const { language, setLanguage, t } = useLanguage();
+  const { systemStatus } = useSystemStatus();
+  const isNonAdminClosed = systemStatus.isSystemClosed && user.role !== 'admin';
   const notificationMemberId = memberProfile?.id;
   const canLoadNotifications =
-    ['accountant', 'chairperson'].includes(user.role) ||
-    (user.role === 'member' && Boolean(notificationMemberId));
+    ['accountant', 'finance', 'member', 'loan_committee', 'auditor', 'chairperson'].includes(user.role);
   const [menuOpen, setMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [notificationsLoading, setNotificationsLoading] = useState(canLoadNotifications);
   const [notificationsError, setNotificationsError] = useState('');
   const [theme, setTheme] = useState(() =>
-    localStorage.getItem('mau_sacco_theme') === 'dark' ? 'dark' : 'light'
+    sessionStorage.getItem('mau_sacco_theme') === 'dark' ? 'dark' : 'light'
   );
   const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
   const [passwords, setPasswords] = useState({
@@ -73,11 +75,26 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
     const root = document.documentElement;
     root.classList.toggle('dark', theme === 'dark');
     root.style.colorScheme = theme;
-    localStorage.setItem('mau_sacco_theme', theme);
+    sessionStorage.setItem('mau_sacco_theme', theme);
   }, [theme]);
 
   const loadNotifications = useCallback(async () => {
     try {
+      const roleResponse = await api.get('/savings/role-notifications');
+      const roleNotifications = (Array.isArray(roleResponse.data) ? roleResponse.data : [])
+        .filter((notification) => !notification.read_at)
+        .map((notification) => ({
+          id: `role-${notification.id}`,
+          roleNotificationId: notification.id,
+          title: notification.title,
+          detail: `${notification.detail}${notification.opened_by_name ? ` · Opened by ${notification.opened_by_name}` : ''}`,
+          targetTab: notification.target_tab,
+          monthName: notification.month_name,
+          budgetYear: notification.budget_year,
+          period: notification.period,
+        }));
+
+      let operationalNotifications = [];
       if (['accountant', 'chairperson'].includes(user.role)) {
         const [transactionsResponse, payrollResponse] = await Promise.all([
           api.get('/savings/pending-transactions'),
@@ -89,8 +106,7 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
         const payrollBatches = Array.isArray(payrollResponse.data)
           ? payrollResponse.data.filter(Boolean)
           : [];
-        setNotificationsError('');
-        setNotifications([
+        operationalNotifications = [
           ...memberRequests.map((request) => ({
             id: `transaction-${request.id}`,
             title: `${request.member_name || 'Member'} · ${request.account_type?.replace(/_/g, ' ') || 'Savings'} ${request.tx_type || 'request'}`,
@@ -101,30 +117,30 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
             title: `Payroll approval · ${batch.payroll_period || 'Payroll batch'}`,
             detail: `${Number(batch.member_count || 0)} members · ${Number(batch.total_amount || 0).toLocaleString()} ETB`,
           })),
-        ]);
+        ];
       } else if (user.role === 'member' && notificationMemberId) {
         const response = await api.get(`/passbook/${notificationMemberId}`);
         const transactions = Array.isArray(response.data?.transactions)
           ? response.data.transactions
           : [];
-        setNotificationsError('');
-        setNotifications(
-          transactions
-            .filter((transaction) => ['pending', 'rejected'].includes(
-              transaction.approval_status ?? transaction.status
-            ))
-            .map((transaction) => ({
-              id: `member-transaction-${transaction.id}`,
-              title: `${transaction.account_type?.replace(/_/g, ' ') || 'Savings'} ${transaction.tx_type || 'request'}`,
-              detail: `${Number(transaction.amount || 0).toLocaleString()} ETB · ${
-                transaction.approval_status_label ||
-                (transaction.approval_status === 'rejected' || transaction.status === 'rejected'
-                  ? 'Rejected'
-                  : 'Pending verification')
-              }`,
-            }))
-        );
+        operationalNotifications = transactions
+          .filter((transaction) => ['pending', 'rejected'].includes(
+            transaction.approval_status ?? transaction.status
+          ))
+          .map((transaction) => ({
+            id: `member-transaction-${transaction.id}`,
+            title: `${transaction.account_type?.replace(/_/g, ' ') || 'Savings'} ${transaction.tx_type || 'request'}`,
+            detail: `${Number(transaction.amount || 0).toLocaleString()} ETB · ${
+              transaction.approval_status_label ||
+              (transaction.approval_status === 'rejected' || transaction.status === 'rejected'
+                ? 'Rejected'
+                : 'Pending verification')
+            }`,
+          }));
       }
+
+      setNotificationsError('');
+      setNotifications([...roleNotifications, ...operationalNotifications]);
     } catch (error) {
       setNotificationsError(error.response?.data?.error || 'Could not load notifications.');
     } finally {
@@ -186,40 +202,50 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
 
   return (
     <>
-      <header className="sticky top-0 z-10 border-b border-slate-200 bg-white shadow-sm">
+      <header className="sticky top-0 z-50 border-b border-slate-200 bg-white shadow-sm">
         <div className="bg-sky-600 px-4 py-1.5 text-white sm:px-6">
           <div className="mx-auto flex max-w-screen-2xl items-center justify-between gap-3 text-[11px] sm:text-xs">
             <p className="inline-flex min-w-0 items-center gap-1.5">
               <Building2 size={13} className="shrink-0" />
-              <span className="truncate">{t('Mekdela Amba University — Staff Saving & Credit Cooperative')}</span>
+              <span className="truncate">
+                {systemStatus.isSystemClosed
+                  ? `${systemStatus.title} · ${systemStatus.reason}`
+                  : t('Mekdela Amba University — Staff Saving & Credit Cooperative')}
+              </span>
             </p>
             <p className="inline-flex shrink-0 items-center gap-1.5">
               <CalendarDays size={13} />
-              <span>{t('Staff Portal')} · {todayLabel}</span>
+              <span>
+                {systemStatus.isSystemClosed ? t('System Closed') : t('Staff Portal')} · {todayLabel}
+              </span>
             </p>
           </div>
         </div>
 
         <div className="mx-auto flex w-full max-w-screen-2xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
-            <button
+            {!isNonAdminClosed && <button
               onClick={onToggleSidebar}
               className="rounded-lg p-2 text-slate-600 hover:bg-sky-50 hover:text-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 cursor-pointer lg:hidden"
               aria-label={t('Toggle Menu')}
             >
               <Menu size={20} />
-            </button>
+            </button>}
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-100">
               <Building2 size={21} />
             </span>
             <div className="min-w-0">
-              <h1 className="truncate text-base font-bold tracking-wide text-sky-600 sm:text-lg">MAU SACCO</h1>
-              <p className="truncate text-[11px] font-medium text-slate-500 sm:text-xs">{t('Growing Together')}</p>
+              <h1 className="truncate text-base font-bold tracking-wide text-sky-600 sm:text-lg">
+                {systemStatus.isSystemClosed ? systemStatus.title : 'MAU SACCO'}
+              </h1>
+              <p className="truncate text-[11px] font-medium text-slate-500 sm:text-xs">
+                {systemStatus.isSystemClosed ? systemStatus.subtitle : t('Growing Together')}
+              </p>
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            <div className="relative" ref={notificationsRef}>
+            {!isNonAdminClosed && <div className="relative" ref={notificationsRef}>
               <button
                 type="button"
                 onClick={() => {
@@ -276,9 +302,30 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
                   ) : (
                     <ul className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
                       {notifications.slice(0, 10).map((notification) => (
-                        <li key={notification.id} className="px-4 py-3">
-                          <p className="text-sm font-semibold capitalize text-slate-800">{notification.title}</p>
-                          <p className="mt-1 break-words text-xs text-slate-500">{notification.detail}</p>
+                        <li key={notification.id}>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (notification.roleNotificationId) {
+                                sessionStorage.setItem('mau_sacco_authorized_month', notification.period || '');
+                                sessionStorage.setItem('mau_sacco_authorized_budget_year', String(notification.budgetYear || ''));
+                                try {
+                                  await api.patch(`/savings/role-notifications/${notification.roleNotificationId}/read`);
+                                } catch {
+                                  // Keep navigation working even if read-state update fails.
+                                }
+                                setNotificationsOpen(false);
+                                onNavigate(notification.targetTab || 'dashboard');
+                              }
+                            }}
+                            className="w-full px-4 py-3 text-left hover:bg-sky-50"
+                          >
+                            <p className="text-sm font-semibold capitalize text-slate-800">{notification.title}</p>
+                            <p className="mt-1 break-words text-xs text-slate-500">{notification.detail}</p>
+                            {notification.roleNotificationId && (
+                              <p className="mt-1 text-xs font-semibold text-sky-700">Open authorized {notification.period} workflow</p>
+                            )}
+                          </button>
                         </li>
                       ))}
                     </ul>
@@ -288,16 +335,20 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
                       type="button"
                       onClick={() => {
                         setNotificationsOpen(false);
-                        onNavigate(canReviewApprovals ? 'dashboard' : 'passbook');
+                        onNavigate(user.role === 'accountant'
+                          ? 'accountant_bank_slips'
+                          : canReviewApprovals ? 'dashboard' : 'passbook');
                       }}
                       className="w-full border-t border-slate-100 px-4 py-3 text-left text-sm font-semibold text-sky-700 hover:bg-sky-50"
                     >
-                      {canReviewApprovals ? t('Open approval dashboard') : t('Open passbook')}
+                      {user.role === 'accountant'
+                        ? t('Open bank and payroll verification')
+                        : canReviewApprovals ? t('Open approval dashboard') : t('Open passbook')}
                     </button>
                   )}
                 </div>
               )}
-            </div>
+            </div>}
 
             <button
               type="button"

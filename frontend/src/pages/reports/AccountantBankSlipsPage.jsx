@@ -1,0 +1,658 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CheckCircle2, Eye, RefreshCw, ShieldAlert, XCircle } from 'lucide-react';
+import api from '../../api/client';
+import OfficialBankAccount from '../../components/OfficialBankAccount';
+import PayrollDepositProof from '../../components/PayrollDepositProof';
+import SystemBankSlipReceipt from '../../components/SystemBankSlipReceipt';
+import { useLanguage } from '../../i18n/useLanguage';
+
+const SYSTEM_REFERENCE_RE = /^CBE-REF-\d{8}-\d{4}$/;
+
+const formatEtb = (value) => {
+  if (value === null || value === undefined || value === '') return '—';
+  const amount = Number(value);
+  return Number.isFinite(amount)
+    ? `${amount.toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`
+    : '—';
+};
+
+const formatDate = (value) => {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
+};
+
+const isValidSystemSlip = (slip) => (
+  slip
+  && Number.isInteger(Number(slip.id))
+  && Number(slip.id) > 0
+  && SYSTEM_REFERENCE_RE.test(String(slip.system_reference || ''))
+  && ['deposit', 'withdrawal'].includes(slip.transaction_type)
+  && Boolean(String(slip.member_code || '').trim())
+  && Boolean(String(slip.member_name || '').trim())
+  && Number.isFinite(Number(slip.expected_amount))
+  && Number(slip.expected_amount) > 0
+);
+
+export default function AccountantBankSlipsPage({ settings = [], onNavigate, onNotify, onRefresh }) {
+  const { t } = useLanguage();
+  const [slips, setSlips] = useState([]);
+  const [payrollBatches, setPayrollBatches] = useState([]);
+  const [selectedSlip, setSelectedSlip] = useState(null);
+  const [selectedPayrollBatch, setSelectedPayrollBatch] = useState(null);
+  const [form, setForm] = useState({
+    verified_amount: '',
+    bank_reference: '',
+    rejection_note: '',
+  });
+  const [payrollForm, setPayrollForm] = useState({
+    verified_amount: '',
+    bank_reference: '',
+    rejection_reason: '',
+  });
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [payrollSubmitting, setPayrollSubmitting] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [documentPreview, setDocumentPreview] = useState(null);
+  const [systemSlipPreview, setSystemSlipPreview] = useState(null);
+  const requestInFlight = useRef(false);
+
+  useEffect(() => () => {
+    if (documentPreview?.url) URL.revokeObjectURL(documentPreview.url);
+  }, [documentPreview]);
+
+  const loadSlips = useCallback(async (isRefresh = false, silent = false) => {
+    if (requestInFlight.current) return;
+    requestInFlight.current = true;
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
+    setLoadError('');
+    try {
+      const [response, payrollResponse] = await Promise.all([
+        api.get('/savings/bank-slips/inbox'),
+        api.get('/payroll/pending-approval-batches'),
+      ]);
+      setSlips(Array.isArray(response.data) ? response.data.filter(isValidSystemSlip) : []);
+      setPayrollBatches(Array.isArray(payrollResponse.data) ? payrollResponse.data.filter(Boolean) : []);
+    } catch (error) {
+      const message = error.response?.data?.error || 'Could not load member bank slips.';
+      setLoadError(message);
+      if (!silent) onNotify('error', message);
+    } finally {
+      requestInFlight.current = false;
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [onNotify]);
+
+  useEffect(() => {
+    void loadSlips();
+    const intervalId = window.setInterval(() => {
+      void loadSlips(true, true);
+    }, 5000);
+    return () => window.clearInterval(intervalId);
+  }, [loadSlips]);
+
+  const selectSlip = (slip) => {
+    setSelectedPayrollBatch(null);
+    setSelectedSlip(slip);
+    setForm({
+      verified_amount: '',
+      bank_reference: slip.deposit_reference || '',
+      rejection_note: '',
+    });
+  };
+
+  const closeSelection = () => {
+    setSelectedSlip(null);
+    setForm({ verified_amount: '', bank_reference: '', rejection_note: '' });
+  };
+
+  const selectPayrollBatch = (batch) => {
+    setSelectedSlip(null);
+    setSelectedPayrollBatch(batch);
+    setPayrollForm({ verified_amount: '', bank_reference: '', rejection_reason: '' });
+  };
+
+  const closePayrollSelection = () => {
+    setSelectedPayrollBatch(null);
+    setPayrollForm({ verified_amount: '', bank_reference: '', rejection_reason: '' });
+  };
+
+  const handleViewDocument = async (slip) => {
+    try {
+      const response = await api.get(`/savings/bank-slips/${slip.id}/document`, {
+        responseType: 'blob',
+      });
+      setDocumentPreview({
+        url: URL.createObjectURL(response.data),
+        name: slip.bank_document_original_name || 'Uploaded bank document',
+      });
+    } catch (error) {
+      onNotify('error', error.response?.data?.error || 'Could not load the uploaded bank document.');
+    }
+  };
+
+  const handleVerify = async (event) => {
+    event.preventDefault();
+    if (!selectedSlip || submitting) return;
+    const isShareCapitalSlip = selectedSlip.account_type === 'share';
+    const amount = Number(form.verified_amount);
+    if (!Number.isFinite(amount) || amount <= 0 || !form.bank_reference.trim()) {
+      onNotify('error', 'Enter the amount and bank reference confirmed on the CBE statement.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const response = await api.post(`/savings/bank-slips/${selectedSlip.id}/verify`, {
+        verified_amount: amount,
+        bank_reference: form.bank_reference.trim(),
+      });
+      const shareUpdateNotice = isShareCapitalSlip
+        ? ' Member share count and share capital were updated immediately.'
+        : '';
+      onNotify('success', `${response.data.message}${shareUpdateNotice} The slip is ready in Official Vouchers.`);
+      closeSelection();
+      await loadSlips(true);
+      if (isShareCapitalSlip && onRefresh) await onRefresh();
+    } catch (error) {
+      onNotify('error', error.response?.data?.error || 'Failed to reconcile bank slip.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleReject = async () => {
+    if (!selectedSlip || submitting || !form.rejection_note.trim()) return;
+    setSubmitting(true);
+    try {
+      await api.post(`/savings/bank-slips/${selectedSlip.id}/reject`, {
+        note: form.rejection_note.trim(),
+      });
+      onNotify('success', 'Bank slip rejected.');
+      closeSelection();
+      await loadSlips(true);
+    } catch (error) {
+      onNotify('error', error.response?.data?.error || 'Failed to reject bank slip.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handlePayrollReview = async (event, decision) => {
+    event?.preventDefault();
+    if (!selectedPayrollBatch || payrollSubmitting) return;
+
+    const verifiedAmount = Number(payrollForm.verified_amount);
+    if (decision === 'approve') {
+      if (!Number.isFinite(verifiedAmount) || verifiedAmount <= 0 || !payrollForm.bank_reference.trim()) {
+        onNotify('error', 'Enter the statement-confirmed amount and bank reference.');
+        return;
+      }
+      if (Math.round(verifiedAmount * 100) !== Math.round(Number(selectedPayrollBatch.total_amount) * 100)) {
+        onNotify('error', `The confirmed amount must match the payroll total of ${formatEtb(selectedPayrollBatch.total_amount)}.`);
+        return;
+      }
+    } else if (!payrollForm.rejection_reason.trim()) {
+      onNotify('error', 'Enter a reason before rejecting this payroll batch.');
+      return;
+    }
+
+    setPayrollSubmitting(true);
+    try {
+      const response = await api.post(`/payroll/${selectedPayrollBatch.batch_id}/review`, {
+        decision,
+        verified_amount: decision === 'approve' ? verifiedAmount : undefined,
+        bank_reference: decision === 'approve' ? payrollForm.bank_reference.trim() : undefined,
+        rejection_reason: decision === 'reject' ? payrollForm.rejection_reason.trim() : undefined,
+      });
+      if (decision === 'approve') {
+        const receiptNumber = response.data.official_receipt?.voucher_no;
+        const receiptCount = Array.isArray(response.data.vouchers) ? response.data.vouchers.length : 0;
+        onNotify(
+          'success',
+          receiptNumber
+            ? `${response.data.message} Official Receipt ${receiptNumber} is ready in Finance payroll history and Official Vouchers.`
+            : `${response.data.message} ${receiptCount} official receipt(s) issued.`
+        );
+      } else {
+        onNotify('success', 'Payroll batch rejected.');
+      }
+      setPayrollBatches((current) => current.filter(
+        (batch) => batch.batch_id !== selectedPayrollBatch.batch_id
+      ));
+      closePayrollSelection();
+      await loadSlips(true);
+      if (decision === 'approve' && onRefresh) await onRefresh();
+    } catch (error) {
+      onNotify('error', error.response?.data?.error || `Failed to ${decision} payroll batch.`);
+    } finally {
+      setPayrollSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <OfficialBankAccount settings={settings} />
+      <header className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Bank Slip / Payroll Verification</h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Reconcile member bank slips and verify submitted payroll batches against the bank statement.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => loadSlips(true)}
+          disabled={refreshing || loading}
+          className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        >
+          <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
+          Refresh
+        </button>
+      </header>
+
+      {loadError && (
+        <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
+          {loadError}
+        </div>
+      )}
+
+      {selectedSlip && (
+        <section className="rounded-xl border border-blue-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Reconcile selected bank slip</h2>
+              <p className="mt-1 text-sm text-slate-600">
+                Compare the system amount below with the official CBE statement before confirming.
+              </p>
+            </div>
+            <button type="button" onClick={closeSelection} className="text-sm font-semibold text-slate-600 hover:text-slate-900">
+              Close
+            </button>
+          </div>
+
+          <dl className="mt-4 grid gap-3 rounded-lg bg-slate-50 p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+            <div><dt className="text-slate-500">Member</dt><dd className="font-semibold text-slate-900">{selectedSlip.member_name}</dd></div>
+            <div><dt className="text-slate-500">Member ID</dt><dd className="font-semibold text-slate-900">{selectedSlip.member_code}</dd></div>
+            <div><dt className="text-slate-500">Member Account No.</dt><dd className="font-semibold text-slate-900">{selectedSlip.account_no || 'Not on file'}</dd></div>
+            <div><dt className="text-slate-500">Transaction</dt><dd className="font-semibold capitalize text-slate-900">{selectedSlip.transaction_type}</dd></div>
+            <div><dt className="text-slate-500">System reference</dt><dd className="font-semibold text-slate-900">{selectedSlip.system_reference}</dd></div>
+            <div><dt className="text-slate-500">System amount</dt><dd className="font-semibold text-blue-900">{formatEtb(selectedSlip.expected_amount)}</dd></div>
+            <div><dt className="text-slate-500">Previous balance</dt><dd className="font-semibold text-slate-900">{formatEtb(selectedSlip.previous_balance)}</dd></div>
+            <div><dt className="text-slate-500">Projected balance</dt><dd className="font-semibold text-slate-900">{formatEtb(selectedSlip.new_balance)}</dd></div>
+            <div><dt className="text-slate-500">Submitted</dt><dd className="font-semibold text-slate-900">{formatDate(selectedSlip.submitted_at || selectedSlip.created_at)}</dd></div>
+            <div><dt className="text-slate-500">Member CBE deposit reference</dt><dd className="break-all font-semibold text-slate-900">{selectedSlip.deposit_reference || 'Not provided on legacy slip'}</dd></div>
+            <div><dt className="text-slate-500">Member deposit date</dt><dd className="font-semibold text-slate-900">{selectedSlip.deposit_date || '—'}</dd></div>
+            <div className="sm:col-span-2 lg:col-span-4">
+              <dt className="text-slate-500">System-generated slip reference</dt>
+              <dd className="mt-1 flex flex-wrap items-center gap-2 font-semibold text-slate-900">
+                <span>{selectedSlip.system_reference} · {formatEtb(selectedSlip.expected_amount)}</span>
+                <button
+                  type="button"
+                  onClick={() => setSystemSlipPreview(selectedSlip)}
+                  className="inline-flex items-center gap-1 rounded-md border border-blue-300 px-2 py-1 text-xs font-semibold text-blue-800 hover:bg-blue-50"
+                >
+                  <Eye size={14} />
+                  View / Print system slip
+                </button>
+                {selectedSlip.bank_document_filename && (
+                  <span className="text-xs font-normal text-slate-500">Legacy uploaded attachment:</span>
+                )}
+                {selectedSlip.bank_document_filename && (
+                  <button
+                    type="button"
+                    onClick={() => handleViewDocument(selectedSlip)}
+                    className="inline-flex items-center gap-1 rounded-md border border-blue-300 px-2 py-1 text-xs font-semibold text-blue-800 hover:bg-blue-50"
+                  >
+                    <Eye size={14} />
+                    View attachment
+                  </button>
+                )}
+              </dd>
+            </div>
+          </dl>
+
+          <form onSubmit={handleVerify} className="mt-5 grid gap-4 md:grid-cols-2">
+            <label className="text-sm font-medium text-slate-700">
+              Amount confirmed on CBE statement (ETB)
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                required
+                value={form.verified_amount}
+                onChange={(event) => setForm((current) => ({ ...current, verified_amount: event.target.value }))}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                placeholder="Enter reconciled amount"
+              />
+            </label>
+            <label className="text-sm font-medium text-slate-700">
+              Actual CBE bank reference
+              <input
+                type="text"
+                maxLength={200}
+                required
+                value={form.bank_reference}
+                onChange={(event) => setForm((current) => ({ ...current, bank_reference: event.target.value }))}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                placeholder="Enter reference from statement"
+              />
+            </label>
+            <div className="flex flex-wrap gap-2 md:col-span-2">
+              <button
+                type="submit"
+                disabled={submitting}
+                className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                <CheckCircle2 size={16} />
+                {submitting ? 'Processing…' : 'Reconcile CBE Statement'}
+              </button>
+            </div>
+          </form>
+
+          <div className="mt-5 border-t border-slate-200 pt-4">
+            <label className="block text-sm font-medium text-slate-700">
+              Rejection reason
+              <textarea
+                rows="2"
+                maxLength={500}
+                value={form.rejection_note}
+                onChange={(event) => setForm((current) => ({ ...current, rejection_note: event.target.value }))}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                placeholder="Required if the slip cannot be reconciled"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={handleReject}
+              disabled={submitting || !form.rejection_note.trim()}
+              className="mt-2 inline-flex items-center gap-2 rounded-lg border border-rose-300 px-4 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+            >
+              <XCircle size={16} />
+              Reject slip
+            </button>
+          </div>
+        </section>
+      )}
+
+      {selectedPayrollBatch && (
+        <section className="rounded-xl border border-blue-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">{t('Inspect and verify monthly payroll deposit')}</h2>
+              <p className="mt-1 text-sm text-slate-600">
+                {selectedPayrollBatch.receipt_status === 'submitted_awaiting_receipt'
+                  ? t("Compare Finance's deposit proof with the bank statement. Member savings and treasury were posted on Finance submission; verification will not post them again.")
+                  : t('This is a legacy payroll submission. Verify the bank statement before approving; approval will post the payroll deductions.')}
+              </p>
+            </div>
+            <button type="button" onClick={closePayrollSelection} className="text-sm font-semibold text-slate-600 hover:text-slate-900">
+              Close
+            </button>
+          </div>
+          <dl className="mt-4 grid gap-3 rounded-lg bg-slate-50 p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+            <div><dt className="text-slate-500">Payroll period</dt><dd className="font-semibold text-slate-900">{selectedPayrollBatch.payroll_period}</dd></div>
+            <div><dt className="text-slate-500">Members</dt><dd className="font-semibold text-slate-900">{selectedPayrollBatch.member_count}</dd></div>
+            <div><dt className="text-slate-500">Expected batch total</dt><dd className="font-semibold text-blue-900">{formatEtb(selectedPayrollBatch.total_amount)}</dd></div>
+            <div><dt className="text-slate-500">Authorized by</dt><dd className="font-semibold text-slate-900">{selectedPayrollBatch.requested_by_name || '—'}</dd></div>
+            <div><dt className="text-slate-500">Finance deposit reference</dt><dd className="font-semibold text-slate-900">{selectedPayrollBatch.deposit_reference || 'Legacy batch'}</dd></div>
+            <div><dt className="text-slate-500">Finance deposit date</dt><dd className="font-semibold text-slate-900">{selectedPayrollBatch.deposit_date || '—'}</dd></div>
+            <div><dt className="text-slate-500">Breakdown submitted by</dt><dd className="font-semibold text-slate-900">{selectedPayrollBatch.submitted_by_name || '—'}</dd></div>
+          </dl>
+          {selectedPayrollBatch.deposit_proof_type === 'system_generated' && (
+            <div className="mt-4">
+              <PayrollDepositProof batch={selectedPayrollBatch} settings={settings} />
+            </div>
+          )}
+          <form onSubmit={(event) => handlePayrollReview(event, 'approve')} className="mt-5 grid gap-4 md:grid-cols-2">
+            <label className="text-sm font-medium text-slate-700">
+              Bank statement amount confirmed by Accountant (ETB)
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                required
+                value={payrollForm.verified_amount}
+                onChange={(event) => setPayrollForm((current) => ({ ...current, verified_amount: event.target.value }))}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                placeholder="Enter reconciled amount"
+              />
+            </label>
+            <label className="text-sm font-medium text-slate-700">
+              Bank statement reference confirmed by Accountant
+              <input
+                type="text"
+                maxLength={200}
+                required
+                value={payrollForm.bank_reference}
+                onChange={(event) => setPayrollForm((current) => ({ ...current, bank_reference: event.target.value }))}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                placeholder="Enter reference from statement"
+              />
+            </label>
+            <div className="flex flex-wrap gap-2 md:col-span-2">
+              <button
+                type="submit"
+                disabled={payrollSubmitting}
+                className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                <CheckCircle2 size={16} />
+                {payrollSubmitting
+                  ? 'Processing…'
+                  : selectedPayrollBatch.receipt_status === 'submitted_awaiting_receipt'
+                    ? t('Confirm Deposit & Issue Official Receipt')
+                    : t('Verify and Post Legacy Payroll')}
+              </button>
+            </div>
+          </form>
+          {selectedPayrollBatch.receipt_status !== 'submitted_awaiting_receipt' && (
+          <div className="mt-5 border-t border-slate-200 pt-4">
+            <label className="block text-sm font-medium text-slate-700">
+              Rejection reason
+              <textarea
+                rows="2"
+                maxLength={500}
+                value={payrollForm.rejection_reason}
+                onChange={(event) => setPayrollForm((current) => ({ ...current, rejection_reason: event.target.value }))}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                placeholder="Required if the payroll batch cannot be reconciled"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={(event) => handlePayrollReview(event, 'reject')}
+              disabled={payrollSubmitting || !payrollForm.rejection_reason.trim()}
+              className="mt-2 inline-flex items-center gap-2 rounded-lg border border-rose-300 px-4 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+            >
+              <XCircle size={16} />
+              Reject payroll batch
+            </button>
+          </div>
+          )}
+        </section>
+      )}
+
+      <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+          <div>
+            <h2 className="font-bold text-slate-900">Payroll Verification</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              {payrollBatches.length} payroll batch(es) awaiting Accountant receipt
+            </p>
+          </div>
+        </div>
+        {payrollBatches.length === 0 ? (
+          <p className="p-5 text-sm text-slate-500">No payroll batches are awaiting verification.</p>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {payrollBatches.map((batch) => (
+              <article key={batch.batch_id} className="flex flex-wrap items-center justify-between gap-4 p-5">
+                <div>
+                  <p className="font-semibold text-slate-900">{batch.payroll_period} · {batch.member_count} members</p>
+                  <p className="mt-1 text-sm font-bold text-blue-900">{formatEtb(batch.total_amount)}</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Authorized by {batch.requested_by_name || '—'} · Breakdown submitted by {batch.submitted_by_name || '—'}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    CBE deposit: {batch.deposit_reference || '—'} · {batch.deposit_date || '—'} · Received {formatDate(batch.finance_posted_at || batch.submitted_at)}
+                  </p>
+                  {batch.deposit_proof_type === 'system_generated' && (
+                    <p className="mt-1 text-xs font-semibold text-blue-800">System-generated Finance deposit proof attached</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => selectPayrollBatch(batch)}
+                  className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+                >
+                  Inspect deposit proof
+                </button>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+          <div>
+            <h2 className="font-bold text-slate-900">Member Bank Slips</h2>
+            <p className="mt-1 text-xs text-slate-500">{slips.length} valid system slip(s)</p>
+          </div>
+        </div>
+        {loading ? (
+          <p className="p-5 text-sm text-slate-500">Loading bank slips…</p>
+        ) : slips.length === 0 ? (
+          <div className="p-8 text-center">
+            <ShieldAlert className="mx-auto text-slate-400" size={28} />
+            <p className="mt-2 text-sm font-medium text-slate-700">No valid member bank slips are available.</p>
+            <p className="mt-1 text-xs text-slate-500">Incomplete or legacy records are excluded from this verification queue.</p>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {slips.map((slip) => (
+              <article key={slip.id} className="flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between">
+                <div className="grid flex-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div><p className="text-xs text-slate-500">Member</p><p className="font-semibold text-slate-900">{slip.member_name}</p><p className="text-xs text-slate-500">{slip.member_code} · Member account {slip.account_no || 'Not on file'}</p></div>
+                  <div><p className="text-xs text-slate-500">Transaction / reference</p><p className="font-semibold capitalize text-slate-900">{slip.transaction_type}</p><p className="text-xs text-slate-500">{slip.system_reference}</p></div>
+                  <div><p className="text-xs text-slate-500">System amount</p><p className="font-bold text-blue-900">{formatEtb(slip.expected_amount)}</p><p className="text-xs text-slate-500">{slip.account_type?.replace(/_/g, ' ') || '—'}</p></div>
+                  <div>
+                    <p className="text-xs text-slate-500">Submitted</p>
+                    <p className="font-medium text-slate-900">{formatDate(slip.submitted_at || slip.created_at)}</p>
+                    {slip.deposit_reference && <p className="mt-1 break-all text-xs text-blue-800">Member reference: {slip.deposit_reference}</p>}
+                    {slip.deposit_date && <p className="text-xs text-slate-500">Deposit date: {slip.deposit_date}</p>}
+                    <p className="text-xs text-slate-500">Previous balance: {formatEtb(slip.previous_balance)}</p>
+                    <span className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${
+                      ['submitted', 'submitted_for_verification'].includes(slip.status)
+                        ? 'bg-amber-100 text-amber-800'
+                        : slip.status === 'verified'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-slate-100 text-slate-700'
+                    }`}>
+                      {slip.status}
+                    </span>
+                    {slip.bank_reference && (
+                      <p className="text-xs text-emerald-700">
+                        {slip.status === 'verified' ? `Reconciled: ${formatEtb(slip.amount)} · ` : 'Bank reference: '}
+                        {slip.bank_reference}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSystemSlipPreview(slip)}
+                    className="inline-flex items-center gap-2 rounded-lg border border-blue-300 px-3 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50"
+                  >
+                    <Eye size={16} />
+                    View system slip
+                  </button>
+                  {slip.bank_document_filename && (
+                    <button
+                      type="button"
+                      onClick={() => handleViewDocument(slip)}
+                      className="inline-flex items-center gap-2 rounded-lg border border-sky-300 px-3 py-2 text-sm font-semibold text-sky-800 hover:bg-sky-50"
+                    >
+                      <Eye size={16} />
+                      View bank slip
+                    </button>
+                  )}
+                  {['submitted', 'submitted_for_verification'].includes(slip.status) && slip.transaction_type === 'deposit' ? (
+                    <button
+                      type="button"
+                      onClick={() => selectSlip(slip)}
+                      className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+                    >
+                      Reconcile CBE Statement
+                    </button>
+                  ) : ['submitted', 'submitted_for_verification'].includes(slip.status) ? (
+                    <span className="rounded-lg bg-slate-100 px-4 py-2 text-sm font-medium text-slate-600">
+                      Not eligible for deposit reconciliation
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate?.('accountant_vouchers')}
+                      className="rounded-lg border border-blue-300 px-4 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50"
+                    >
+                      View Official Vouchers
+                    </button>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+      {documentPreview && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/75 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Uploaded bank document"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setDocumentPreview(null);
+          }}
+        >
+          <section className="max-h-[90vh] w-full max-w-4xl overflow-auto rounded-xl bg-white p-4 shadow-xl">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="font-semibold text-slate-900">{documentPreview.name}</h2>
+              <button
+                type="button"
+                onClick={() => setDocumentPreview(null)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700"
+              >
+                Close
+              </button>
+            </div>
+            <img src={documentPreview.url} alt="Uploaded official bank deposit slip" className="mx-auto max-h-[75vh] max-w-full object-contain" />
+          </section>
+        </div>
+      )}
+      {systemSlipPreview && (
+        <div
+          className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-slate-950/75 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="System-generated bank slip"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setSystemSlipPreview(null);
+          }}
+        >
+          <div className="w-full max-w-3xl">
+            <SystemBankSlipReceipt
+              slip={systemSlipPreview}
+              settings={settings}
+              onClose={() => setSystemSlipPreview(null)}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

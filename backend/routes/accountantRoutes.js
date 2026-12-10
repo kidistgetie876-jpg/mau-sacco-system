@@ -58,7 +58,7 @@ router.get(
     }
 
     const transactions = db.prepare(`
-      SELECT p.id, p.tx_date AS transaction_date, 'passbook' AS source,
+      SELECT p.id AS id, p.tx_date AS transaction_date, 'passbook' AS source,
         account_type AS category, tx_type AS transaction_type, amount,
         reference_no AS reference, remarks AS description, m.full_name, m.member_code
       FROM passbook_transactions p
@@ -93,11 +93,7 @@ router.get(
       ORDER BY transaction_date DESC, id DESC
     `).all(date, date, date, date);
 
-    res.json({
-      date,
-      count: transactions.length,
-      transactions,
-    });
+    res.json(transactions);
   }
 );
 

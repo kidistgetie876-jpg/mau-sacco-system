@@ -7,6 +7,7 @@ import {
   CloudSun,
   LoaderCircle,
   LockKeyhole,
+  Mail,
   MoonStar,
   ShieldCheck,
   ShieldAlert,
@@ -15,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import api from '../api/client';
+import SystemShutdownCard from '../components/SystemShutdownCard';
 import { useLanguage } from '../i18n/useLanguage';
 
 function getLocalGreeting() {
@@ -33,10 +35,21 @@ export default function LoginPage({ onLogin }) {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showResetModal, setShowResetModal] = useState(false);
+  const [showAdminResetModal, setShowAdminResetModal] = useState(false);
+  const [adminResetStep, setAdminResetStep] = useState('email');
+  const [adminResetEmail, setAdminResetEmail] = useState('');
+  const [adminResetCode, setAdminResetCode] = useState('');
+  const [adminResetPassword, setAdminResetPassword] = useState('');
+  const [adminResetConfirmPassword, setAdminResetConfirmPassword] = useState('');
+  const [adminResetError, setAdminResetError] = useState('');
+  const [adminResetNotice, setAdminResetNotice] = useState('');
+  const [adminResetLoading, setAdminResetLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(false);
+  const [loginShutdown, setLoginShutdown] = useState(null);
   const resetDialogRef = useRef(null);
+  const adminResetDialogRef = useRef(null);
   const [greeting, setGreeting] = useState(getLocalGreeting);
   const GreetingIcon = greeting.Icon;
 
@@ -54,6 +67,29 @@ export default function LoginPage({ onLogin }) {
     if (!showResetModal && dialog.open) dialog.close();
   }, [showResetModal]);
 
+  useEffect(() => {
+    const dialog = adminResetDialogRef.current;
+    if (!dialog) return;
+
+    if (showAdminResetModal && !dialog.open) dialog.showModal();
+    if (!showAdminResetModal && dialog.open) dialog.close();
+  }, [showAdminResetModal]);
+
+  const handleAuthError = (requestError, fallback) => {
+    const responseData = requestError.response?.data;
+    if (responseData?.systemClosed === true || responseData?.closed === true) {
+      setLoginShutdown({
+        systemClosed: true,
+        reason: typeof responseData.reason === 'string' ? responseData.reason : '',
+      });
+      setShowResetModal(false);
+      setError('');
+      return;
+    }
+
+    setError(responseData?.error || fallback);
+  };
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     setError('');
@@ -61,13 +97,9 @@ export default function LoginPage({ onLogin }) {
     try {
       const response = await api.post('/auth/login', { username, password });
       localStorage.setItem('mau_token', response.data.token);
-      localStorage.setItem('mau_user', JSON.stringify(response.data.user));
       onLogin(response.data);
     } catch (requestError) {
-      setError(
-        requestError.response?.data?.error ||
-          'Login failed. Check the offline demo username and password.',
-      );
+      handleAuthError(requestError, 'Login failed. Check your username and password.');
     } finally {
       setLoading(false);
     }
@@ -109,10 +141,7 @@ export default function LoginPage({ onLogin }) {
       setShowResetModal(false);
       setSuccess('Your password has been updated. Sign in with your new password.');
     } catch (requestError) {
-      setError(
-        requestError.response?.data?.error ||
-          'Password update failed. Check the offline demo account details.',
-      );
+      handleAuthError(requestError, 'Password update failed. Verify your account details and try again.');
     } finally {
       setLoading(false);
     }
@@ -133,6 +162,76 @@ export default function LoginPage({ onLogin }) {
     setShowResetModal(false);
   };
 
+  const openAdminPasswordReset = () => {
+    setAdminResetStep('email');
+    setAdminResetEmail('');
+    setAdminResetCode('');
+    setAdminResetPassword('');
+    setAdminResetConfirmPassword('');
+    setAdminResetError('');
+    setAdminResetNotice('');
+    setShowAdminResetModal(true);
+  };
+
+  const closeAdminPasswordReset = () => {
+    if (adminResetLoading) return;
+    setShowAdminResetModal(false);
+    setAdminResetError('');
+  };
+
+  const requestAdminResetCode = async (event) => {
+    event.preventDefault();
+    setAdminResetError('');
+    setAdminResetNotice('');
+    setAdminResetLoading(true);
+    try {
+      const response = await api.post('/auth/admin/forgot-password', { email: adminResetEmail });
+      setAdminResetStep('verify');
+      setAdminResetNotice(response.data.message);
+    } catch (requestError) {
+      setAdminResetError(
+        requestError.response?.data?.detail ||
+          requestError.response?.data?.message ||
+          requestError.response?.data?.error ||
+          'Unable to send a verification code. Try again later.'
+      );
+    } finally {
+      setAdminResetLoading(false);
+    }
+  };
+
+  const resetAdminPassword = async (event) => {
+    event.preventDefault();
+    setAdminResetError('');
+    setAdminResetNotice('');
+    if (adminResetPassword.length < 6) {
+      setAdminResetError('New password must be at least 6 characters long.');
+      return;
+    }
+    if (adminResetPassword !== adminResetConfirmPassword) {
+      setAdminResetError('The new passwords do not match.');
+      return;
+    }
+
+    setAdminResetLoading(true);
+    try {
+      const response = await api.post('/auth/admin/reset-password', {
+        email: adminResetEmail,
+        code: adminResetCode,
+        newPassword: adminResetPassword,
+      });
+      setShowAdminResetModal(false);
+      setAdminResetCode('');
+      setAdminResetPassword('');
+      setAdminResetConfirmPassword('');
+      setSuccess(response.data.message);
+    } catch (requestError) {
+      setAdminResetError(requestError.response?.data?.error || 'Password reset failed. Verify the code and try again.');
+    } finally {
+      setAdminResetLoading(false);
+    }
+  };
+
   const updateUsername = (event) => {
     setUsername(event.target.value);
     if (error) setError('');
@@ -144,12 +243,45 @@ export default function LoginPage({ onLogin }) {
   };
 
   return (
-    <main className="relative isolate flex min-h-screen items-center justify-center overflow-hidden bg-slate-100 px-4 py-10 sm:px-6">
-      <div aria-hidden="true" className="pointer-events-none absolute -left-32 top-[-7rem] -z-10 h-96 w-96 rounded-full bg-blue-400/20 blur-3xl" />
-      <div aria-hidden="true" className="pointer-events-none absolute -bottom-36 -right-20 -z-10 h-[28rem] w-[28rem] rounded-full bg-sky-300/25 blur-3xl" />
-      <div aria-hidden="true" className="pointer-events-none absolute left-1/2 top-1/2 -z-10 h-72 w-72 -translate-x-1/2 -translate-y-1/2 rounded-full bg-indigo-300/15 blur-3xl" />
+    <div className="flex min-h-screen flex-col justify-between bg-slate-100">
+      <header className="sticky top-0 z-50 w-full border-b border-slate-200 bg-white shadow-sm">
+        <div className="bg-sky-600 px-4 py-1.5 text-white sm:px-6">
+          <div className="mx-auto flex max-w-screen-2xl items-center justify-between gap-3 text-[11px] sm:text-xs">
+            <p className="truncate">{t('Mekdela Amba University — Staff Saving & Credit Cooperative')}</p>
+            <p className="shrink-0">{t('Staff Portal')}</p>
+          </div>
+        </div>
+        <div className="mx-auto flex w-full max-w-screen-2xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <Link to="/" className="flex min-w-0 items-center gap-3" aria-label={t('MAU SACCO home')}>
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-100">
+              <Building2 size={21} />
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-base font-bold tracking-wide text-sky-600 sm:text-lg">MAU SACCO</span>
+              <span className="block text-[11px] font-medium text-slate-500 sm:text-xs">{t('Growing Together')}</span>
+            </span>
+          </Link>
+        </div>
+      </header>
 
-      <section className="w-full max-w-[460px] rounded-3xl border border-white bg-white p-6 shadow-2xl shadow-slate-900/10 sm:p-9">
+      <main className="relative isolate flex flex-1 flex-col items-center justify-center gap-6 overflow-hidden px-4 py-8 sm:px-6">
+        <div aria-hidden="true" className="pointer-events-none absolute -left-32 top-[-7rem] -z-10 h-96 w-96 rounded-full bg-blue-400/20 blur-3xl" />
+        <div aria-hidden="true" className="pointer-events-none absolute -bottom-36 -right-20 -z-10 h-[28rem] w-[28rem] rounded-full bg-sky-300/25 blur-3xl" />
+        <div aria-hidden="true" className="pointer-events-none absolute left-1/2 top-1/2 -z-10 h-72 w-72 -translate-x-1/2 -translate-y-1/2 rounded-full bg-indigo-300/15 blur-3xl" />
+
+        {loginShutdown ? (
+          <div className="w-full max-w-xl">
+            <SystemShutdownCard
+              reason={loginShutdown.reason}
+              onReturnToLogin={() => {
+                setLoginShutdown(null);
+                setError('');
+              }}
+            />
+          </div>
+        ) : (
+
+        <section className="w-full max-w-[460px] rounded-3xl border border-white bg-white p-6 shadow-2xl shadow-slate-900/10 sm:p-9">
         <div className="text-center">
           <div className="inline-flex items-center gap-2 rounded-full border border-blue-100 bg-blue-50 px-3.5 py-1.5 text-xs font-semibold text-blue-900">
             <GreetingIcon size={15} className="text-sky-700" />
@@ -192,14 +324,6 @@ export default function LoginPage({ onLogin }) {
             <p className="leading-5">{success}</p>
           </div>
         )}
-
-        <div className="mb-5 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
-          <p className="font-semibold">{t('Offline demo sign-in')}</p>
-          <p className="mt-1 text-xs leading-5 text-sky-800">
-            {t('Member:')} <strong>kidist</strong>; {t('other demo roles:')} admin, chairperson, accountant, loancommittee, auditor.
-            {t('Use password')} <strong>demo123</strong>. {t('Changes stay in this browser.')}
-          </p>
-        </div>
 
         <>
           <form onSubmit={handleSubmit} className="space-y-5">
@@ -270,6 +394,13 @@ export default function LoginPage({ onLogin }) {
                   t('Sign in to your account')
                 )}
               </button>
+              <button
+                type="button"
+                onClick={openAdminPasswordReset}
+                className="w-full text-center text-xs font-semibold text-sky-800 transition hover:text-blue-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
+              >
+                Forgot Admin Password?
+              </button>
           </form>
 
           <div className="mt-6 flex items-center justify-center gap-2 text-xs text-slate-500">
@@ -291,7 +422,9 @@ export default function LoginPage({ onLogin }) {
             Back to Home
           </Link>
         </footer>
-      </section>
+        </section>
+        )}
+      </main>
 
       <dialog
         ref={resetDialogRef}
@@ -465,6 +598,216 @@ export default function LoginPage({ onLogin }) {
           </form>
         </div>
       </dialog>
-    </main>
+
+      <dialog
+        ref={adminResetDialogRef}
+        aria-labelledby="admin-password-reset-title"
+        onCancel={(event) => {
+          if (adminResetLoading) {
+            event.preventDefault();
+            return;
+          }
+          setShowAdminResetModal(false);
+        }}
+        onClose={() => {
+          setShowAdminResetModal(false);
+          setAdminResetError('');
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget && !adminResetLoading) closeAdminPasswordReset();
+        }}
+        className="mau-password-dialog fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-3xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl shadow-slate-950/20 backdrop:bg-slate-950/40 backdrop:backdrop-blur-sm"
+      >
+        <div className="p-6 sm:p-8">
+          <div className="mb-6 flex items-start justify-between gap-4">
+            <div>
+              <div className="mb-3 inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-800 to-sky-700 text-white shadow-md shadow-blue-900/20">
+                <ShieldCheck size={22} />
+              </div>
+              <h2 id="admin-password-reset-title" className="text-xl font-bold tracking-tight text-slate-950">
+                Reset Admin password
+              </h2>
+              <p className="mt-1.5 text-sm leading-5 text-slate-500">
+                {adminResetStep === 'email'
+                  ? 'Get a one-time verification code at your registered recovery email.'
+                  : 'Enter the six-digit code and choose a new password.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={closeAdminPasswordReset}
+              disabled={adminResetLoading}
+              aria-label="Close Admin password reset"
+              className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <X size={20} />
+            </button>
+          </div>
+
+          {adminResetError && (
+            <div
+              role="alert"
+              className="mb-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+            >
+              <ShieldAlert size={18} className="mt-0.5 shrink-0 text-red-600" />
+              <p className="leading-5">{adminResetError}</p>
+            </div>
+          )}
+
+          {adminResetNotice && (
+            <div
+              role="status"
+              className="mb-5 flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800"
+            >
+              <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-sky-700" />
+              <p className="leading-5">{adminResetNotice}</p>
+            </div>
+          )}
+
+          {adminResetStep === 'email' ? (
+            <form onSubmit={requestAdminResetCode} className="space-y-4">
+              <div>
+                <label htmlFor="admin-reset-email" className="mb-2 block text-sm font-semibold text-slate-700">
+                  Registered Admin email
+                </label>
+                <div className="relative">
+                  <Mail size={18} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="admin-reset-email"
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    value={adminResetEmail}
+                    onChange={(event) => setAdminResetEmail(event.target.value)}
+                    placeholder="admin@example.com"
+                    maxLength={254}
+                    required
+                    disabled={adminResetLoading}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3.5 pl-11 pr-4 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={closeAdminPasswordReset}
+                  disabled={adminResetLoading}
+                  className="inline-flex items-center justify-center rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={adminResetLoading}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-900 to-sky-800 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-blue-900/15 transition hover:-translate-y-0.5 hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-75 disabled:hover:translate-y-0"
+                >
+                  {adminResetLoading ? <LoaderCircle size={17} className="animate-spin" /> : <Mail size={17} />}
+                  {adminResetLoading ? 'Sending...' : 'Send Verification Code'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={resetAdminPassword} className="space-y-4">
+              <div>
+                <label htmlFor="admin-reset-code" className="mb-2 block text-sm font-semibold text-slate-700">
+                  Six-digit verification code
+                </label>
+                <input
+                  id="admin-reset-code"
+                  name="code"
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  autoComplete="one-time-code"
+                  value={adminResetCode}
+                  onChange={(event) => setAdminResetCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="000000"
+                  required
+                  disabled={adminResetLoading}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-center text-lg font-semibold tracking-[0.35em] text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
+                />
+              </div>
+              <div>
+                <label htmlFor="admin-reset-new-password" className="mb-2 block text-sm font-semibold text-slate-700">
+                  New password
+                </label>
+                <input
+                  id="admin-reset-new-password"
+                  name="new-password"
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={6}
+                  value={adminResetPassword}
+                  onChange={(event) => setAdminResetPassword(event.target.value)}
+                  placeholder="At least 6 characters"
+                  required
+                  disabled={adminResetLoading}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
+                />
+              </div>
+              <div>
+                <label htmlFor="admin-reset-confirm-password" className="mb-2 block text-sm font-semibold text-slate-700">
+                  Confirm new password
+                </label>
+                <input
+                  id="admin-reset-confirm-password"
+                  name="confirm-password"
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={6}
+                  value={adminResetConfirmPassword}
+                  onChange={(event) => setAdminResetConfirmPassword(event.target.value)}
+                  placeholder="Re-enter the new password"
+                  required
+                  disabled={adminResetLoading}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminResetStep('email');
+                    setAdminResetNotice('');
+                    setAdminResetError('');
+                  }}
+                  disabled={adminResetLoading}
+                  className="text-sm font-semibold text-slate-600 transition hover:text-slate-900 hover:underline disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Change email
+                </button>
+                <button
+                  type="button"
+                  onClick={requestAdminResetCode}
+                  disabled={adminResetLoading}
+                  className="text-sm font-semibold text-sky-800 transition hover:text-blue-900 hover:underline disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Resend code
+                </button>
+              </div>
+              <div className="flex flex-col-reverse gap-3 pt-1 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={closeAdminPasswordReset}
+                  disabled={adminResetLoading}
+                  className="inline-flex items-center justify-center rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={adminResetLoading}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-900 to-sky-800 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-blue-900/15 transition hover:-translate-y-0.5 hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-75 disabled:hover:translate-y-0"
+                >
+                  {adminResetLoading ? <LoaderCircle size={17} className="animate-spin" /> : <ShieldCheck size={17} />}
+                  {adminResetLoading ? 'Resetting...' : 'Reset Password'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </dialog>
+    </div>
   );
 }

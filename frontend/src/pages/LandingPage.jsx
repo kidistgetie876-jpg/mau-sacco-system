@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -31,11 +31,11 @@ import api from '../api/client';
 import { useLanguage } from '../i18n/useLanguage';
 
 const navigation = [
-  { label: 'Home', href: '#home' },
-  { label: 'Core services', href: '#services' },
-  { label: 'About us', href: '#about' },
-  { label: 'Loan policy', href: '#loan-policy' },
-  { label: 'Contact', href: '#contact' },
+  { label: 'Home', href: '#home', module: 'home' },
+  { label: 'Core services', href: '#services', module: 'services' },
+  { label: 'About us', href: '#about', module: 'about' },
+  { label: 'Loan policy', href: '#loan-policy', module: 'loan_policy' },
+  { label: 'Contact', href: '#contact', module: 'contact' },
 ];
 
 const services = [
@@ -176,20 +176,26 @@ const currentYear = new Date().getFullYear();
 const currentDateLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date());
 const supportPhone = '0995015403';
 const supportEmail = 'kidistgetie876@gmail.com';
+const SHARE_PRICE = 100;
 const initialApplicationForm = {
   full_name: '',
-  gender: 'Male',
-  interest_preference: 'conventional',
   employee_id: '',
+  gender: '',
+  interest_preference: '',
+  job_title: '',
+  department: '',
+  zone: '',
+  woreda: '',
+  kebele: '',
+  house_no: '',
+  phone: '',
   username: '',
   password: '',
-  phone: '',
-  email: '',
-  department: '',
-  staff_category: 'academic',
-  employment_type: 'permanent',
+  requested_share_count: '1',
+  monthly_saving_mode: 'amount',
+  monthly_regular_saving: '',
   monthly_salary: '',
-  bank_account: '',
+  monthly_saving_percentage: '',
   beneficiary_name: '',
   beneficiary_relation: '',
 };
@@ -232,8 +238,10 @@ function SafeImage({ sources, alt, className, loading = 'lazy' }) {
   );
 }
 
-export default function LandingPage() {
+export default function LandingPage({ accessControls }) {
   const { t } = useLanguage();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [formMessage, setFormMessage] = useState('');
   const [applicationModalOpen, setApplicationModalOpen] = useState(false);
@@ -246,6 +254,8 @@ export default function LandingPage() {
   const [applicationResult, setApplicationResult] = useState(null);
   const [applicationError, setApplicationError] = useState('');
   const [applicationSubmitting, setApplicationSubmitting] = useState(false);
+  const isModuleOpen = (key) => accessControls?.modules?.[key] !== false;
+  const visibleNavigation = navigation.filter((item) => isModuleOpen(item.module));
   const applicationFormRef = useRef(null);
   const registrationFeeRequestRef = useRef(0);
   const selfieVideoRef = useRef(null);
@@ -263,21 +273,60 @@ export default function LandingPage() {
   const [activeSlide, setActiveSlide] = useState(0);
   const [carouselTimerReset, setCarouselTimerReset] = useState(0);
   const slideCount = heroSlides.length;
+  const applicationShareCount = Number(applicationForm.requested_share_count || 0);
+  const requestedShareAmount = applicationShareCount * SHARE_PRICE;
+  const applicationMonthlySalary = Number(applicationForm.monthly_salary);
+  const applicationSavingPercentage = Number(applicationForm.monthly_saving_percentage);
+  const applicationRegularSaving = applicationForm.monthly_saving_mode === 'percentage'
+    ? Number((applicationMonthlySalary * applicationSavingPercentage / 100).toFixed(2))
+    : Number(applicationForm.monthly_regular_saving);
   const requiredApplicationFields = [
     applicationForm.full_name,
     applicationForm.employee_id,
-    applicationForm.phone,
+    applicationForm.gender,
+    applicationForm.interest_preference,
+    applicationForm.job_title,
     applicationForm.department,
-    applicationForm.monthly_salary,
+    applicationForm.zone,
+    applicationForm.woreda,
+    applicationForm.kebele,
+    applicationForm.house_no,
+    applicationForm.phone,
     applicationForm.username,
     applicationForm.password,
+    applicationForm.beneficiary_name,
+    applicationForm.beneficiary_relation,
+    applicationForm.requested_share_count,
+    applicationForm.monthly_salary,
+    ...(applicationForm.monthly_saving_mode === 'percentage'
+      ? [applicationForm.monthly_saving_percentage]
+      : [applicationForm.monthly_regular_saving]),
   ];
   const normalizedApplicantPhone = applicationForm.phone.trim().replace(/[\s().-]/g, '');
+  const validShareRequest =
+    Number.isSafeInteger(applicationShareCount) &&
+    applicationShareCount > 0 &&
+    applicationShareCount <= 1000000 &&
+    Number.isFinite(requestedShareAmount) &&
+    requestedShareAmount > 0;
+  const validMonthlySaving =
+    Number.isFinite(applicationRegularSaving) &&
+    applicationRegularSaving > 0 &&
+    applicationRegularSaving <= 1000000000 &&
+    applicationMinimumSalary !== null &&
+    Number.isFinite(applicationMonthlySalary) &&
+    applicationMonthlySalary >= applicationMinimumSalary &&
+    applicationMonthlySalary <= 1000000000 &&
+    (applicationForm.monthly_saving_mode === 'percentage'
+      ? Number.isFinite(applicationSavingPercentage) &&
+        applicationSavingPercentage > 0 &&
+        applicationSavingPercentage <= 100
+      : applicationForm.monthly_saving_mode === 'amount');
   const canContinueApplication =
     requiredApplicationFields.every((value) => value.trim()) &&
-    applicationMinimumSalary !== null &&
-    Number.isFinite(Number(applicationForm.monthly_salary)) &&
-    Number(applicationForm.monthly_salary) >= applicationMinimumSalary &&
+    applicationRegistrationFee !== null &&
+    validShareRequest &&
+    validMonthlySaving &&
     applicationForm.employee_id.trim().length <= 64 &&
     !hasControlCharacters(applicationForm.employee_id) &&
     /^(?:0|\+?251)[79]\d{8}$/.test(normalizedApplicantPhone);
@@ -293,6 +342,26 @@ export default function LandingPage() {
     applicationRegistrationFee !== null &&
     !selfieCameraActive &&
     !applicationSubmitting;
+
+  const handleSectionNavigation = (event, href) => {
+    event.preventDefault();
+    setMenuOpen(false);
+    navigate({ pathname: '/', hash: href }, { preventScrollReset: true });
+
+    if (location.pathname === '/' && location.hash === href) {
+      document.getElementById(href.slice(1))?.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
+
+  useEffect(() => {
+    const sectionId = location.hash.slice(1);
+    if (!sectionId) return undefined;
+
+    const frameId = window.requestAnimationFrame(() => {
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [location.hash, location.pathname]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -311,13 +380,14 @@ export default function LandingPage() {
     setSelfieCameraUnavailable(false);
     setSelfieCameraActive(false);
 
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setSelfieCameraUnavailable(true);
-      return undefined;
-    }
+    const startSelfieCamera = async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          setSelfieCameraUnavailable(true);
+          return;
+        }
 
-    navigator.mediaDevices.getUserMedia({ video: true })
-      .then((cameraStream) => {
+        const cameraStream = await navigator.mediaDevices.getUserMedia({ video: true });
         if (cancelled) {
           cameraStream.getTracks().forEach((track) => track.stop());
           return;
@@ -326,20 +396,23 @@ export default function LandingPage() {
         stream = cameraStream;
         selfieCameraStreamRef.current = cameraStream;
         if (videoElement) videoElement.srcObject = cameraStream;
-      })
-      .catch((error) => {
+      } catch (error) {
         if (cancelled) return;
-        console.error('Unable to access the applicant camera:', error);
-        if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
+        setSelfieCameraActive(false);
+        if (error?.name === 'NotFoundError' || error?.name === 'DevicesNotFoundError') {
           setSelfieCameraUnavailable(true);
           return;
         }
+        console.error('Unable to access the applicant camera:', error);
         setSelfieCameraError(
-          error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError'
+          error?.name === 'NotAllowedError' || error?.name === 'PermissionDeniedError'
             ? 'Camera permission was denied. Allow camera access in your browser settings, then try again.'
             : 'Could not start the camera. Check that a camera is connected and not being used by another app.'
         );
-      });
+      }
+    };
+
+    void startSelfieCamera();
 
     return () => {
       cancelled = true;
@@ -385,7 +458,7 @@ export default function LandingPage() {
           !Number.isFinite(minimumMonthlySalary) ||
           minimumMonthlySalary < 0
         ) {
-          throw new Error('The current registration or minimum salary setting is invalid.');
+          throw new Error('The current registration fee or minimum salary setting is invalid.');
         }
         setApplicationRegistrationFee(registrationFee);
         setApplicationMinimumSalary(minimumMonthlySalary);
@@ -487,29 +560,24 @@ export default function LandingPage() {
     setApplicationError('');
     if (applicationStep === 1) {
       if (!applicationFormRef.current?.reportValidity()) return;
-      const requiredFields = [
-        applicationForm.full_name,
-        applicationForm.employee_id,
-        applicationForm.phone,
-        applicationForm.department,
-        applicationForm.monthly_salary,
-        applicationForm.username,
-        applicationForm.password,
-      ];
-      if (requiredFields.some((value) => !value.trim())) {
+      if (requiredApplicationFields.some((value) => !value.trim())) {
         setApplicationError('Complete all required fields before continuing.');
         return;
       }
-      if (
+      if (applicationForm.monthly_saving_mode === 'percentage' && (
         applicationMinimumSalary === null ||
-        !Number.isFinite(Number(applicationForm.monthly_salary)) ||
-        Number(applicationForm.monthly_salary) < applicationMinimumSalary
-      ) {
+        !Number.isFinite(applicationMonthlySalary) ||
+        applicationMonthlySalary < applicationMinimumSalary
+      )) {
         setApplicationError(
           applicationMinimumSalary === null
             ? 'The minimum monthly salary setting has not loaded. Close and reopen the application before continuing.'
             : `Monthly salary must be at least ${applicationMinimumSalary} ETB.`
         );
+        return;
+      }
+      if (!validShareRequest || !validMonthlySaving) {
+        setApplicationError('Enter a valid share request and monthly saving commitment.');
         return;
       }
       const normalizedPhone = applicationForm.phone.trim().replace(/[\s().-]/g, '');
@@ -555,14 +623,38 @@ export default function LandingPage() {
     setApplicationError('');
     setApplicationResult(null);
     try {
-      const response = await api.post('/members/apply', {
-        ...applicationForm,
-        monthly_salary: Number(applicationForm.monthly_salary),
+      const applicationPayload = {
+        full_name: applicationForm.full_name,
+        employee_id: applicationForm.employee_id,
+        gender: applicationForm.gender,
+        interest_preference: applicationForm.interest_preference,
+        job_title: applicationForm.job_title,
+        department: applicationForm.department,
+        zone: applicationForm.zone,
+        woreda: applicationForm.woreda,
+        kebele: applicationForm.kebele,
+        house_no: applicationForm.house_no,
+        phone: applicationForm.phone,
+        username: applicationForm.username,
+        password: applicationForm.password,
+        monthly_salary: applicationMonthlySalary,
+        requested_share_count: applicationShareCount,
+        requested_share_amount: Number(requestedShareAmount.toFixed(2)),
+        beneficiary_name: applicationForm.beneficiary_name,
+        beneficiary_relation: applicationForm.beneficiary_relation,
         id_card_photo: applicationPhotos.front,
         back_id_photo: applicationPhotos.back,
         selfie_photo: applicationPhotos.selfie,
         registration_fee: applicationRegistrationFee,
-      });
+      };
+      if (applicationForm.monthly_saving_mode === 'percentage') {
+        applicationPayload.monthly_saving_mode = 'percentage';
+        applicationPayload.monthly_saving_percentage = applicationSavingPercentage;
+      } else {
+        applicationPayload.monthly_saving_mode = 'amount';
+        applicationPayload.monthly_regular_saving = Number(applicationForm.monthly_regular_saving);
+      }
+      const response = await api.post('/members/apply', applicationPayload);
       setApplicationResult(response.data);
     } catch (err) {
       const responseData = err.response?.data;
@@ -634,7 +726,7 @@ export default function LandingPage() {
         </div>
 
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-8 lg:px-10">
-          <Link to="#home" className="flex min-w-0 items-center gap-3" aria-label={t('MAU SACCO home')}>
+          <Link to="#home" onClick={(event) => handleSectionNavigation(event, '#home')} className="flex min-w-0 items-center gap-3" aria-label={t('MAU SACCO home')}>
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-100">
               <Building2 size={21} />
             </span>
@@ -645,8 +737,8 @@ export default function LandingPage() {
           </Link>
 
           <nav className="hidden items-center gap-3 lg:flex xl:gap-5" aria-label="Main navigation">
-            {navigation.map((item) => (
-              <Link key={item.label} to={item.href} className="cursor-pointer text-xs font-semibold text-slate-600 transition-colors hover:text-sky-700 xl:text-sm">
+            {visibleNavigation.map((item) => (
+              <Link key={item.label} to={item.href} onClick={(event) => handleSectionNavigation(event, item.href)} className="cursor-pointer text-xs font-semibold text-slate-600 transition-colors hover:text-sky-700 xl:text-sm">
                 {t(item.label)}
               </Link>
             ))}
@@ -678,11 +770,11 @@ export default function LandingPage() {
         {menuOpen && (
           <div className="border-t border-slate-200 bg-white px-4 pb-4 shadow-lg lg:hidden">
             <nav className="mx-auto max-w-7xl sm:px-4" aria-label="Mobile navigation">
-              {navigation.map((item) => (
+              {visibleNavigation.map((item) => (
                 <Link
                   key={item.label}
                   to={item.href}
-                  onClick={() => setMenuOpen(false)}
+                  onClick={(event) => handleSectionNavigation(event, item.href)}
                   className="block rounded-lg px-3 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-sky-50 hover:text-sky-700"
                 >
                   {t(item.label)}
@@ -702,7 +794,7 @@ export default function LandingPage() {
       </header>
 
       <main>
-        <section id="home" className="relative isolate min-h-[calc(100svh-5.75rem)] overflow-hidden bg-blue-950">
+        <section id="home" hidden={!isModuleOpen('home')} className="relative isolate min-h-[calc(100svh-5.75rem)] overflow-hidden bg-blue-950">
           <div className="absolute inset-0">
             {heroSlides.map((slide, index) => (
               <div
@@ -766,7 +858,7 @@ export default function LandingPage() {
           </div>
         </section>
 
-        <section className="relative z-10 mx-auto -mt-1 max-w-7xl px-5 sm:px-8 lg:px-10">
+        <section hidden={!isModuleOpen('home')} className="relative z-10 mx-auto -mt-1 max-w-7xl px-5 sm:px-8 lg:px-10">
           <div className="grid gap-4 rounded-3xl border border-slate-100 bg-white p-6 shadow-[0_20px_60px_-35px_rgba(15,23,42,0.28)] sm:grid-cols-3 sm:p-8">
             <div className="animate-fadeInUp flex items-center gap-4 sm:border-r sm:border-slate-100">
               <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-800"><Wallet size={22} /></span>
@@ -783,7 +875,7 @@ export default function LandingPage() {
           </div>
         </section>
 
-        <section id="services" className="scroll-mt-20 bg-slate-50 px-5 py-24 sm:px-8 lg:px-10 lg:py-28">
+        <section id="services" hidden={!isModuleOpen('services')} className="scroll-mt-20 bg-slate-50 px-5 py-24 sm:px-8 lg:px-10 lg:py-28">
           <div className="mx-auto max-w-7xl">
             <div className="mx-auto mb-14 max-w-2xl text-center">
               <span className="text-xs font-bold uppercase tracking-[0.2em] text-sky-800">Core services</span>
@@ -838,7 +930,7 @@ export default function LandingPage() {
           </div>
         </section>
 
-        <section id="about" className="scroll-mt-20 px-5 py-24 sm:px-8 lg:px-10 lg:py-28">
+        <section id="about" hidden={!isModuleOpen('about')} className="scroll-mt-20 px-5 py-24 sm:px-8 lg:px-10 lg:py-28">
           <div className="mx-auto grid max-w-7xl items-center gap-14 lg:grid-cols-2">
             <div className="relative">
               <div className="absolute -left-4 -top-4 h-24 w-24 rounded-tl-[2rem] border-l-2 border-t-2 border-sky-300" />
@@ -887,7 +979,7 @@ export default function LandingPage() {
           </div>
         </section>
 
-        <section id="loan-policy" className="scroll-mt-20 bg-blue-950 px-5 py-24 text-white sm:px-8 lg:px-10 lg:py-28">
+        <section id="loan-policy" hidden={!isModuleOpen('loan_policy')} className="scroll-mt-20 bg-blue-950 px-5 py-24 text-white sm:px-8 lg:px-10 lg:py-28">
           <div className="mx-auto max-w-7xl">
             <div className="grid gap-12 lg:grid-cols-[0.8fr_1.2fr] lg:items-end">
               <div>
@@ -917,7 +1009,7 @@ export default function LandingPage() {
           </div>
         </section>
 
-        <section id="contact" className="scroll-mt-20 bg-slate-50 px-5 py-24 sm:px-8 lg:px-10 lg:py-28">
+        <section id="contact" hidden={!isModuleOpen('contact')} className="scroll-mt-20 bg-slate-50 px-5 py-24 sm:px-8 lg:px-10 lg:py-28">
           <div className="mx-auto max-w-7xl">
             <div className="grid overflow-hidden rounded-[2rem] bg-white shadow-xl shadow-blue-950/5 lg:grid-cols-[0.8fr_1.2fr]">
               <div className="bg-gradient-to-br from-blue-950 to-blue-900 p-8 text-white sm:p-10 lg:p-12">
@@ -930,8 +1022,8 @@ export default function LandingPage() {
                   <div className="flex gap-4"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sky-300"><Mail size={19} /></span><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-100/60">Email support</p><a href={`mailto:${supportEmail}`} className="mt-1 block break-all text-sm leading-6 text-white transition hover:text-sky-300">{supportEmail}</a></div></div>
                 </div>
                 <div className="mt-10 flex gap-3 border-t border-white/10 pt-6">
-                  <Link to="#contact" aria-label="Ask the office about social channels" title="Ask the office about social channels" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"><MessageCircle size={17} /></Link>
-                  <Link to="#contact" aria-label="Share our contact details" title="Share our contact details" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"><Share2 size={17} /></Link>
+                  <Link to="#contact" onClick={(event) => handleSectionNavigation(event, '#contact')} aria-label="Ask the office about social channels" title="Ask the office about social channels" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"><MessageCircle size={17} /></Link>
+                  <Link to="#contact" onClick={(event) => handleSectionNavigation(event, '#contact')} aria-label="Share our contact details" title="Share our contact details" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"><Share2 size={17} /></Link>
                 </div>
               </div>
 
@@ -967,12 +1059,12 @@ export default function LandingPage() {
       <footer className="bg-[#07152f] px-5 py-10 text-white sm:px-8 lg:px-10">
         <div className="mx-auto max-w-7xl">
           <div className="flex flex-col gap-8 border-b border-white/10 pb-8 md:flex-row md:items-center md:justify-between">
-            <Link to="#home" className="flex items-center gap-3">
+            <Link to="#home" onClick={(event) => handleSectionNavigation(event, '#home')} className="flex items-center gap-3">
               <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-sky-300"><Landmark size={21} /></span>
               <span><span className="block text-sm font-extrabold tracking-[0.12em]">MAU SACCO</span><span className="mt-1 block text-[10px] tracking-[0.12em] text-blue-100/60">GROWING TOGETHER</span></span>
             </Link>
             <nav className="flex flex-wrap gap-x-6 gap-y-3 text-sm text-blue-100/70" aria-label="Footer navigation">
-              {navigation.map((item) => <Link key={item.label} to={item.href} className="transition hover:text-sky-300">{item.label}</Link>)}
+              {visibleNavigation.map((item) => <Link key={item.label} to={item.href} onClick={(event) => handleSectionNavigation(event, item.href)} className="transition hover:text-sky-300">{item.label}</Link>)}
             </nav>
             <Link to="/login" className="inline-flex items-center gap-2 text-sm font-semibold text-sky-300 transition hover:text-sky-200">Staff Portal Login <ArrowUpRight size={15} /></Link>
           </div>
@@ -1036,69 +1128,116 @@ export default function LandingPage() {
                       <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-5 text-amber-950">
                         Your full name, employee ID, and phone number must exactly match the details printed on your MAU Staff ID Card.
                       </p>
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <label className="text-xs font-semibold text-slate-700">Full name *
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        <label className="text-xs font-semibold text-slate-700">Full Name (የአመልካች ሙሉ ስም) *
                           <input required autoComplete="name" value={applicationForm.full_name} onChange={(event) => handleIdentityFieldChange('full_name', event.target.value)} className={modalInputClass} />
                         </label>
-                        <label className="text-xs font-semibold text-slate-700">MAU employee ID *
+                        <label className="text-xs font-semibold text-slate-700">ID Number / MAU Employee ID (የመታወቂያ ቁጥር) *
                           <input required maxLength={64} value={applicationForm.employee_id} onChange={(event) => handleIdentityFieldChange('employee_id', event.target.value)} className={modalInputClass} />
                         </label>
                         <fieldset className="rounded-lg border border-slate-300 px-3 py-2">
-                          <legend className="px-1 text-xs font-semibold text-slate-700">Gender *</legend>
-                          <div className="flex gap-4 text-sm">
+                          <legend className="px-1 text-xs font-semibold text-slate-700">Gender (ጾታ) *</legend>
+                          <div className="flex gap-6">
                             {['Male', 'Female'].map((gender) => (
-                              <label key={gender} className="inline-flex items-center gap-2">
-                                <input type="radio" name="application-gender" value={gender} required checked={applicationForm.gender === gender} onChange={() => handleIdentityFieldChange('gender', gender)} />
+                              <label key={gender} className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                                <input
+                                  required
+                                  type="radio"
+                                  name="application-gender"
+                                  value={gender}
+                                  checked={applicationForm.gender === gender}
+                                  onChange={(event) => handleIdentityFieldChange('gender', event.target.value)}
+                                />
                                 {gender}
                               </label>
                             ))}
                           </div>
                         </fieldset>
-                        <label className="text-xs font-semibold text-slate-700">Phone number *
+                        <fieldset className="rounded-lg border border-slate-300 px-3 py-2">
+                          <legend className="px-1 text-xs font-semibold text-slate-700">Interest Preference (የወለድ ምርጫ) *</legend>
+                          <div className="flex flex-col gap-2 text-sm sm:flex-row sm:gap-4">
+                            {[
+                              ['conventional', 'Conventional (With Interest)'],
+                              ['interest_free', 'Interest-Free'],
+                            ].map(([value, label]) => (
+                              <label key={value} className="flex items-center gap-2 font-medium text-slate-700">
+                                <input
+                                  required
+                                  type="radio"
+                                  name="application-interest-preference"
+                                  value={value}
+                                  checked={applicationForm.interest_preference === value}
+                                  onChange={(event) => handleIdentityFieldChange('interest_preference', event.target.value)}
+                                />
+                                {label}
+                              </label>
+                            ))}
+                          </div>
+                        </fieldset>
+                        {[
+                          ['zone', 'Zone (ዞን)'],
+                          ['woreda', 'Woreda (ወረዳ)'],
+                          ['kebele', 'Kebele (ቀበሌ)'],
+                          ['house_no', 'House No. (የቤት ቁጥር)'],
+                        ].map(([field, label]) => (
+                          <label key={field} className="text-xs font-semibold text-slate-700">{label} *
+                            <input required value={applicationForm[field]} onChange={(event) => handleIdentityFieldChange(field, event.target.value)} className={modalInputClass} />
+                          </label>
+                        ))}
+                        <label className="text-xs font-semibold text-slate-700">Job Title / Position (የሥራ ድርሻ / መደብ) *
+                          <input required value={applicationForm.job_title} onChange={(event) => handleIdentityFieldChange('job_title', event.target.value)} className={modalInputClass} />
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">Department (የሥራ ክፍል) *
+                          <input required value={applicationForm.department} onChange={(event) => handleIdentityFieldChange('department', event.target.value)} className={modalInputClass} />
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">Monthly Salary (ETB) (ወርሃዊ ደመወዝ) *
+                          <input required type="number" min={applicationMinimumSalary ?? 0} max="1000000000" step="0.01" value={applicationForm.monthly_salary} onChange={(event) => handleIdentityFieldChange('monthly_salary', event.target.value)} className={modalInputClass} />
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">Registration Fee (ETB) (የመመዝገቢያ ክፍያ)
+                          <input readOnly value={applicationRegistrationFee == null ? '' : applicationRegistrationFee.toLocaleString()} className={`${modalInputClass} bg-slate-100`} />
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">Number of Shares (የዕጣ ብዛት) *
+                          <input required type="number" min="1" max="1000000" step="1" value={applicationForm.requested_share_count} onChange={(event) => handleIdentityFieldChange('requested_share_count', event.target.value)} className={modalInputClass} />
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700">Share Amount (ETB) (የዕጣ ዋጋ)
+                          <input readOnly value={Number.isFinite(requestedShareAmount) && requestedShareAmount > 0 ? String(requestedShareAmount) : ''} className={`${modalInputClass} bg-slate-100`} />
+                          <span className="mt-1 block font-normal text-slate-500">Calculated at 100 ETB per share.</span>
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700 sm:col-span-2">Monthly Saving Commitment *
+                          <select required value={applicationForm.monthly_saving_mode} onChange={(event) => handleIdentityFieldChange('monthly_saving_mode', event.target.value)} className={`${modalInputClass} bg-white`}>
+                            <option value="amount">Monthly Regular Saving Amount (ETB) (ወርሃዊ ቁጠባ በብር)</option>
+                            <option value="percentage">Percentage of Monthly Salary (%) (ከወር ደመወዝ የሚቆረጥ መቶኛ %)</option>
+                          </select>
+                        </label>
+                        {applicationForm.monthly_saving_mode === 'percentage' ? (
+                          <>
+                            <label className="text-xs font-semibold text-slate-700">Percentage of Monthly Salary (%) (ከወር ደመወዝ የሚቆረጥ መቶኛ %) *
+                              <input required type="number" min="0.01" max="100" step="0.01" value={applicationForm.monthly_saving_percentage} onChange={(event) => handleIdentityFieldChange('monthly_saving_percentage', event.target.value)} className={modalInputClass} />
+                            </label>
+                            <p className="rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900 sm:col-span-2">
+                              Calculated monthly saving: {Number.isFinite(applicationRegularSaving) && applicationRegularSaving > 0 ? `${applicationRegularSaving.toFixed(2)} ETB` : '—'}
+                            </p>
+                          </>
+                        ) : (
+                          <label className="text-xs font-semibold text-slate-700 sm:col-span-2">Monthly Regular Saving Amount (ETB) (ወርሃዊ ቁጠባ በብር) *
+                            <input required type="number" min="0.01" max="1000000000" step="0.01" value={applicationForm.monthly_regular_saving} onChange={(event) => handleIdentityFieldChange('monthly_regular_saving', event.target.value)} className={modalInputClass} />
+                          </label>
+                        )}
+                        <label className="text-xs font-semibold text-slate-700">Phone Number (ስልክ ቁጥር) *
                           <input required type="tel" autoComplete="tel" pattern="(?:\+?251|0)[79][0-9]{8}" title="Use an Ethiopian mobile number, for example 0912345678 or +251912345678." placeholder="0912345678" value={applicationForm.phone} onChange={(event) => handleIdentityFieldChange('phone', event.target.value)} className={modalInputClass} />
                           <span className="mt-1 block font-normal text-slate-500">Use an Ethiopian mobile number, e.g. 0912345678 or +251912345678.</span>
                         </label>
-                        <label className="text-xs font-semibold text-slate-700">Email address
-                          <input type="email" autoComplete="email" value={applicationForm.email} onChange={(event) => setApplicationForm({ ...applicationForm, email: event.target.value })} className={modalInputClass} />
+                        <label className="text-xs font-semibold text-slate-700">Username (የተጠቃሚ ስም) *
+                          <input required autoComplete="username" value={applicationForm.username} onChange={(event) => handleIdentityFieldChange('username', event.target.value)} className={modalInputClass} />
                         </label>
-                        <label className="text-xs font-semibold text-slate-700">Department *
-                          <input required value={applicationForm.department} onChange={(event) => setApplicationForm({ ...applicationForm, department: event.target.value })} className={modalInputClass} />
+                        <label className="text-xs font-semibold text-slate-700">Password (የይለፍ ቃል) *
+                          <input required type="password" autoComplete="new-password" value={applicationForm.password} onChange={(event) => handleIdentityFieldChange('password', event.target.value)} className={modalInputClass} />
                         </label>
-                        <label className="text-xs font-semibold text-slate-700">Monthly salary (ETB) *
-                          <input required type="number" min={applicationMinimumSalary ?? undefined} step="any" value={applicationForm.monthly_salary} onChange={(event) => setApplicationForm({ ...applicationForm, monthly_salary: event.target.value })} className={modalInputClass} />
+                        <label className="text-xs font-semibold text-slate-700">Beneficiary Name *
+                          <input required value={applicationForm.beneficiary_name} onChange={(event) => handleIdentityFieldChange('beneficiary_name', event.target.value)} className={modalInputClass} />
                         </label>
-                        <label className="text-xs font-semibold text-slate-700">Staff category *
-                          <select required value={applicationForm.staff_category} onChange={(event) => setApplicationForm({ ...applicationForm, staff_category: event.target.value })} className={`${modalInputClass} bg-white`}>
-                            <option value="academic">Academic</option>
-                            <option value="admin">Administrative</option>
-                          </select>
-                        </label>
-                        <label className="text-xs font-semibold text-slate-700">Employment type *
-                          <select required value={applicationForm.employment_type} onChange={(event) => setApplicationForm({ ...applicationForm, employment_type: event.target.value })} className={`${modalInputClass} bg-white`}>
-                            <option value="permanent">Permanent</option>
-                            <option value="contract">Contract</option>
-                          </select>
-                        </label>
-                        <label className="text-xs font-semibold text-slate-700">Interest preference *
-                          <select required value={applicationForm.interest_preference} onChange={(event) => handleIdentityFieldChange('interest_preference', event.target.value)} className={`${modalInputClass} bg-white`}>
-                            <option value="conventional">Conventional (With Interest)</option>
-                            <option value="interest_free">Interest-Free</option>
-                          </select>
-                        </label>
-                        <label className="text-xs font-semibold text-slate-700">Choose a username *
-                          <input required autoComplete="username" value={applicationForm.username} onChange={(event) => setApplicationForm({ ...applicationForm, username: event.target.value })} className={modalInputClass} />
-                        </label>
-                        <label className="text-xs font-semibold text-slate-700">Choose a password *
-                          <input required type="password" autoComplete="new-password" value={applicationForm.password} onChange={(event) => setApplicationForm({ ...applicationForm, password: event.target.value })} className={modalInputClass} />
-                        </label>
-                        <label className="text-xs font-semibold text-slate-700">Bank account
-                          <input value={applicationForm.bank_account} onChange={(event) => setApplicationForm({ ...applicationForm, bank_account: event.target.value })} className={modalInputClass} />
-                        </label>
-                        <label className="text-xs font-semibold text-slate-700">Beneficiary name
-                          <input value={applicationForm.beneficiary_name} onChange={(event) => setApplicationForm({ ...applicationForm, beneficiary_name: event.target.value })} className={modalInputClass} />
-                        </label>
-                        <label className="text-xs font-semibold text-slate-700 sm:col-span-2">Beneficiary relation
-                          <input value={applicationForm.beneficiary_relation} onChange={(event) => setApplicationForm({ ...applicationForm, beneficiary_relation: event.target.value })} className={modalInputClass} />
+                        <label className="text-xs font-semibold text-slate-700">Beneficiary Relation (የወራሽ መረጃ) *
+                          <input required value={applicationForm.beneficiary_relation} onChange={(event) => handleIdentityFieldChange('beneficiary_relation', event.target.value)} className={modalInputClass} />
                         </label>
                       </div>
                     </>

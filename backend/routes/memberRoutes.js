@@ -7,6 +7,7 @@ const { deleteMemberRecords, normalizeIds } = require('../utils/deletionHelpers'
 const { parseValidatedImageDataUrl } = require('../utils/imageData');
 
 const router = express.Router();
+const SHARE_PRICE = 100;
 
 function isValidMauPhone(phone) {
   if (typeof phone !== 'string') return false;
@@ -15,13 +16,16 @@ function isValidMauPhone(phone) {
 }
 
 function nextMemberCode() {
-  let nextNumber = db.prepare('SELECT COUNT(*) AS count FROM members').get().count + 1;
-  let memberCode = `MAU-${String(nextNumber).padStart(4, '0')}`;
-  while (db.prepare('SELECT id FROM members WHERE member_code = ?').get(memberCode)) {
-    nextNumber += 1;
-    memberCode = `MAU-${String(nextNumber).padStart(4, '0')}`;
-  }
-  return memberCode;
+  const sequence = db.prepare('SELECT last_value FROM member_code_sequence WHERE id = 1').get();
+  if (!sequence) throw new Error('Member code sequence is not initialized.');
+  const highestCurrentCode = db.prepare(`
+    SELECT COALESCE(MAX(CAST(SUBSTR(member_code, 5) AS INTEGER)), 0) AS highest
+    FROM members
+    WHERE member_code GLOB 'MAU-[0-9]*'
+  `).get().highest;
+  const nextNumber = Math.max(Number(sequence.last_value), Number(highestCurrentCode)) + 1;
+  db.prepare('UPDATE member_code_sequence SET last_value = ? WHERE id = 1').run(nextNumber);
+  return `MAU-${String(nextNumber).padStart(4, '0')}`;
 }
 
 router.get('/registration-fee', (req, res) => {
@@ -37,25 +41,366 @@ router.get('/registration-fee', (req, res) => {
   res.json({
     registration_fee: registrationFee,
     min_monthly_salary: minimumMonthlySalary,
+    share_unit_price: SHARE_PRICE,
   });
 });
+
+router.get(
+  '/share-commitments',
+  authenticateToken,
+  authorizeRoles('member', 'chairperson', 'finance', 'admin'),
+  (req, res) => {
+    let memberId;
+    let currentCommitment = null;
+    if (req.user.role === 'member') {
+      const member = db.prepare(`
+        SELECT id, requested_share_count, requested_share_amount
+        FROM members
+        WHERE user_id = ?
+      `).get(req.user.id);
+      if (!member) return res.status(404).json({ error: 'Your member record could not be found.' });
+      memberId = member.id;
+      currentCommitment = {
+        share_count: member.requested_share_count,
+        share_value: member.requested_share_amount,
+      };
+    }
+
+    const requests = db.prepare(`
+      SELECT id, member_id, member_code_snapshot, member_name_snapshot,
+             requester_name_snapshot, previous_share_count, previous_share_amount,
+             requested_share_count, requested_share_amount, direction, reason, status,
+             requested_at, decision_note, chairperson_name_snapshot, decided_at,
+             applied_by_name_snapshot, applied_at
+      FROM share_commitment_requests
+      WHERE (? IS NULL OR member_id = ?)
+      ORDER BY id DESC
+    `).all(memberId ?? null, memberId ?? null);
+    res.set('Cache-Control', 'no-store');
+    res.json({ current_commitment: currentCommitment, requests });
+  }
+);
+
+router.post(
+  '/share-commitments',
+  authenticateToken,
+  authorizeRoles('member'),
+  (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { requested_share_count, reason } = body;
+    const shareCount = Number(requested_share_count);
+    if (
+      !['number', 'string'].includes(typeof requested_share_count) ||
+      String(requested_share_count).trim() === '' ||
+      !Number.isSafeInteger(shareCount) ||
+      shareCount < 0 ||
+      shareCount > 1000000
+    ) {
+      return res.status(400).json({ error: 'Enter a whole number of shares between 0 and 1,000,000.' });
+    }
+    if (
+      typeof reason !== 'string' ||
+      !reason.trim() ||
+      reason.trim().length > 1000 ||
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(reason)
+    ) {
+      return res.status(400).json({ error: 'Provide a reason of 1,000 characters or fewer.' });
+    }
+
+    let requestId;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const member = db.prepare(`
+        SELECT id, member_code, full_name, status, requested_share_count, requested_share_amount
+        FROM members
+        WHERE user_id = ?
+      `).get(req.user.id);
+      if (!member) {
+        db.exec('ROLLBACK');
+        return res.status(404).json({ error: 'Your member record could not be found.' });
+      }
+      if (member.status !== 'active') {
+        db.exec('ROLLBACK');
+        return res.status(403).json({ error: 'Only active members may request commitment changes.' });
+      }
+      const openRequest = db.prepare(`
+        SELECT id FROM share_commitment_requests
+        WHERE member_id = ? AND status IN ('pending', 'approved')
+      `).get(member.id);
+      if (openRequest) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'A commitment change is already awaiting approval or processing.' });
+      }
+
+      const previousShareCount = Number(member.requested_share_count);
+      const previousShareAmount = Number(member.requested_share_amount);
+      if (shareCount === previousShareCount) {
+        db.exec('ROLLBACK');
+        return res.status(400).json({ error: 'The requested commitment must differ from the current commitment.' });
+      }
+      const requestedShareAmount = Number((shareCount * SHARE_PRICE).toFixed(2));
+      const result = db.prepare(`
+        INSERT INTO share_commitment_requests (
+          member_id, member_code_snapshot, member_name_snapshot, requested_by,
+          requester_name_snapshot, previous_share_count, previous_share_amount,
+          requested_share_count, requested_share_amount, direction, reason
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        member.id,
+        member.member_code,
+        member.full_name,
+        req.user.id,
+        req.user.full_name,
+        previousShareCount,
+        previousShareAmount,
+        shareCount,
+        requestedShareAmount,
+        shareCount > previousShareCount ? 'increase' : 'decrease',
+        reason.trim()
+      );
+      requestId = Number(result.lastInsertRowid);
+      logAudit(
+        req.user.id,
+        'SHARE_COMMITMENT_REQUEST',
+        'share_commitment_requests',
+        requestId,
+        `${member.member_code}: ${previousShareCount} to ${shareCount} shares; ${reason.trim()}`
+      );
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      return res.status(500).json({ error: error.message || 'Failed to submit commitment change request.' });
+    }
+
+    res.status(201).json({ id: requestId, status: 'pending' });
+  }
+);
+
+router.post(
+  '/share-commitments/:id/decision',
+  authenticateToken,
+  authorizeRoles('chairperson'),
+  (req, res) => {
+    const requestId = Number(req.params.id);
+    const { decision, decision_note } = req.body || {};
+    const note = typeof decision_note === 'string' ? decision_note.trim() : '';
+    if (!Number.isSafeInteger(requestId) || requestId <= 0) {
+      return res.status(400).json({ error: 'A valid commitment request ID is required.' });
+    }
+    if (!['approve', 'reject'].includes(decision)) {
+      return res.status(400).json({ error: 'Choose approve or reject.' });
+    }
+    if (decision === 'reject' && (!note || note.length > 1000)) {
+      return res.status(400).json({ error: 'A rejection reason of 1,000 characters or fewer is required.' });
+    }
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const request = db.prepare(`
+        SELECT id, member_id, member_code_snapshot,
+               previous_share_count, previous_share_amount,
+               requested_share_count, requested_share_amount, reason
+        FROM share_commitment_requests
+        WHERE id = ? AND status = 'pending'
+      `).get(requestId);
+      if (!request) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'This request is no longer awaiting Chairperson review.' });
+      }
+      let status = 'rejected';
+      if (decision === 'approve') {
+        const member = db.prepare(`
+          SELECT status, requested_share_count, requested_share_amount
+          FROM members WHERE id = ?
+        `).get(request.member_id);
+        if (!member || member.status !== 'active') {
+          db.exec('ROLLBACK');
+          return res.status(409).json({ error: 'The member is no longer active; the commitment was not changed.' });
+        }
+        if (
+          Number(member.requested_share_count) !== Number(request.previous_share_count) ||
+          Number(member.requested_share_amount) !== Number(request.previous_share_amount)
+        ) {
+          db.exec('ROLLBACK');
+          return res.status(409).json({ error: 'The current commitment no longer matches this request.' });
+        }
+        const updateResult = db.prepare(`
+          UPDATE members
+          SET requested_share_count = ?, requested_share_amount = ?
+          WHERE id = ? AND requested_share_count = ? AND requested_share_amount = ?
+        `).run(
+          request.requested_share_count,
+          request.requested_share_amount,
+          request.member_id,
+          request.previous_share_count,
+          request.previous_share_amount
+        );
+        if (updateResult.changes !== 1) {
+          db.exec('ROLLBACK');
+          return res.status(409).json({ error: 'The member commitment changed before this approval could be applied.' });
+        }
+        status = 'completed';
+      }
+      db.prepare(`
+        UPDATE share_commitment_requests
+        SET status = ?, decision_note = ?, decision_by = ?,
+            chairperson_name_snapshot = ?, decided_at = CURRENT_TIMESTAMP,
+            applied_by = CASE WHEN ? = 'completed' THEN ? ELSE applied_by END,
+            applied_by_name_snapshot = CASE WHEN ? = 'completed' THEN ? ELSE applied_by_name_snapshot END,
+            applied_at = CASE WHEN ? = 'completed' THEN CURRENT_TIMESTAMP ELSE applied_at END
+        WHERE id = ? AND status = 'pending'
+      `).run(
+        status,
+        note || null,
+        req.user.id,
+        req.user.full_name,
+        status,
+        req.user.id,
+        status,
+        req.user.full_name,
+        status,
+        requestId
+      );
+      logAudit(
+        req.user.id,
+        decision === 'approve' ? 'SHARE_COMMITMENT_APPROVE' : 'SHARE_COMMITMENT_REJECT',
+        'share_commitment_requests',
+        requestId,
+        `${request.member_code_snapshot}: ${request.previous_share_count} to ${request.requested_share_count} shares; ${note || request.reason}`
+      );
+      db.exec('COMMIT');
+      res.json({ id: requestId, status });
+    } catch (error) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: error.message || 'Failed to record Chairperson decision.' });
+    }
+  }
+);
+
+router.post(
+  '/share-commitments/:id/apply',
+  authenticateToken,
+  authorizeRoles('finance', 'admin'),
+  (req, res) => {
+    const requestId = Number(req.params.id);
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { requested_share_count, requested_share_amount } = body;
+    if (!Number.isSafeInteger(requestId) || requestId <= 0) {
+      return res.status(400).json({ error: 'A valid commitment request ID is required.' });
+    }
+    const shareCount = Number(requested_share_count);
+    const shareAmount = Number(requested_share_amount);
+    if (
+      !['number', 'string'].includes(typeof requested_share_count) ||
+      String(requested_share_count).trim() === '' ||
+      !Number.isSafeInteger(shareCount) ||
+      shareCount < 0 ||
+      shareCount > 1000000 ||
+      !['number', 'string'].includes(typeof requested_share_amount) ||
+      String(requested_share_amount).trim() === '' ||
+      !Number.isFinite(shareAmount) ||
+      shareAmount < 0 ||
+      Number(shareAmount.toFixed(2)) !== shareAmount
+    ) {
+      return res.status(400).json({ error: 'Enter a valid committed share count and value.' });
+    }
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const request = db.prepare(`
+        SELECT * FROM share_commitment_requests
+        WHERE id = ? AND status = 'approved'
+      `).get(requestId);
+      if (!request) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'Only Chairperson-approved requests may be applied.' });
+      }
+      if (
+        shareCount !== Number(request.requested_share_count) ||
+        shareAmount !== Number(request.requested_share_amount)
+      ) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'The committed value must exactly match the Chairperson-approved request.' });
+      }
+      if (!request.member_id) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'The member record no longer exists.' });
+      }
+      const member = db.prepare(`
+        SELECT status, requested_share_count, requested_share_amount
+        FROM members WHERE id = ?
+      `).get(request.member_id);
+      if (!member || member.status !== 'active') {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'The member is no longer active; the commitment was not changed.' });
+      }
+      if (
+        Number(member.requested_share_count) !== Number(request.previous_share_count) ||
+        Number(member.requested_share_amount) !== Number(request.previous_share_amount)
+      ) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'The current commitment no longer matches this approved request.' });
+      }
+
+      const updateResult = db.prepare(`
+        UPDATE members
+        SET requested_share_count = ?, requested_share_amount = ?
+        WHERE id = ? AND requested_share_count = ? AND requested_share_amount = ?
+      `).run(
+        request.requested_share_count,
+        shareAmount,
+        request.member_id,
+        request.previous_share_count,
+        request.previous_share_amount
+      );
+      if (updateResult.changes !== 1) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'The member commitment changed before this update could be applied.' });
+      }
+      db.prepare(`
+        UPDATE share_commitment_requests
+        SET status = 'completed', applied_by = ?,
+            applied_by_name_snapshot = ?, applied_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND status = 'approved'
+      `).run(req.user.id, req.user.full_name, requestId);
+      logAudit(
+        req.user.id,
+        'SHARE_COMMITMENT_APPLY',
+        'share_commitment_requests',
+        requestId,
+        `${request.member_code_snapshot}: ${request.previous_share_count} to ${request.requested_share_count} shares; approved by ${request.chairperson_name_snapshot}; requested because: ${request.reason}`
+      );
+      db.exec('COMMIT');
+      res.json({ id: requestId, status: 'completed' });
+    } catch (error) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: error.message || 'Failed to apply approved commitment change.' });
+    }
+  }
+);
 
 router.post('/apply', (req, res) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const {
     full_name,
+    employee_id,
     gender,
     interest_preference,
-    employee_id,
+    job_title,
+    department,
+    zone,
+    woreda,
+    kebele,
+    house_no,
+    phone,
     username,
     password,
-    phone,
-    email,
-    department,
-    staff_category,
-    employment_type,
+    monthly_saving_mode,
+    monthly_regular_saving,
     monthly_salary,
-    bank_account,
+    monthly_saving_percentage,
+    requested_share_count,
+    requested_share_amount,
     beneficiary_name,
     beneficiary_relation,
     id_card_photo,
@@ -64,39 +409,50 @@ router.post('/apply', (req, res) => {
     registration_fee,
   } = body;
 
-  const requiredValues = [full_name, employee_id, phone, department, username];
+  const requiredValues = [
+    full_name,
+    employee_id,
+    gender,
+    interest_preference,
+    job_title,
+    department,
+    zone,
+    woreda,
+    kebele,
+    house_no,
+    phone,
+    username,
+    beneficiary_name,
+    beneficiary_relation,
+  ];
   if (
     requiredValues.some((value) => typeof value !== 'string' || !value.trim()) ||
     typeof password !== 'string' ||
     !password.trim()
   ) {
-    return res.status(400).json({ error: 'Full name, employee ID, phone, department, username, and password are required.' });
+    return res.status(400).json({
+      error: 'Complete all required staff, gender, interest preference, address, beneficiary, username, and password fields.',
+    });
   }
-  const interestPreference = interest_preference || 'conventional';
   if (!['Male', 'Female'].includes(gender)) {
-    return res.status(400).json({ error: 'Gender must be Male or Female.' });
+    return res.status(400).json({ error: 'Choose Male or Female for gender.' });
   }
-  if (!['conventional', 'interest_free'].includes(interestPreference)) {
-    return res.status(400).json({ error: 'Interest preference must be conventional or interest_free.' });
+  if (!['conventional', 'interest_free'].includes(interest_preference)) {
+    return res.status(400).json({ error: 'Choose Conventional (With Interest) or Interest-Free.' });
   }
   if (employee_id.trim().length > 64 || /[\u0000-\u001f\u007f]/.test(employee_id)) {
     return res.status(400).json({ error: 'Employee ID must be 64 characters or fewer and cannot contain control characters.' });
   }
+  if (requiredValues.some((value) => value.length > 200 || /[\u0000-\u001f\u007f]/.test(value))) {
+    return res.status(400).json({ error: 'Application text fields must be 200 characters or fewer and cannot contain control characters.' });
+  }
   if (!isValidMauPhone(phone)) {
     return res.status(400).json({ error: 'Enter a valid Ethiopian mobile phone number, such as 0912345678 or +251912345678.' });
   }
-  if (
-    (staff_category && !['academic', 'admin'].includes(staff_category)) ||
-    (employment_type && !['permanent', 'contract'].includes(employment_type))
-  ) {
-    return res.status(400).json({ error: 'Staff category or employment type is invalid.' });
-  }
-  if ([email, bank_account, beneficiary_name, beneficiary_relation].some(
-    (value) => value != null && typeof value !== 'string'
-  )) {
-    return res.status(400).json({ error: 'Optional application details must be text.' });
-  }
 
+  if (!['amount', 'percentage'].includes(monthly_saving_mode)) {
+    return res.status(400).json({ error: 'Choose a monthly saving amount or salary percentage.' });
+  }
   const minSalary = getSetting('min_monthly_salary');
   if (!Number.isFinite(minSalary) || minSalary < 0) {
     return res.status(500).json({ error: 'The minimum monthly salary setting is invalid.' });
@@ -104,13 +460,63 @@ router.post('/apply', (req, res) => {
   const salary = Number(monthly_salary);
   if (
     !['number', 'string'].includes(typeof monthly_salary) ||
-    monthly_salary == null ||
-    String(monthly_salary).trim() === '' ||
     !Number.isFinite(salary) ||
-    salary < minSalary
+    salary < minSalary ||
+    salary > 1000000000
   ) {
     return res.status(400).json({
       error: `Monthly salary must be at least ${minSalary} ETB.`,
+    });
+  }
+  let monthlyRegularSaving;
+  let monthlySavingPercentage = null;
+  if (monthly_saving_mode === 'percentage') {
+    monthlySavingPercentage = Number(monthly_saving_percentage);
+    if (
+      !['number', 'string'].includes(typeof monthly_saving_percentage) ||
+      !Number.isFinite(monthlySavingPercentage) ||
+      monthlySavingPercentage <= 0 ||
+      monthlySavingPercentage > 100
+    ) {
+      return res.status(400).json({ error: 'Monthly saving percentage must be greater than 0 and no more than 100.' });
+    }
+    monthlyRegularSaving = Number((salary * monthlySavingPercentage / 100).toFixed(2));
+  } else {
+    monthlyRegularSaving = Number(monthly_regular_saving);
+    if (
+      !['number', 'string'].includes(typeof monthly_regular_saving) ||
+      !Number.isFinite(monthlyRegularSaving) ||
+      monthlyRegularSaving <= 0 ||
+      monthlyRegularSaving > 1000000000
+    ) {
+      return res.status(400).json({ error: 'Monthly regular saving amount must be greater than 0 ETB.' });
+    }
+  }
+  if (!Number.isFinite(monthlyRegularSaving) || monthlyRegularSaving <= 0) {
+    return res.status(400).json({ error: 'The monthly saving commitment must result in a positive ETB amount.' });
+  }
+
+  const shareCount = Number(requested_share_count);
+  if (
+    !['number', 'string'].includes(typeof requested_share_count) ||
+    !Number.isSafeInteger(shareCount) ||
+    shareCount <= 0 ||
+    shareCount > 1000000
+  ) {
+    return res.status(400).json({ error: 'Enter a valid positive number of shares.' });
+  }
+  const calculatedShareAmount = Number((shareCount * SHARE_PRICE).toFixed(2));
+  const submittedShareAmount = Number(requested_share_amount);
+  if (
+    !['number', 'string'].includes(typeof requested_share_amount) ||
+    !Number.isFinite(submittedShareAmount) ||
+    submittedShareAmount <= 0
+  ) {
+    return res.status(400).json({ error: 'The share amount is required.' });
+  }
+  if (Number(submittedShareAmount.toFixed(2)) !== calculatedShareAmount) {
+    return res.status(400).json({
+      error: `Share amount must equal ${SHARE_PRICE} ETB per share.`,
     });
   }
   if (
@@ -152,10 +558,10 @@ router.post('/apply', (req, res) => {
     }
     if (db.prepare(`
       SELECT id FROM members
-      WHERE employee_id = ? COLLATE NOCASE AND status IN ('pending', 'active')
+      WHERE lower(trim(employee_id)) = lower(trim(?))
     `).get(cleanEmployeeId)) {
       db.exec('ROLLBACK');
-      return res.status(409).json({ error: 'An active or pending membership application already exists for this employee ID.' });
+      return res.status(409).json({ error: 'A membership record already exists for this employee ID.' });
     }
 
     const userResult = db.prepare(`
@@ -166,28 +572,33 @@ router.post('/apply', (req, res) => {
     const memberCode = nextMemberCode();
     db.prepare(`
       INSERT INTO members (
-        user_id, employee_id, member_code, full_name, gender, interest_preference,
-        phone, email, department, staff_category, employment_type, monthly_salary, monthly_regular_saving,
-        registration_fee, bank_account, beneficiary_name, beneficiary_relation,
-        status, id_card_photo, back_id_photo, selfie_photo
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'pending', ?, ?, ?)
+        user_id, employee_id, member_code, full_name, gender, interest_preference, job_title, department,
+        phone, zone, woreda, kebele, house_no, monthly_salary, monthly_regular_saving,
+        monthly_saving_percentage, registration_fee, requested_share_count, requested_share_amount,
+        beneficiary_name, beneficiary_relation, status, id_card_photo, back_id_photo, selfie_photo
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
     `).run(
       userId,
       cleanEmployeeId,
       memberCode,
       full_name.trim(),
       gender,
-      interestPreference,
-      phone.trim(),
-      email?.trim() || null,
+      interest_preference,
+      job_title.trim(),
       department.trim(),
-      staff_category || 'academic',
-      employment_type || 'permanent',
+      phone.trim(),
+      zone.trim(),
+      woreda.trim(),
+      kebele.trim(),
+      house_no.trim(),
       salary,
+      monthlyRegularSaving,
+      monthlySavingPercentage,
       registrationFee,
-      bank_account?.trim() || null,
-      beneficiary_name?.trim() || null,
-      beneficiary_relation?.trim() || null,
+      shareCount,
+      calculatedShareAmount,
+      beneficiary_name.trim(),
+      beneficiary_relation.trim(),
       id_card_photo,
       back_id_photo,
       selfie_photo
@@ -211,8 +622,14 @@ router.post('/apply', (req, res) => {
 
     const duplicateUsername = error.code === 'ERR_SQLITE_ERROR' &&
       error.message.startsWith('UNIQUE constraint failed: users.username');
-    res.status(duplicateUsername ? 409 : 500).json({
-      error: duplicateUsername ? 'Username already exists.' : error.message,
+    const duplicateEmployee = error.code === 'ERR_SQLITE_ERROR' &&
+      error.message.includes('idx_members_employee_id_unique');
+    res.status(duplicateUsername || duplicateEmployee ? 409 : 500).json({
+      error: duplicateUsername
+        ? 'Username already exists.'
+        : duplicateEmployee
+          ? 'A membership record already exists for this employee ID.'
+          : error.message,
     });
   }
 });
@@ -261,7 +678,7 @@ router.get('/:id/warnings', authenticateToken, authorizeRoles('member'), (req, r
   res.json(warnings);
 });
 
-router.get('/:id', authenticateToken, authorizeRoles('chairperson'), (req, res) => {
+router.get('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant', 'finance'), (req, res) => {
   const memberId = Number(req.params.id);
   if (!Number.isSafeInteger(memberId) || memberId <= 0) {
     return res.status(400).json({ error: 'A valid member ID is required.' });
@@ -280,15 +697,16 @@ router.get('/:id', authenticateToken, authorizeRoles('chairperson'), (req, res) 
 router.get(
   '/',
   authenticateToken,
-  authorizeRoles('admin', 'chairperson', 'accountant', 'loan_committee', 'auditor'),
+  authorizeRoles('admin', 'chairperson', 'accountant', 'finance', 'loan_committee', 'auditor'),
   (req, res) => {
     const members = db.prepare(`
       SELECT m.id, m.user_id, m.ledger_no, m.employee_id, m.member_code, m.full_name,
              m.gender, m.marital_status, m.job_title, m.department, m.staff_category,
              m.employment_type, m.phone, m.office_phone, m.email, m.zone, m.woreda,
              m.town, m.kebele, m.house_no, m.monthly_salary, m.annual_income_estimate,
-             m.monthly_regular_saving, m.monthly_saving_type, m.interest_preference,
+             m.monthly_regular_saving, m.monthly_saving_percentage, m.monthly_saving_type, m.interest_preference,
              m.registration_fee, m.bank_account,
+             m.requested_share_count, m.requested_share_amount,
              m.beneficiary_name, m.beneficiary_relation, m.regular_saving_balance,
              m.non_regular_saving_balance, m.share_count, m.share_balance,
              m.warning_count, m.status, m.approved_by, m.joined_at, m.terminated_at,
@@ -307,28 +725,72 @@ router.post(
   authenticateToken,
   authorizeRoles('chairperson'),
   (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
     const {
       username,
       password,
-      ledger_no,
       full_name,
       gender,
       interest_preference,
       phone,
-      email,
-      department,
       employee_id,
-      staff_category,
-      employment_type,
+      job_title,
+      department,
+      zone,
+      woreda,
+      kebele,
+      house_no,
+      monthly_saving_mode,
+      monthly_regular_saving,
       monthly_salary,
-      bank_account,
+      monthly_saving_percentage,
+      requested_share_count,
+      requested_share_amount,
+      registration_fee,
       beneficiary_name,
       beneficiary_relation,
       auto_approve,
-    } = req.body;
+    } = body;
 
-    if (employee_id != null && typeof employee_id !== 'string') {
-      return res.status(400).json({ error: 'Employee ID must be text.' });
+    const requiredTextFields = [
+      full_name,
+      employee_id,
+      job_title,
+      department,
+      zone,
+      woreda,
+      kebele,
+      house_no,
+      phone,
+      username,
+      beneficiary_name,
+      beneficiary_relation,
+    ];
+    if (
+      requiredTextFields.some((value) => typeof value !== 'string' || !value.trim()) ||
+      typeof password !== 'string' ||
+      !password.trim()
+    ) {
+      return res.status(400).json({ error: 'Complete all required staff, address, account, and beneficiary fields.' });
+    }
+    if (employee_id.trim().length > 64 || /[\u0000-\u001f\u007f]/.test(employee_id)) {
+      return res.status(400).json({ error: 'Employee ID must be 64 characters or fewer and cannot contain control characters.' });
+    }
+    if (requiredTextFields.some((value) => value.length > 200 || /[\u0000-\u001f\u007f]/.test(value))) {
+      return res.status(400).json({ error: 'Application text fields must be 200 characters or fewer and cannot contain control characters.' });
+    }
+    if (!isValidMauPhone(phone)) {
+      return res.status(400).json({ error: 'Enter a valid Ethiopian mobile phone number.' });
+    }
+    if (!['Male', 'Female'].includes(gender)) {
+      return res.status(400).json({ error: 'Gender must be Male or Female.' });
+    }
+    if (!['conventional', 'interest_free'].includes(interest_preference)) {
+      return res.status(400).json({ error: 'Interest preference must be conventional or interest_free.' });
+    }
+
+    if (!['amount', 'percentage'].includes(monthly_saving_mode)) {
+      return res.status(400).json({ error: 'Choose a monthly saving amount or salary percentage.' });
     }
     const minSalary = getSetting('min_monthly_salary');
     if (!Number.isFinite(minSalary) || minSalary < 0) {
@@ -336,28 +798,78 @@ router.post(
     }
     const salary = Number(monthly_salary);
     if (
-      !monthly_salary ||
-      String(monthly_salary).trim() === '' ||
+      !['number', 'string'].includes(typeof monthly_salary) ||
       !Number.isFinite(salary) ||
-      salary < minSalary
+      salary < minSalary ||
+      salary > 1000000000
     ) {
-      return res.status(400).json({
-        error: 'Registration denied: Monthly salary must be at least ' + minSalary + ' ETB.',
-      });
+      return res.status(400).json({ error: `Monthly salary must be at least ${minSalary} ETB.` });
     }
-    if ([full_name, phone, department, username].some(
-      (value) => typeof value !== 'string' || !value.trim()
-    )) {
-      return res.status(400).json({ error: 'Required member fields are missing.' });
+    let monthlyRegularSaving;
+    let monthlySavingPercentage = null;
+    if (monthly_saving_mode === 'percentage') {
+      monthlySavingPercentage = Number(monthly_saving_percentage);
+      if (
+        !['number', 'string'].includes(typeof monthly_saving_percentage) ||
+        !Number.isFinite(monthlySavingPercentage) ||
+        monthlySavingPercentage <= 0 ||
+        monthlySavingPercentage > 100
+      ) {
+        return res.status(400).json({ error: 'Monthly saving percentage must be greater than 0 and no more than 100.' });
+      }
+      monthlyRegularSaving = Number((salary * monthlySavingPercentage / 100).toFixed(2));
+    } else {
+      monthlyRegularSaving = Number(monthly_regular_saving);
+      if (
+        !['number', 'string'].includes(typeof monthly_regular_saving) ||
+        !Number.isFinite(monthlyRegularSaving) ||
+        monthlyRegularSaving <= 0 ||
+        monthlyRegularSaving > 1000000000
+      ) {
+        return res.status(400).json({ error: 'Monthly regular saving amount must be greater than 0 ETB.' });
+      }
     }
-    if (!['Male', 'Female'].includes(gender)) {
-      return res.status(400).json({ error: 'Gender must be Male or Female.' });
+    if (!Number.isFinite(monthlyRegularSaving) || monthlyRegularSaving <= 0 || monthlyRegularSaving > 1000000000) {
+      return res.status(400).json({ error: 'The monthly saving commitment must result in a positive ETB amount.' });
     }
-    if (!['conventional', 'interest_free'].includes(interest_preference || 'conventional')) {
-      return res.status(400).json({ error: 'Interest preference must be conventional or interest_free.' });
+
+    const shareCount = Number(requested_share_count);
+    if (
+      !['number', 'string'].includes(typeof requested_share_count) ||
+      !Number.isSafeInteger(shareCount) ||
+      shareCount <= 0 ||
+      shareCount > 1000000
+    ) {
+      return res.status(400).json({ error: 'Enter a valid positive number of shares.' });
+    }
+    const shareAmount = Number((shareCount * SHARE_PRICE).toFixed(2));
+    const submittedShareAmount = Number(requested_share_amount);
+    if (
+      !['number', 'string'].includes(typeof requested_share_amount) ||
+      !Number.isFinite(submittedShareAmount) ||
+      Number(submittedShareAmount.toFixed(2)) !== shareAmount
+    ) {
+      return res.status(400).json({ error: `Share amount must equal ${SHARE_PRICE} ETB per share.` });
     }
 
     const regFee = getSetting('registration_fee');
+    const agreedRegistrationFee = Number(registration_fee);
+    if (!Number.isFinite(regFee) || regFee < 0) {
+      return res.status(500).json({ error: 'The registration fee setting is invalid.' });
+    }
+    if (
+      registration_fee == null ||
+      String(registration_fee).trim() === '' ||
+      !Number.isFinite(agreedRegistrationFee) ||
+      agreedRegistrationFee < 0
+    ) {
+      return res.status(400).json({ error: 'The current registration fee agreement is required.' });
+    }
+    if (agreedRegistrationFee !== regFee) {
+      return res.status(409).json({
+        error: 'The registration fee changed. Refresh the form to review and agree to the current fee.',
+      });
+    }
 
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -368,57 +880,54 @@ router.post(
       }
 
       const memberCode = nextMemberCode();
-      const status = auto_approve && req.user.role === 'chairperson' ? 'active' : 'pending';
-      if (employee_id?.trim()) {
-        const duplicateEmployee = db.prepare(`
-          SELECT id FROM members
-          WHERE employee_id = ? COLLATE NOCASE AND status IN ('pending', 'active')
-        `).get(employee_id.trim());
-        if (duplicateEmployee) {
-          db.exec('ROLLBACK');
-          return res.status(409).json({ error: 'An active or pending member already exists for this employee ID.' });
-        }
+      const status = auto_approve === true ? 'active' : 'pending';
+      const duplicateEmployee = db.prepare(`
+        SELECT id FROM members
+        WHERE lower(trim(employee_id)) = lower(trim(?))
+      `).get(employee_id.trim());
+      if (duplicateEmployee) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'A membership record already exists for this employee ID.' });
       }
 
-      const hash = bcrypt.hashSync(password || '123456', 10);
+      const hash = bcrypt.hashSync(password, 10);
       const userRes = db
         .prepare('INSERT INTO users (username, password_hash, full_name, role, is_active) VALUES (?, ?, ?, ?, ?)')
         .run(username.trim(), hash, full_name.trim(), 'member', status === 'active' ? 1 : 0);
       const userId = Number(userRes.lastInsertRowid);
 
-      const memRes = db
-        .prepare(`
-          INSERT INTO members (
-            user_id, ledger_no, employee_id, member_code, full_name, gender, interest_preference,
-            phone, email, department, staff_category, employment_type, monthly_salary, monthly_regular_saving,
-            registration_fee, bank_account, beneficiary_name, beneficiary_relation,
-            share_count, share_balance, status, approved_by
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          userId,
-          ledger_no || null,
-          employee_id?.trim() || null,
-          memberCode,
-          full_name.trim(),
-          gender,
-          interest_preference || 'conventional',
-          phone.trim(),
-          email || null,
-          department.trim(),
-          staff_category || 'academic',
-          employment_type || 'permanent',
-          salary,
-          0,
-          regFee,
-          bank_account || null,
-          beneficiary_name || null,
-          beneficiary_relation || null,
-          0,
-          0,
-          status,
-          status === 'active' ? req.user.id : null
-        );
+      const memRes = db.prepare(`
+        INSERT INTO members (
+          user_id, employee_id, member_code, full_name, gender, interest_preference, job_title, department,
+          phone, zone, woreda, kebele, house_no, monthly_salary, monthly_regular_saving,
+          monthly_saving_percentage, registration_fee, requested_share_count, requested_share_amount,
+          beneficiary_name, beneficiary_relation, status, approved_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        userId,
+        employee_id.trim(),
+        memberCode,
+        full_name.trim(),
+        gender,
+        interest_preference,
+        job_title.trim(),
+        department.trim(),
+        phone.trim(),
+        zone.trim(),
+        woreda.trim(),
+        kebele.trim(),
+        house_no.trim(),
+        salary,
+        monthlyRegularSaving,
+        monthlySavingPercentage,
+        regFee,
+        shareCount,
+        shareAmount,
+        beneficiary_name.trim(),
+        beneficiary_relation.trim(),
+        status,
+        status === 'active' ? req.user.id : null
+      );
 
       const memberId = Number(memRes.lastInsertRowid);
 
@@ -434,13 +943,28 @@ router.post(
       res.status(201).json({ id: memberId, member_code: memberCode, status });
     } catch (err) {
       db.exec('ROLLBACK');
-      res.status(500).json({ error: err.message });
+      const duplicateEmployee = err.code === 'ERR_SQLITE_ERROR' &&
+        err.message.includes('idx_members_employee_id_unique');
+      res.status(duplicateEmployee ? 409 : 500).json({
+        error: duplicateEmployee
+          ? 'A membership record already exists for this employee ID.'
+          : err.message,
+      });
     }
   }
 );
 
 // Update / Edit Member (Chairperson or Accountant)
-router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'), (req, res) => {
+router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant', 'finance'), (req, res) => {
+  const commitmentFields = ['requested_share_count', 'requested_share_amount'];
+  if (
+    req.body &&
+    commitmentFields.some((field) => Object.prototype.hasOwnProperty.call(req.body, field))
+  ) {
+    return res.status(403).json({
+      error: 'Committed shares and value can only be changed through the approved share commitment workflow.',
+    });
+  }
   const memberId = Number(req.params.id);
   const {
     full_name,
@@ -495,6 +1019,14 @@ router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
     .get(memberId);
   if (!existingMember) return res.status(404).json({ error: 'Member not found.' });
   if (
+    req.user.role !== 'chairperson' &&
+    monthly_salary != null &&
+    String(monthly_salary).trim() !== '' &&
+    Number(monthly_salary) !== Number(db.prepare('SELECT monthly_salary FROM members WHERE id = ?').get(memberId)?.monthly_salary || 0)
+  ) {
+    return res.status(403).json({ error: 'Monthly salary changes are restricted exclusively to Chairperson.' });
+  }
+  if (
     req.user.role === 'accountant' &&
     monthly_regular_saving != null &&
     Number(monthly_regular_saving) !== Number(existingMember.monthly_regular_saving)
@@ -508,12 +1040,11 @@ router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
   if (cleanEmployeeId) {
     const duplicateEmployee = db.prepare(`
       SELECT id FROM members
-      WHERE employee_id = ? COLLATE NOCASE
-        AND status IN ('pending', 'active')
+      WHERE lower(trim(employee_id)) = lower(trim(?))
         AND id != ?
     `).get(cleanEmployeeId, memberId);
     if (duplicateEmployee) {
-      return res.status(409).json({ error: 'An active or pending member already exists for this employee ID.' });
+      return res.status(409).json({ error: 'A membership record already exists for this employee ID.' });
     }
   }
 
@@ -571,6 +1102,39 @@ router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
 
   logAudit(req.user.id, 'UPDATE_MEMBER', 'members', memberId, `Updated profile for member ID ${memberId}`);
   res.json({ message: 'Member profile updated successfully.' });
+});
+
+router.patch('/:id/monthly-salary', authenticateToken, authorizeRoles('chairperson'), (req, res) => {
+  const memberId = Number(req.params.id);
+  if (!Number.isSafeInteger(memberId) || memberId <= 0) {
+    return res.status(400).json({ error: 'A valid member ID is required.' });
+  }
+  const salaryValue = req.body?.monthly_salary;
+  const salary = Number(salaryValue);
+  const minSalary = getSetting('min_monthly_salary');
+  if (
+    !['number', 'string'].includes(typeof salaryValue) ||
+    String(salaryValue).trim() === '' ||
+    !Number.isFinite(salary) ||
+    salary < minSalary ||
+    salary > 1000000000
+  ) {
+    return res.status(400).json({ error: `Monthly salary must be at least ${minSalary} ETB and no more than 1,000,000,000 ETB.` });
+  }
+  const member = db.prepare('SELECT id, full_name, monthly_salary FROM members WHERE id = ?').get(memberId);
+  if (!member) return res.status(404).json({ error: 'Member not found.' });
+  if (Number(member.monthly_salary) === salary) {
+    return res.json({ message: 'Monthly salary is unchanged.', monthly_salary: salary });
+  }
+  db.prepare('UPDATE members SET monthly_salary = ? WHERE id = ?').run(salary, memberId);
+  logAudit(
+    req.user.id,
+    'UPDATE_MEMBER_MONTHLY_SALARY',
+    'members',
+    memberId,
+    `Changed monthly salary for ${member.full_name} from ${Number(member.monthly_salary || 0)} ETB to ${salary} ETB`
+  );
+  res.json({ message: `Monthly salary updated to ${salary.toLocaleString()} ETB.`, monthly_salary: salary });
 });
 
 function deleteMembersTransaction(ids, actorUserId) {

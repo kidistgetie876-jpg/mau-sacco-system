@@ -14,7 +14,7 @@ const {
 } = require('../utils/deletionHelpers');
 
 const router = express.Router();
-const ALLOWED_ROLES = ['admin', 'chairperson', 'loan_committee', 'accountant', 'auditor', 'member'];
+const ALLOWED_ROLES = ['admin', 'chairperson', 'loan_committee', 'accountant', 'finance', 'auditor', 'member'];
 const profilePhotoDirectory = path.join(__dirname, '..', 'uploads', 'profile-photos');
 const profilePhotoUrlPrefix = '/uploads/profile-photos/';
 
@@ -84,9 +84,53 @@ router.post('/profile-photo', authenticateToken, async (req, res) => {
 
 router.get('/', authenticateToken, authorizeRoles('admin'), (req, res) => {
   const users = db
-    .prepare('SELECT id, username, full_name, role, is_active, created_at FROM users ORDER BY id DESC')
+    .prepare('SELECT id, username, full_name, email, role, is_active, created_at FROM users ORDER BY id DESC')
     .all();
   res.json(users);
+});
+
+router.put('/:id/email', authenticateToken, authorizeRoles('admin'), (req, res) => {
+  const userId = Number(req.params.id);
+  const email = typeof req.body?.email === 'string'
+    ? req.body.email.trim().toLowerCase()
+    : '';
+  if (!Number.isSafeInteger(userId) || userId < 1) {
+    return res.status(400).json({ error: 'A valid user ID is required.' });
+  }
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: 'Enter a valid email address.' });
+  }
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const targetUser = db.prepare('SELECT id, role FROM users WHERE id = ?').get(userId);
+    if (!targetUser) {
+      db.exec('ROLLBACK');
+      return res.status(404).json({ error: 'User account not found.' });
+    }
+    if (targetUser.role.trim().toLowerCase() !== 'admin') {
+      db.exec('ROLLBACK');
+      return res.status(400).json({ error: 'Only Admin account recovery emails can be edited here.' });
+    }
+
+    const duplicateEmail = db.prepare(`
+      SELECT id FROM users
+      WHERE lower(email) = ? AND lower(role) = 'admin' AND id != ?
+    `).get(email, userId);
+    if (duplicateEmail) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({ error: 'That email is already assigned to another Admin.' });
+    }
+
+    db.prepare('UPDATE users SET email = ? WHERE id = ?').run(email, userId);
+    db.prepare('DELETE FROM password_reset_codes WHERE user_id = ?').run(userId);
+    logAudit(req.user.id, 'UPDATE_ADMIN_RECOVERY_EMAIL', 'users', userId, 'Admin recovery email updated.');
+    db.exec('COMMIT');
+    return res.json({ message: 'Admin recovery email updated.', email });
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 });
 
 router.post('/', authenticateToken, authorizeRoles('admin'), (req, res) => {

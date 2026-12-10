@@ -2,6 +2,7 @@ const express = require('express');
 const { db } = require('../database/db');
 const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/auth');
 const { getSetting, getIntegerSetting } = require('../utils/settingsHelper');
+const { logSystemEvent } = require('../utils/systemLogger');
 
 const router = express.Router();
 
@@ -17,6 +18,21 @@ function daysBetweenDates(startDate, endDate) {
   return Math.round((endDate.getTime() - startDate.getTime()) / 86400000);
 }
 
+function getTreasurySummary() {
+  const totals = db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN entry_type = 'income' THEN amount ELSE 0 END), 0) AS total_income,
+      COALESCE(SUM(CASE WHEN entry_type = 'expense' THEN amount ELSE 0 END), 0) AS total_expense
+    FROM financial_ledger
+    WHERE affects_treasury = 1
+  `).get();
+  return {
+    total_income: Number(totals.total_income),
+    total_expense: Number(totals.total_expense),
+    net_balance: Number((totals.total_income - totals.total_expense).toFixed(2)),
+  };
+}
+
 router.get(
   '/ledger',
   authenticateToken,
@@ -24,6 +40,15 @@ router.get(
   (req, res) => {
     const entries = db.prepare('SELECT * FROM financial_ledger ORDER BY id DESC').all();
     res.json(entries);
+  }
+);
+
+router.get(
+  ['/treasury-summary', '/reports/treasury-summary'],
+  authenticateToken,
+  authorizeRoles('finance', 'accountant', 'chairperson', 'auditor'),
+  (req, res) => {
+    res.json(getTreasurySummary());
   }
 );
 
@@ -68,7 +93,7 @@ router.post('/ledger', authenticateToken, authorizeRoles('accountant'), (req, re
   }
 });
 
-router.get('/audit-logs', authenticateToken, authorizeRoles('auditor', 'chairperson'), (req, res) => {
+router.get('/audit-logs', authenticateToken, authorizeRoles('auditor', 'chairperson', 'accountant', 'admin'), (req, res) => {
   const logs = db
     .prepare(`
       SELECT a.*, u.username, u.role
@@ -80,6 +105,59 @@ router.get('/audit-logs', authenticateToken, authorizeRoles('auditor', 'chairper
     .all();
   res.json(logs);
 });
+
+router.delete(
+  '/audit-logs/clear',
+  authenticateToken,
+  authorizeRoles('admin', 'auditor'),
+  (req, res) => {
+    try {
+      const clearAuditLogs = db.transaction(() => {
+        const result = db.prepare('DELETE FROM audit_logs').run();
+        logSystemEvent(
+          db,
+          req.user.id,
+          'AUDIT_LOGS_CLEARED',
+          `Deleted ${result.changes} audit log entries.`
+        );
+        return Number(result.changes);
+      });
+      const deletedCount = clearAuditLogs();
+      res.json({ deleted_count: deletedCount, message: 'Audit logs cleared.' });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  }
+);
+
+router.delete(
+  '/audit-logs/:id',
+  authenticateToken,
+  authorizeRoles('admin', 'auditor'),
+  (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'A valid audit log ID is required.' });
+    }
+
+    try {
+      const deleteAuditLog = db.transaction(() => {
+        const log = db.prepare('SELECT id FROM audit_logs WHERE id = ?').get(id);
+        if (!log) return false;
+
+        db.prepare('DELETE FROM audit_logs WHERE id = ?').run(id);
+        logSystemEvent(db, req.user.id, 'AUDIT_LOG_DELETED', `Deleted audit log ${id}.`);
+        return true;
+      });
+      if (!deleteAuditLog()) {
+        return res.status(404).json({ error: 'Audit log not found.' });
+      }
+      res.json({ message: 'Audit log deleted.' });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  }
+);
 
 router.get(
   '/audit-findings',
@@ -176,6 +254,7 @@ router.get(
           COALESCE(SUM(CASE WHEN entry_type = 'income' THEN amount ELSE 0 END), 0) AS total_income,
           COALESCE(SUM(CASE WHEN entry_type = 'expense' THEN amount ELSE 0 END), 0) AS total_expense
         FROM financial_ledger
+        WHERE affects_treasury = 1
       `)
       .get();
 
@@ -469,14 +548,7 @@ router.get(
       `)
       .get();
 
-    const ledgerStats = db
-      .prepare(`
-        SELECT
-          COALESCE(SUM(CASE WHEN entry_type = 'income' THEN amount ELSE 0 END), 0) AS total_income,
-          COALESCE(SUM(CASE WHEN entry_type = 'expense' THEN amount ELSE 0 END), 0) AS total_expense
-        FROM financial_ledger
-      `)
-      .get();
+    const ledgerStats = getTreasurySummary();
 
     const dividendTotals = db.prepare(`
       SELECT
@@ -492,7 +564,6 @@ router.get(
       repayments: repaymentStats,
       ledger: {
         ...ledgerStats,
-        net_balance: Number((ledgerStats.total_income - ledgerStats.total_expense).toFixed(2)),
         total_dividends_paid: dividendTotals.net_paid,
         total_gross_dividends: dividendTotals.gross_distributed,
         dividend_tax_withheld: dividendTotals.tax_withheld,

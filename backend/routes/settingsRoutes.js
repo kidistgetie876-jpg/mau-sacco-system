@@ -1,9 +1,23 @@
 const express = require('express');
 const { db } = require('../database/db');
 const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/auth');
-const { systemSettingDefinitions, systemSettingDefinitionByKey } = require('../utils/systemSettings');
+const {
+  officialBankSettingKeys,
+  systemSettingDefinitions,
+  systemSettingDefinitionByKey,
+} = require('../utils/systemSettings');
 
 const router = express.Router();
+const chairpersonEditableSettingKeys = new Set([
+  ...systemSettingDefinitions.map(({ key }) => key),
+  'enable_loan_applications',
+  'enable_short_term_loan',
+  'enable_long_term_loan',
+  'enable_emergency_loan',
+  'regular_saving_interest_rate',
+  'non_regular_saving_interest_rate',
+  'loan_service_charge_rate',
+]);
 
 function listSettings() {
   const savedSettings = db.prepare('SELECT * FROM system_settings ORDER BY setting_key').all();
@@ -29,6 +43,17 @@ function validateSettingValue(key, value) {
     return null;
   }
   const rawValue = String(value).trim();
+  if (definition.type === 'text') {
+    if (typeof value !== 'string') return `${key} must be text.`;
+    if (!rawValue) return `${key} is required.`;
+    if (rawValue.length > definition.maxLength) {
+      return `${key} must be ${definition.maxLength} characters or fewer.`;
+    }
+    if (/[\u0000-\u001f\u007f]/.test(rawValue)) {
+      return `${key} cannot contain control characters.`;
+    }
+    return null;
+  }
   if (definition.type === 'boolean') {
     return ['0', '1'].includes(rawValue) ? null : `${key} must be 1 (enabled) or 0 (disabled).`;
   }
@@ -65,10 +90,20 @@ router.get('/', authenticateToken, (req, res) => {
   res.json(listSettings());
 });
 
-router.put('/', authenticateToken, authorizeRoles('admin'), (req, res) => {
+router.put('/', authenticateToken, authorizeRoles('chairperson'), (req, res) => {
   const updates = req.body;
   if (!updates || typeof updates !== 'object' || Array.isArray(updates)) {
     return res.status(400).json({ error: 'Settings must be provided as an object.' });
+  }
+  const updatedKeys = Object.keys(updates);
+  const includedBankKeys = officialBankSettingKeys.filter((key) => updatedKeys.includes(key));
+  if (includedBankKeys.length > 0 && includedBankKeys.length !== officialBankSettingKeys.length) {
+    return res.status(400).json({ error: 'Provide the bank name, account number, and account name together.' });
+  }
+  if (updatedKeys.some((key) => !chairpersonEditableSettingKeys.has(key))) {
+    return res.status(403).json({
+      error: 'Chairpersons may only update SACCO policy and official bank account settings.',
+    });
   }
   const knownStoredKeys = new Set(
     db.prepare('SELECT setting_key FROM system_settings').all().map((row) => row.setting_key)
