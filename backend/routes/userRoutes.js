@@ -89,6 +89,62 @@ router.get('/', authenticateToken, authorizeRoles('admin'), (req, res) => {
   res.json(users);
 });
 
+function updateUsername(req, res) {
+  const userId = Number(req.params.id);
+  if (!Number.isSafeInteger(userId) || userId < 1) {
+    return res.status(400).json({ error: 'A valid user ID is required.' });
+  }
+  if (Number(req.user.id) !== userId && req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'You can only update your own username.' });
+  }
+
+  const username = typeof req.body?.username === 'string'
+    ? req.body.username.trim().toLowerCase()
+    : '';
+  if (!/^[a-z0-9_.-]{3,32}$/.test(username)) {
+    return res.status(400).json({
+      error: 'Username must be 3–32 characters and contain only letters, numbers, dots, underscores, or hyphens.',
+    });
+  }
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const targetUser = db.prepare('SELECT id FROM users WHERE id = ?').get(userId);
+    if (!targetUser) {
+      db.exec('ROLLBACK');
+      return res.status(404).json({ error: 'User account not found.' });
+    }
+
+    const duplicateUsername = db.prepare(`
+      SELECT id FROM users
+      WHERE lower(trim(username)) = ? AND id != ?
+    `).get(username, userId);
+    if (duplicateUsername) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({ error: 'That username is already assigned to another user.' });
+    }
+
+    db.prepare('UPDATE users SET username = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .run(username, userId);
+    logAudit(req.user.id, 'UPDATE_USER_USERNAME', 'users', userId, 'User username updated.');
+    db.exec('COMMIT');
+    return res.json({ message: 'Username updated successfully.', username });
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch (rollbackError) {
+      return res.status(500).json({
+        error: `Username update failed and database rollback could not complete: ${rollbackError.message}`,
+      });
+    }
+    return res.status(500).json({ error: `Username update failed: ${error.message}` });
+  }
+}
+
+router.route('/:id/username')
+  .put(authenticateToken, updateUsername)
+  .patch(authenticateToken, updateUsername);
+
 router.put('/:id/email', authenticateToken, authorizeRoles('admin'), (req, res) => {
   const userId = Number(req.params.id);
   const email = typeof req.body?.email === 'string'
@@ -97,36 +153,35 @@ router.put('/:id/email', authenticateToken, authorizeRoles('admin'), (req, res) 
   if (!Number.isSafeInteger(userId) || userId < 1) {
     return res.status(400).json({ error: 'A valid user ID is required.' });
   }
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return res.status(400).json({ error: 'Enter a valid email address.' });
+  if (email.length > 254 || !/^[^\s@]+@(mkau\.edu\.et|gmail\.com)$/i.test(email)) {
+    return res.status(400).json({
+      error: 'Enter a valid email address ending in @mkau.edu.et or @gmail.com.',
+    });
   }
 
   db.exec('BEGIN IMMEDIATE');
   try {
-    const targetUser = db.prepare('SELECT id, role FROM users WHERE id = ?').get(userId);
+    const targetUser = db.prepare('SELECT id FROM users WHERE id = ?').get(userId);
     if (!targetUser) {
       db.exec('ROLLBACK');
       return res.status(404).json({ error: 'User account not found.' });
     }
-    if (targetUser.role.trim().toLowerCase() !== 'admin') {
-      db.exec('ROLLBACK');
-      return res.status(400).json({ error: 'Only Admin account recovery emails can be edited here.' });
-    }
 
     const duplicateEmail = db.prepare(`
       SELECT id FROM users
-      WHERE lower(email) = ? AND lower(role) = 'admin' AND id != ?
+      WHERE lower(trim(email)) = ? AND id != ?
     `).get(email, userId);
     if (duplicateEmail) {
       db.exec('ROLLBACK');
-      return res.status(409).json({ error: 'That email is already assigned to another Admin.' });
+      return res.status(409).json({ error: 'That email is already assigned to another user.' });
     }
 
-    db.prepare('UPDATE users SET email = ? WHERE id = ?').run(email, userId);
+    db.prepare('UPDATE users SET email = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .run(email, userId);
     db.prepare('DELETE FROM password_reset_codes WHERE user_id = ?').run(userId);
-    logAudit(req.user.id, 'UPDATE_ADMIN_RECOVERY_EMAIL', 'users', userId, 'Admin recovery email updated.');
+    logAudit(req.user.id, 'UPDATE_USER_EMAIL', 'users', userId, 'User email updated.');
     db.exec('COMMIT');
-    return res.json({ message: 'Admin recovery email updated.', email });
+    return res.json({ message: 'User email updated.', email });
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
@@ -161,8 +216,36 @@ router.patch('/:id/status', authenticateToken, authorizeRoles('admin'), (req, re
     return res.status(400).json({ error: 'You cannot deactivate your own admin account.' });
   }
   const { is_active } = req.body;
-  db.prepare('UPDATE users SET is_active = ? WHERE id = ?').run(is_active ? 1 : 0, userId);
-  logAudit(req.user.id, 'TOGGLE_USER_STATUS', 'users', userId, `is_active=${is_active ? 1 : 0}`);
+  if (typeof is_active !== 'boolean') {
+    return res.status(400).json({ error: 'Account status must be true or false.' });
+  }
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const accountStatus = is_active ? 'Active' : 'Inactive';
+    const result = db.prepare(`
+      UPDATE users SET is_active = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+    `)
+      .run(is_active ? 1 : 0, accountStatus, userId);
+    if (!result.changes) {
+      db.exec('ROLLBACK');
+      return res.status(404).json({ error: 'User account not found.' });
+    }
+    db.prepare(`
+      UPDATE university_staff SET status = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE user_id = ?
+    `).run(is_active ? 'Active' : 'Inactive', userId);
+    logAudit(req.user.id, 'TOGGLE_USER_STATUS', 'users', userId, `is_active=${is_active ? 1 : 0}`);
+    db.exec('COMMIT');
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch (rollbackError) {
+      return res.status(500).json({
+        error: `Account status could not be updated, and the database rollback failed: ${rollbackError.message}`,
+      });
+    }
+    return res.status(500).json({ error: `Account status could not be updated: ${error.message}` });
+  }
   res.json({ message: `User account ${is_active ? 'activated' : 'deactivated'}.` });
 });
 
@@ -176,22 +259,79 @@ router.patch('/:id/role', authenticateToken, authorizeRoles('admin'), (req, res)
     return res.status(400).json({ error: 'You cannot remove your own admin role.' });
   }
 
-  db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, userId);
+  db.prepare('UPDATE users SET role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(role, userId);
   logAudit(req.user.id, 'UPDATE_USER_ROLE', 'users', userId, `Assigned role: ${role}`);
   res.json({ message: `User role updated to ${role}.` });
 });
 
 router.patch('/:id/reset-password', authenticateToken, authorizeRoles('admin'), (req, res) => {
   const userId = Number(req.params.id);
-  const { newPassword } = req.body;
-  if (!newPassword || newPassword.length < 6) {
-    return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+  if (!Number.isSafeInteger(userId) || userId < 1) {
+    return res.status(400).json({ error: 'A valid user ID is required.' });
   }
 
-  const hash = bcrypt.hashSync(newPassword, 10);
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, userId);
-  logAudit(req.user.id, 'ADMIN_RESET_PASSWORD', 'users', userId, 'Admin reset forgotten password');
-  res.json({ message: 'Password reset successfully.' });
+  const requestedPassword = req.body?.newPassword;
+  if (requestedPassword !== undefined && (
+    typeof requestedPassword !== 'string' || requestedPassword.length < 6
+  )) {
+    return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+  }
+  const temporaryPassword = requestedPassword ?? randomBytes(18).toString('base64url');
+  const hash = bcrypt.hashSync(temporaryPassword, 10);
+  let transactionStarted = false;
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    transactionStarted = true;
+    const targetUser = db.prepare('SELECT id FROM users WHERE id = ?').get(userId);
+    if (!targetUser) {
+      db.exec('ROLLBACK');
+      transactionStarted = false;
+      return res.status(404).json({ error: 'User account not found.' });
+    }
+
+    const userColumns = new Set(
+      db.prepare('PRAGMA table_info(users)').all().map((column) => column.name)
+    );
+    if (!userColumns.has('password_hash')) {
+      throw new Error('The users table is missing the password_hash column.');
+    }
+    const updatedAtClause = userColumns.has('updated_at') ? ', updated_at = CURRENT_TIMESTAMP' : '';
+    const updated = db.prepare(`
+      UPDATE users SET password_hash = ?${updatedAtClause} WHERE id = ?
+    `).run(hash, userId);
+    if (updated.changes !== 1) {
+      throw new Error('The user password could not be updated.');
+    }
+
+    const hasResetCodeTable = db.prepare(`
+      SELECT 1 AS exists_flag
+      FROM sqlite_master
+      WHERE type = 'table' AND name = 'password_reset_codes'
+    `).get();
+    if (hasResetCodeTable) {
+      db.prepare('DELETE FROM password_reset_codes WHERE user_id = ?').run(userId);
+    }
+    logAudit(req.user.id, 'ADMIN_RESET_PASSWORD', 'users', userId, 'Admin generated a temporary password.');
+    db.exec('COMMIT');
+    transactionStarted = false;
+    return res.json({
+      message: 'Temporary password generated and saved. Share it securely with the user.',
+      temporaryPassword,
+    });
+  } catch (error) {
+    if (transactionStarted) {
+      try {
+        db.exec('ROLLBACK');
+      } catch (rollbackError) {
+        console.error('Password reset rollback failed:', rollbackError);
+        return res.status(500).json({
+          error: 'Password reset failed and the database could not roll back the change.',
+        });
+      }
+    }
+    console.error('Password reset failed:', error);
+    return res.status(500).json({ error: 'Password reset failed. Check the backend logs for details.' });
+  }
 });
 
 function deleteUsersTransaction(ids, actorUserId) {

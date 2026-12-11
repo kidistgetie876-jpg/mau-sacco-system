@@ -162,7 +162,7 @@ export default function LoginPage({ onLogin }) {
     setShowResetModal(false);
   };
 
-  const openAdminPasswordReset = () => {
+  const openPasswordReset = () => {
     setAdminResetStep('email');
     setAdminResetEmail('');
     setAdminResetCode('');
@@ -173,19 +173,19 @@ export default function LoginPage({ onLogin }) {
     setShowAdminResetModal(true);
   };
 
-  const closeAdminPasswordReset = () => {
+  const closePasswordReset = () => {
     if (adminResetLoading) return;
     setShowAdminResetModal(false);
     setAdminResetError('');
   };
 
-  const requestAdminResetCode = async (event) => {
+  const requestPasswordResetCode = async (event) => {
     event.preventDefault();
     setAdminResetError('');
     setAdminResetNotice('');
     setAdminResetLoading(true);
     try {
-      const response = await api.post('/auth/admin/forgot-password', { email: adminResetEmail });
+      const response = await api.post('/auth/forgot-password', { email: adminResetEmail });
       setAdminResetStep('verify');
       setAdminResetNotice(response.data.message);
     } catch (requestError) {
@@ -193,14 +193,14 @@ export default function LoginPage({ onLogin }) {
         requestError.response?.data?.detail ||
           requestError.response?.data?.message ||
           requestError.response?.data?.error ||
-          'Unable to send a verification code. Try again later.'
+          'Unable to send a password reset email. Try again later.'
       );
     } finally {
       setAdminResetLoading(false);
     }
   };
 
-  const resetAdminPassword = async (event) => {
+  const resetPasswordWithCode = async (event) => {
     event.preventDefault();
     setAdminResetError('');
     setAdminResetNotice('');
@@ -215,7 +215,7 @@ export default function LoginPage({ onLogin }) {
 
     setAdminResetLoading(true);
     try {
-      const response = await api.post('/auth/admin/reset-password', {
+      const response = await api.post('/auth/reset-password', {
         email: adminResetEmail,
         code: adminResetCode,
         newPassword: adminResetPassword,
@@ -356,7 +356,7 @@ export default function LoginPage({ onLogin }) {
                   </label>
                   <button
                     type="button"
-                    onClick={openPasswordUpdate}
+                    onClick={openPasswordReset}
                     className="text-xs font-semibold text-blue-800 transition hover:text-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
                   >
                     {t('Forgot Password?')}
@@ -396,10 +396,10 @@ export default function LoginPage({ onLogin }) {
               </button>
               <button
                 type="button"
-                onClick={openAdminPasswordReset}
-                className="w-full text-center text-xs font-semibold text-sky-800 transition hover:text-blue-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
+                onClick={openPasswordUpdate}
+                className="w-full text-center text-xs font-semibold text-slate-600 transition hover:text-blue-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
               >
-                Forgot Admin Password?
+                Change password using your current password
               </button>
           </form>
 
@@ -601,7 +601,7 @@ export default function LoginPage({ onLogin }) {
 
       <dialog
         ref={adminResetDialogRef}
-        aria-labelledby="admin-password-reset-title"
+        aria-labelledby="password-reset-title"
         onCancel={(event) => {
           if (adminResetLoading) {
             event.preventDefault();
@@ -614,7 +614,7 @@ export default function LoginPage({ onLogin }) {
           setAdminResetError('');
         }}
         onClick={(event) => {
-          if (event.target === event.currentTarget && !adminResetLoading) closeAdminPasswordReset();
+          if (event.target === event.currentTarget && !adminResetLoading) closePasswordReset();
         }}
         className="mau-password-dialog fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-3xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl shadow-slate-950/20 backdrop:bg-slate-950/40 backdrop:backdrop-blur-sm"
       >
@@ -624,20 +624,20 @@ export default function LoginPage({ onLogin }) {
               <div className="mb-3 inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-800 to-sky-700 text-white shadow-md shadow-blue-900/20">
                 <ShieldCheck size={22} />
               </div>
-              <h2 id="admin-password-reset-title" className="text-xl font-bold tracking-tight text-slate-950">
-                Reset Admin password
+              <h2 id="password-reset-title" className="text-xl font-bold tracking-tight text-slate-950">
+                Reset password
               </h2>
               <p className="mt-1.5 text-sm leading-5 text-slate-500">
                 {adminResetStep === 'email'
-                  ? 'Get a one-time verification code at your registered recovery email.'
+                  ? 'Get a one-time verification code at the email address registered to your account.'
                   : 'Enter the six-digit code and choose a new password.'}
               </p>
             </div>
             <button
               type="button"
-              onClick={closeAdminPasswordReset}
+              onClick={closePasswordReset}
               disabled={adminResetLoading}
-              aria-label="Close Admin password reset"
+              aria-label="Close password reset"
               className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <X size={20} />
@@ -665,10 +665,10 @@ export default function LoginPage({ onLogin }) {
           )}
 
           {adminResetStep === 'email' ? (
-            <form onSubmit={requestAdminResetCode} className="space-y-4">
+            <form onSubmit={requestPasswordResetCode} className="space-y-4">
               <div>
                 <label htmlFor="admin-reset-email" className="mb-2 block text-sm font-semibold text-slate-700">
-                  Registered Admin email
+                  Registered email address
                 </label>
                 <div className="relative">
                   <Mail size={18} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -679,7 +679,7 @@ export default function LoginPage({ onLogin }) {
                     autoComplete="email"
                     value={adminResetEmail}
                     onChange={(event) => setAdminResetEmail(event.target.value)}
-                    placeholder="admin@example.com"
+                    placeholder="name@example.com"
                     maxLength={254}
                     required
                     disabled={adminResetLoading}
@@ -690,7 +690,7 @@ export default function LoginPage({ onLogin }) {
               <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:justify-end">
                 <button
                   type="button"
-                  onClick={closeAdminPasswordReset}
+                  onClick={closePasswordReset}
                   disabled={adminResetLoading}
                   className="inline-flex items-center justify-center rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
                 >
@@ -707,7 +707,7 @@ export default function LoginPage({ onLogin }) {
               </div>
             </form>
           ) : (
-            <form onSubmit={resetAdminPassword} className="space-y-4">
+            <form onSubmit={resetPasswordWithCode} className="space-y-4">
               <div>
                 <label htmlFor="admin-reset-code" className="mb-2 block text-sm font-semibold text-slate-700">
                   Six-digit verification code
@@ -779,7 +779,7 @@ export default function LoginPage({ onLogin }) {
                 </button>
                 <button
                   type="button"
-                  onClick={requestAdminResetCode}
+                  onClick={requestPasswordResetCode}
                   disabled={adminResetLoading}
                   className="text-sm font-semibold text-sky-800 transition hover:text-blue-900 hover:underline disabled:cursor-not-allowed disabled:opacity-60"
                 >
@@ -789,7 +789,7 @@ export default function LoginPage({ onLogin }) {
               <div className="flex flex-col-reverse gap-3 pt-1 sm:flex-row sm:justify-end">
                 <button
                   type="button"
-                  onClick={closeAdminPasswordReset}
+                  onClick={closePasswordReset}
                   disabled={adminResetLoading}
                   className="inline-flex items-center justify-center rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
                 >

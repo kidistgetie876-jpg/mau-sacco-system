@@ -1,7 +1,8 @@
-import { useState } from 'react';
-import { KeyRound, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { ChevronDown, Copy, Download, KeyRound, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import api from '../../api/client';
 import { useLanguage } from '../../i18n/useLanguage';
+import StaffDatabaseUpload from './StaffDatabaseUpload';
 
 const ROLES = [
   { value: 'chairperson', label: 'Chairperson' },
@@ -13,11 +14,94 @@ const ROLES = [
   { value: 'admin', label: 'Admin' },
 ];
 
+function generateTemporaryPassword() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(24)))
+    .map((value) => value.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function downloadStaffCredentials(credentials) {
+  const escapeCell = (value) => {
+    const text = String(value ?? '');
+    const safeText = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
+    return `"${safeText.replace(/"/g, '""')}"`;
+  };
+  const rows = [
+    ['employee_id', 'full_name', 'user_id', 'username', 'email', 'initial_password'],
+    ...credentials.map((credential) => [
+      credential.employee_id,
+      credential.full_name,
+      credential.user_id,
+      credential.username,
+      credential.email,
+      credential.password,
+    ]),
+  ];
+  const csv = rows.map((row) => row.map(escapeCell).join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'university-staff-account-credentials.csv';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function StaffCredentials({ credentials }) {
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-bold text-amber-900">
+          Initial credentials — passwords shown only when accounts are created
+        </p>
+        <button
+          type="button"
+          onClick={() => downloadStaffCredentials(credentials)}
+          className="inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+        >
+          <Download size={14} /> Download credentials CSV
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-amber-800">
+        Distribute these credentials securely. Passwords cannot be retrieved after leaving this page.
+      </p>
+      <div className="mt-3 overflow-x-auto rounded border border-amber-100 bg-white">
+        <table className="w-full text-left text-xs">
+          <thead className="bg-amber-50 text-amber-900">
+            <tr>
+              <th className="px-2 py-2">Employee ID</th>
+              <th className="px-2 py-2">Name</th>
+              <th className="px-2 py-2">User ID</th>
+              <th className="px-2 py-2">Username</th>
+              <th className="px-2 py-2">Email</th>
+              <th className="px-2 py-2">Initial password</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-amber-100">
+            {credentials.map((credential) => (
+              <tr key={credential.user_id}>
+                <td className="px-2 py-2">{credential.employee_id}</td>
+                <td className="px-2 py-2">{credential.full_name}</td>
+                <td className="px-2 py-2">{credential.user_id}</td>
+                <td className="px-2 py-2 font-mono">{credential.username}</td>
+                <td className="px-2 py-2">{credential.email}</td>
+                <td className="px-2 py-2 font-mono">{credential.password}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 export default function UsersPage({
   user,
   usersList,
   onRefresh,
   onNotify,
+  onUsernameSaved,
   onRecoveryEmailSaved,
 }) {
   const { t } = useLanguage();
@@ -25,13 +109,126 @@ export default function UsersPage({
   const [selectedUserIds, setSelectedUserIds] = useState([]);
   const [deletingUsers, setDeletingUsers] = useState(false);
   const [emailDrafts, setEmailDrafts] = useState({});
+  const [usernameDrafts, setUsernameDrafts] = useState({});
   const [savingEmailUserId, setSavingEmailUserId] = useState(null);
+  const [savingUsernameUserId, setSavingUsernameUserId] = useState(null);
+  const [resetCredential, setResetCredential] = useState(null);
+  const [joinRequests, setJoinRequests] = useState([]);
+  const [joinQueueError, setJoinQueueError] = useState('');
+  const [reviewingJoinRequestId, setReviewingJoinRequestId] = useState(null);
+  const [universityStaffOpen, setUniversityStaffOpen] = useState(false);
+  const [universityStaff, setUniversityStaff] = useState([]);
+  const [universityStaffLoading, setUniversityStaffLoading] = useState(false);
+  const [universityStaffError, setUniversityStaffError] = useState('');
+  const [universityStaffSearch, setUniversityStaffSearch] = useState('');
+  const [staffRoleDrafts, setStaffRoleDrafts] = useState({});
+  const [assigningStaffId, setAssigningStaffId] = useState(null);
+  const [staffCredentials, setStaffCredentials] = useState([]);
   const [newUser, setNewUser] = useState({
     username: '',
     password: '',
     full_name: '',
     role: 'accountant',
   });
+
+  const isAdmin = user?.role?.trim().toLowerCase() === 'admin';
+  const refreshJoinRequests = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const sessionResponse = await api.get('/auth/me', { cache: 'no-store' });
+      const authenticatedRole = sessionResponse.data?.user?.role;
+      if (typeof authenticatedRole !== 'string' || authenticatedRole.trim().toLowerCase() !== 'admin') {
+        setJoinRequests([]);
+        setJoinQueueError('');
+        return;
+      }
+      const response = await api.get('/members/admin-queue', { cache: 'no-store' });
+      setJoinRequests(Array.isArray(response.data) ? response.data : []);
+      setJoinQueueError('');
+    } catch (error) {
+      if ([401, 403].includes(error.response?.status)) {
+        setJoinRequests([]);
+        setJoinQueueError('');
+        return;
+      }
+      setJoinQueueError(error.response?.data?.error || 'Could not load membership requests.');
+    }
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (isAdmin) refreshJoinRequests();
+  }, [isAdmin, refreshJoinRequests]);
+
+  const refreshUniversityStaff = useCallback(async () => {
+    if (!isAdmin) return;
+    setUniversityStaffLoading(true);
+    setUniversityStaffError('');
+    try {
+      const response = await api.get('/staff', { cache: 'no-store' });
+      const records = Array.isArray(response.data) ? response.data : [];
+      setUniversityStaff(records);
+      setStaffRoleDrafts((drafts) => ({
+        ...drafts,
+        ...Object.fromEntries(records.map((record) => [
+          record.id,
+          drafts[record.id] || record.role || 'member',
+        ])),
+      }));
+    } catch (error) {
+      setUniversityStaffError(error.response?.data?.error || 'Could not load university staff records.');
+    } finally {
+      setUniversityStaffLoading(false);
+    }
+  }, [isAdmin]);
+
+  const toggleUniversityStaff = async () => {
+    const opening = !universityStaffOpen;
+    setUniversityStaffOpen(opening);
+    setStaffCredentials([]);
+    if (opening) await refreshUniversityStaff();
+  };
+
+  const handleAssignStaffRole = async (staffRecord) => {
+    setAssigningStaffId(staffRecord.id);
+    try {
+      const response = await api.post(`/staff/${staffRecord.id}/account`, {
+        role: staffRoleDrafts[staffRecord.id] || 'member',
+      });
+      if (response.data.credentials) {
+        setStaffCredentials((credentials) => [
+          ...credentials.filter((credential) => credential.user_id !== response.data.credentials.user_id),
+          response.data.credentials,
+        ]);
+      }
+      onNotify('success', response.data.message);
+      await Promise.all([refreshUniversityStaff(), onRefresh?.()]);
+    } catch (error) {
+      onNotify('error', error.response?.data?.error || 'Could not assign a role or create the staff account.');
+    } finally {
+      setAssigningStaffId(null);
+    }
+  };
+
+  const handleReviewJoinRequest = async (application, status) => {
+    const rejectionReason = status === 'rejected'
+      ? window.prompt(`Reason for rejecting ${application.full_name}'s request:`)
+      : null;
+    if (status === 'rejected' && rejectionReason === null) return;
+    setReviewingJoinRequestId(application.id);
+    try {
+      const response = await api.patch(`/members/${application.id}/approve`, {
+        status,
+        ...(status === 'rejected' ? { rejection_reason: rejectionReason.trim() } : {}),
+      });
+      onNotify('success', response.data.message);
+      await refreshJoinRequests();
+      onRefresh();
+    } catch (error) {
+      onNotify('error', error.response?.data?.error || 'Could not review this membership request.');
+    } finally {
+      setReviewingJoinRequestId(null);
+    }
+  };
 
   const handleCreateUser = async (e) => {
     e.preventDefault();
@@ -49,7 +246,7 @@ export default function UsersPage({
     try {
       const res = await api.patch(`/users/${u.id}/status`, { is_active: !u.is_active });
       onNotify('success', res.data.message);
-      onRefresh();
+      await Promise.all([onRefresh?.(), refreshJoinRequests()]);
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Failed to update user status.');
     }
@@ -67,25 +264,43 @@ export default function UsersPage({
   };
 
   const handleResetPassword = async (u) => {
-    const newPassword = window.prompt(
-      `Enter new password (min 6 characters) for ${u.full_name} (${u.username}):`
-    );
-    if (!newPassword) return;
+    setResetCredential(null);
+    const newPassword = generateTemporaryPassword();
     try {
       const res = await api.patch(`/users/${u.id}/reset-password`, { newPassword });
+      setResetCredential({
+        full_name: u.full_name,
+        username: u.username,
+        password: res.data.temporaryPassword || newPassword,
+      });
       onNotify('success', res.data.message);
-      onRefresh();
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Password reset failed.');
     }
   };
 
+  const handleCopyTemporaryPassword = async () => {
+    if (!resetCredential?.password) return;
+    try {
+      await navigator.clipboard.writeText(resetCredential.password);
+      onNotify('success', 'Temporary password copied to clipboard.');
+    } catch {
+      onNotify('error', 'Could not copy the temporary password. Select and copy it manually.');
+    }
+  };
+
   const handleSaveEmail = async (event, targetUser) => {
     event.preventDefault();
+    const email = (emailDrafts[targetUser.id] ?? targetUser.email ?? '').trim().toLowerCase();
+    if (!/^[^\s@]+@(mkau\.edu\.et|gmail\.com)$/i.test(email)) {
+      onNotify('error', 'Enter a valid email address ending in @mkau.edu.et or @gmail.com.');
+      return;
+    }
+
     setSavingEmailUserId(targetUser.id);
     try {
       const response = await api.put(`/users/${targetUser.id}/email`, {
-        email: emailDrafts[targetUser.id] ?? targetUser.email ?? '',
+        email,
       });
       setEmailDrafts((drafts) => ({ ...drafts, [targetUser.id]: response.data.email }));
       if (Number(targetUser.id) === Number(user.id)) {
@@ -94,14 +309,53 @@ export default function UsersPage({
       onNotify('success', response.data.message);
       onRefresh();
     } catch (err) {
-      onNotify('error', err.response?.data?.error || 'Failed to update the Admin recovery email.');
+      onNotify('error', err.response?.data?.error || 'Failed to update user email.');
     } finally {
       setSavingEmailUserId(null);
     }
   };
 
+  const handleSaveUsername = async (event, targetUser) => {
+    event.preventDefault();
+    const username = (usernameDrafts[targetUser.id] ?? targetUser.username).trim().toLowerCase();
+    if (!/^[a-z0-9_.-]{3,32}$/.test(username)) {
+      onNotify(
+        'error',
+        'Username must be 3–32 characters and contain only letters, numbers, dots, underscores, or hyphens.'
+      );
+      return;
+    }
+
+    setSavingUsernameUserId(targetUser.id);
+    try {
+      const response = await api.patch(`/users/${targetUser.id}/username`, { username });
+      setUsernameDrafts((drafts) => ({ ...drafts, [targetUser.id]: response.data.username }));
+      if (Number(targetUser.id) === Number(user.id)) {
+        onUsernameSaved?.(response.data.username);
+      }
+      onNotify('success', response.data.message);
+      await onRefresh?.();
+    } catch (error) {
+      onNotify('error', error.response?.data?.error || 'Failed to update username.');
+    } finally {
+      setSavingUsernameUserId(null);
+    }
+  };
+
   const filteredUsers =
     roleFilter === 'all' ? usersList : usersList.filter((u) => u.role === roleFilter);
+  const normalizedStaffSearch = universityStaffSearch.trim().toLowerCase();
+  const filteredUniversityStaff = normalizedStaffSearch
+    ? universityStaff.filter((staffRecord) => [
+      staffRecord.employee_id,
+      staffRecord.full_name,
+      staffRecord.phone_number,
+      staffRecord.field_of_study,
+      staffRecord.qualification_level,
+      staffRecord.staff_type,
+      staffRecord.nationality,
+    ].some((value) => String(value ?? '').toLowerCase().includes(normalizedStaffSearch)))
+    : universityStaff;
   const selectableUsers = filteredUsers.filter(
     (u) => u.username !== 'admin' && Number(u.id) !== Number(user.id)
   );
@@ -132,6 +386,241 @@ export default function UsersPage({
 
   return (
     <div className="space-y-6">
+      <section className="rounded-xl border border-sky-200 bg-white p-6 shadow-sm">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-bold text-slate-800">Pending Membership Requests</h3>
+            <p className="mt-1 text-sm text-slate-600">
+              Requests are checked against active university staff records before they can be approved.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={refreshJoinRequests}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Refresh ({joinRequests.length})
+          </button>
+        </div>
+        {joinQueueError && (
+          <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+            {joinQueueError}
+          </p>
+        )}
+        {joinRequests.length === 0 ? (
+          <p className="rounded-lg bg-slate-50 px-4 py-5 text-sm text-slate-500">
+            No pending membership requests.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[850px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase text-slate-600">
+                <tr>
+                  <th className="px-3 py-3">Applicant</th>
+                  <th className="px-3 py-3">Employee ID</th>
+                  <th className="px-3 py-3">Phone</th>
+                  <th className="px-3 py-3">Verified Salary</th>
+                  <th className="px-3 py-3">Staff Status</th>
+                  <th className="px-3 py-3">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {joinRequests.map((application) => {
+                  const eligible = Boolean(application.approval_eligible) &&
+                    String(application.staff_status || '').toLowerCase() === 'active' &&
+                    Boolean(application.verified_phone_number) &&
+                    application.verified_monthly_salary != null &&
+                    Number.isFinite(Number(application.verified_monthly_salary));
+                  return (
+                    <tr key={application.id}>
+                      <td className="px-3 py-3">
+                        <strong className="block">{application.full_name}</strong>
+                        <span className="text-xs text-slate-500">{application.member_code}</span>
+                      </td>
+                      <td className="px-3 py-3">{application.employee_id}</td>
+                      <td className="px-3 py-3">{application.verified_phone_number || application.phone || '—'}</td>
+                      <td className="px-3 py-3">
+                        {application.verified_monthly_salary == null
+                          ? '—'
+                          : `${Number(application.verified_monthly_salary).toLocaleString()} ETB`}
+                      </td>
+                      <td className="px-3 py-3">
+                        <span className={eligible ? 'font-semibold text-emerald-700' : 'font-semibold text-red-700'}>
+                          {eligible
+                            ? application.staff_status
+                            : application.staff_status
+                              ? 'Verification mismatch'
+                              : 'Not found'}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3">
+                        <div className="flex gap-2 whitespace-nowrap">
+                          <button
+                            type="button"
+                            disabled={!eligible || reviewingJoinRequestId === application.id}
+                            onClick={() => handleReviewJoinRequest(application, 'active')}
+                            className="rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            disabled={reviewingJoinRequestId === application.id}
+                            onClick={() => handleReviewJoinRequest(application, 'rejected')}
+                            className="rounded bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <h3 className="mb-1 text-lg font-bold text-slate-800">University Staff Database</h3>
+        <p className="mb-4 text-sm text-slate-600">
+          Upload staff records in Excel (.xlsx or .xls) or CSV format. Required headers:
+          {' '}employee_id, full_name, gender, phone_number, field_of_study, qualification_level,
+          {' '}staff_type, nationality, joining_date, monthly_salary. Staff account credentials are
+          generated when you assign a role from the staff list.
+        </p>
+        <StaffDatabaseUpload
+          onNotify={onNotify}
+          onUploadComplete={async () => {
+            const refreshes = [refreshJoinRequests()];
+            if (universityStaffOpen) refreshes.push(refreshUniversityStaff());
+            await Promise.all([...refreshes, onRefresh?.()]);
+          }}
+        />
+        <div className="mt-4 border-t border-slate-200 pt-4">
+          <button
+            type="button"
+            onClick={toggleUniversityStaff}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            aria-expanded={universityStaffOpen}
+          >
+            <ChevronDown
+              size={16}
+              className={`transition-transform ${universityStaffOpen ? 'rotate-180' : ''}`}
+            />
+            {universityStaffOpen ? 'Hide University Staff' : 'View University Staff'}
+          </button>
+        </div>
+        {universityStaffOpen && (
+          <div className="mt-4 space-y-3">
+            {universityStaffError && (
+              <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+                {universityStaffError}
+              </p>
+            )}
+            {staffCredentials.length > 0 && (
+              <StaffCredentials credentials={staffCredentials} />
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="search"
+                value={universityStaffSearch}
+                onChange={(event) => setUniversityStaffSearch(event.target.value)}
+                placeholder="Search staff by ID, name, phone, field of study, or type..."
+                aria-label="Search university staff"
+                className="w-full max-w-xl rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+              />
+              {universityStaffSearch && (
+                <button
+                  type="button"
+                  onClick={() => setUniversityStaffSearch('')}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  Clear search
+                </button>
+              )}
+            </div>
+            <div className="overflow-x-auto rounded-lg border border-slate-200">
+              <table className="w-full min-w-[1500px] text-left text-xs">
+                <thead className="bg-slate-50 text-slate-600 uppercase">
+                  <tr>
+                    <th className="px-3 py-3">Employee ID</th>
+                    <th className="px-3 py-3">Full Name</th>
+                    <th className="px-3 py-3">Gender</th>
+                    <th className="px-3 py-3">Phone Number</th>
+                    <th className="px-3 py-3">Field of Study</th>
+                    <th className="px-3 py-3">Qualification</th>
+                    <th className="px-3 py-3">Staff Type</th>
+                    <th className="px-3 py-3">Nationality</th>
+                    <th className="px-3 py-3">Joining Date</th>
+                    <th className="px-3 py-3">Monthly Salary</th>
+                    <th className="px-3 py-3">Staff Status</th>
+                    <th className="px-3 py-3">Account</th>
+                    <th className="px-3 py-3">Assign Role</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 bg-white">
+                  {universityStaffLoading ? (
+                    <tr><td className="px-3 py-4 text-slate-500" colSpan={13}>Loading staff records…</td></tr>
+                  ) : universityStaff.length === 0 ? (
+                    <tr><td className="px-3 py-4 text-slate-500" colSpan={13}>No university staff records found.</td></tr>
+                  ) : filteredUniversityStaff.length === 0 ? (
+                    <tr><td className="px-3 py-4 text-slate-500" colSpan={13}>No university staff match your search.</td></tr>
+                  ) : filteredUniversityStaff.map((staffRecord) => (
+                    <tr key={staffRecord.id}>
+                      <td className="px-3 py-3">{staffRecord.employee_id}</td>
+                      <td className="px-3 py-3 font-medium">{staffRecord.full_name}</td>
+                      <td className="px-3 py-3">{staffRecord.gender}</td>
+                      <td className="px-3 py-3">{staffRecord.phone_number}</td>
+                      <td className="px-3 py-3">{staffRecord.field_of_study}</td>
+                      <td className="px-3 py-3">{staffRecord.qualification_level}</td>
+                      <td className="px-3 py-3">{staffRecord.staff_type}</td>
+                      <td className="px-3 py-3">{staffRecord.nationality}</td>
+                      <td className="px-3 py-3">{staffRecord.joining_date}</td>
+                      <td className="px-3 py-3 whitespace-nowrap">{Number(staffRecord.monthly_salary).toLocaleString()} ETB</td>
+                      <td className="px-3 py-3">{staffRecord.status}</td>
+                      <td className="px-3 py-3">
+                        {staffRecord.account_user_id
+                          ? `${staffRecord.username} (${staffRecord.role})`
+                          : 'Not assigned'}
+                      </td>
+                      <td className="px-3 py-3">
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={staffRoleDrafts[staffRecord.id] || 'member'}
+                            onChange={(event) => setStaffRoleDrafts((drafts) => ({
+                              ...drafts,
+                              [staffRecord.id]: event.target.value,
+                            }))}
+                            className="rounded border border-slate-300 bg-white px-2 py-1.5"
+                            aria-label={`Assign role to ${staffRecord.full_name}`}
+                          >
+                            {ROLES.map((role) => (
+                              <option key={role.value} value={role.value}>{role.label}</option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => handleAssignStaffRole(staffRecord)}
+                            disabled={assigningStaffId === staffRecord.id}
+                            className="rounded bg-blue-900 px-3 py-1.5 font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                          >
+                            {assigningStaffId === staffRecord.id
+                              ? 'Saving…'
+                              : staffRecord.account_user_id ? 'Update Role' : 'Create Account'}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </section>
+
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
         <h3 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
           <ShieldCheck size={20} className="text-blue-900" /> {t('Create User Account & Assign Role')}
@@ -222,6 +711,34 @@ export default function UsersPage({
           </div>
         </div>
 
+        {resetCredential && (
+          <div role="status" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4">
+            <p className="text-sm font-bold text-amber-900">
+              Temporary password for {resetCredential.full_name} ({resetCredential.username})
+            </p>
+            <p className="mt-1 text-xs text-amber-800">
+              This password is shown only now. Share it securely with the user.
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                aria-label="Temporary password"
+                value={resetCredential.password}
+                onFocus={(event) => event.target.select()}
+                className="min-w-64 flex-1 rounded border border-amber-300 bg-white px-3 py-2 font-mono text-sm text-slate-800"
+              />
+              <button
+                type="button"
+                onClick={handleCopyTemporaryPassword}
+                className="inline-flex items-center gap-2 rounded-lg border border-amber-400 bg-white px-3 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                <Copy size={15} /> Copy password
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="bg-slate-50 text-slate-600 uppercase text-xs">
@@ -270,33 +787,60 @@ export default function UsersPage({
                   </td>
                   <td className="px-3 py-3">{u.id}</td>
                   <td className="px-3 py-3 font-medium">{u.full_name}</td>
-                  <td className="px-3 py-3 text-slate-600">{u.username}</td>
                   <td className="px-3 py-3">
-                    {u.role === 'admin' ? (
-                      <form onSubmit={(event) => handleSaveEmail(event, u)} className="flex min-w-64 items-center gap-2">
-                        <input
-                          type="email"
-                          required
-                          maxLength={254}
-                          autoComplete="email"
-                          aria-label={`Recovery email for ${u.username}`}
-                          value={emailDrafts[u.id] ?? u.email ?? ''}
-                          onChange={(event) =>
-                            setEmailDrafts((drafts) => ({ ...drafts, [u.id]: event.target.value }))
-                          }
-                          className="w-full min-w-0 rounded border border-slate-300 px-2 py-1 text-xs"
-                        />
-                        <button
-                          type="submit"
-                          disabled={savingEmailUserId === u.id}
-                          className="inline-flex shrink-0 items-center gap-1 rounded border border-sky-200 bg-sky-50 px-2 py-1 text-xs font-semibold text-sky-800 hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                          <Save size={13} /> Save
-                        </button>
-                      </form>
-                    ) : (
-                      <span className="text-slate-600">{u.email || '—'}</span>
-                    )}
+                    <form
+                      onSubmit={(event) => handleSaveUsername(event, u)}
+                      className="flex min-w-56 items-center gap-2"
+                    >
+                      <input
+                        type="text"
+                        required
+                        minLength={3}
+                        maxLength={32}
+                        autoComplete="username"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        aria-label={`Username for ${u.full_name}`}
+                        value={usernameDrafts[u.id] ?? u.username}
+                        onChange={(event) =>
+                          setUsernameDrafts((drafts) => ({ ...drafts, [u.id]: event.target.value }))
+                        }
+                        className="w-full min-w-0 rounded border border-slate-300 px-2 py-1 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingUsernameUserId === u.id}
+                        className="inline-flex shrink-0 items-center gap-1 rounded border border-sky-200 bg-sky-50 px-2 py-1 text-xs font-semibold text-sky-800 hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <Save size={13} /> Save
+                      </button>
+                    </form>
+                  </td>
+                  <td className="px-3 py-3">
+                    <form onSubmit={(event) => handleSaveEmail(event, u)} className="flex min-w-64 items-center gap-2">
+                      <input
+                        type="text"
+                        inputMode="email"
+                        required
+                        maxLength={254}
+                        autoComplete="email"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        aria-label={`Email for ${u.username}`}
+                        value={emailDrafts[u.id] ?? u.email ?? ''}
+                        onChange={(event) =>
+                          setEmailDrafts((drafts) => ({ ...drafts, [u.id]: event.target.value }))
+                        }
+                        className="w-full min-w-0 rounded border border-slate-300 px-2 py-1 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingEmailUserId === u.id}
+                        className="inline-flex shrink-0 items-center gap-1 rounded border border-sky-200 bg-sky-50 px-2 py-1 text-xs font-semibold text-sky-800 hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <Save size={13} /> Save
+                      </button>
+                    </form>
                   </td>
                   <td className="px-3 py-3">
                     <select

@@ -5,6 +5,10 @@ const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/a
 const { getSetting } = require('../utils/settingsHelper');
 const { deleteMemberRecords, normalizeIds } = require('../utils/deletionHelpers');
 const { parseValidatedImageDataUrl } = require('../utils/imageData');
+const {
+  normalizeFullName,
+  normalizePhone,
+} = require('../utils/staffRecords');
 
 const router = express.Router();
 const SHARE_PRICE = 100;
@@ -13,6 +17,44 @@ function isValidMauPhone(phone) {
   if (typeof phone !== 'string') return false;
   const normalizedPhone = phone.trim().replace(/[\s().-]/g, '');
   return /^(?:0|\+?251)[79]\d{8}$/.test(normalizedPhone);
+}
+
+function findActiveUniversityStaff({ employeeId, fullName, phone }) {
+  if (!employeeId || !fullName || !phone) return null;
+  const staff = db.prepare(`
+    SELECT employee_id, user_id, full_name, phone_number, monthly_salary, status
+    FROM university_staff
+    WHERE lower(trim(employee_id)) = lower(trim(?))
+    LIMIT 1
+  `).get(employeeId);
+  if (
+    !staff ||
+    String(staff.status).trim().toLocaleLowerCase() !== 'active' ||
+    normalizeFullName(staff.full_name) !== normalizeFullName(fullName) ||
+    normalizePhone(staff.phone_number) !== normalizePhone(phone)
+  ) {
+    return null;
+  }
+  return staff;
+}
+
+function findActiveStaffForApproval(employeeId, fullName) {
+  const staff = db.prepare(`
+    SELECT employee_id, full_name, phone_number, monthly_salary, status
+    FROM university_staff
+    WHERE lower(trim(employee_id)) = lower(trim(?))
+    LIMIT 1
+  `).get(employeeId);
+  if (
+    !staff ||
+    String(staff.status).trim().toLocaleLowerCase() !== 'active' ||
+    normalizeFullName(staff.full_name) !== normalizeFullName(fullName) ||
+    !normalizePhone(staff.phone_number) ||
+    !Number.isFinite(Number(staff.monthly_salary))
+  ) {
+    return null;
+  }
+  return staff;
 }
 
 function nextMemberCode() {
@@ -44,6 +86,58 @@ router.get('/registration-fee', (req, res) => {
     share_unit_price: SHARE_PRICE,
   });
 });
+
+router.post('/eligibility', (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const { employee_id: employeeId, full_name: fullName, phone } = body;
+  if (
+    typeof employeeId !== 'string' ||
+    !employeeId.trim() ||
+    typeof fullName !== 'string' ||
+    !fullName.trim() ||
+    !isValidMauPhone(phone)
+  ) {
+    return res.status(400).json({ error: 'Enter your employee ID, full name, and a valid phone number.' });
+  }
+  res.set('Cache-Control', 'no-store');
+  const staff = findActiveUniversityStaff({ employeeId, fullName, phone });
+  if (!staff) {
+    return res.json({
+      eligible: false,
+      error: 'Your details are not in the active university staff database. You cannot send this request.',
+    });
+  }
+  return res.json({
+    eligible: true,
+    monthly_salary: Number(staff.monthly_salary),
+  });
+});
+
+router.get(
+  '/admin-queue',
+  authenticateToken,
+  authorizeRoles('admin'),
+  (req, res) => {
+    const applications = db.prepare(`
+      SELECT m.id, m.member_code, m.employee_id, m.full_name, m.gender, m.phone,
+        m.monthly_salary AS submitted_monthly_salary, m.department, m.job_title,
+        m.joined_at, s.phone_number AS verified_phone_number,
+        s.monthly_salary AS verified_monthly_salary, s.status AS staff_status
+      FROM members m
+      LEFT JOIN university_staff s
+        ON lower(trim(s.employee_id)) = lower(trim(m.employee_id))
+      WHERE m.status = 'pending'
+      ORDER BY m.joined_at ASC, m.id ASC
+    `).all();
+    res.set('Cache-Control', 'no-store');
+    return res.json(applications.map((application) => ({
+      ...application,
+      approval_eligible: Boolean(
+        findActiveStaffForApproval(application.employee_id, application.full_name)
+      ),
+    })));
+  }
+);
 
 router.get(
   '/share-commitments',
@@ -449,6 +543,12 @@ router.post('/apply', (req, res) => {
   if (!isValidMauPhone(phone)) {
     return res.status(400).json({ error: 'Enter a valid Ethiopian mobile phone number, such as 0912345678 or +251912345678.' });
   }
+  const verifiedStaff = findActiveUniversityStaff({ employeeId: employee_id, fullName: full_name, phone });
+  if (!verifiedStaff) {
+    return res.status(403).json({
+      error: 'Your details are not in the active university staff database. You cannot send this request.',
+    });
+  }
 
   if (!['amount', 'percentage'].includes(monthly_saving_mode)) {
     return res.status(400).json({ error: 'Choose a monthly saving amount or salary percentage.' });
@@ -457,15 +557,26 @@ router.post('/apply', (req, res) => {
   if (!Number.isFinite(minSalary) || minSalary < 0) {
     return res.status(500).json({ error: 'The minimum monthly salary setting is invalid.' });
   }
-  const salary = Number(monthly_salary);
+  const submittedSalary = Number(monthly_salary);
   if (
     !['number', 'string'].includes(typeof monthly_salary) ||
-    !Number.isFinite(salary) ||
-    salary < minSalary ||
-    salary > 1000000000
+    !Number.isFinite(submittedSalary) ||
+    submittedSalary < 0 ||
+    submittedSalary > 1000000000
   ) {
     return res.status(400).json({
-      error: `Monthly salary must be at least ${minSalary} ETB.`,
+      error: 'Enter a valid non-negative monthly salary.',
+    });
+  }
+  const salary = Number(verifiedStaff.monthly_salary);
+  if (salary < minSalary) {
+    return res.status(400).json({
+      error: `Verified monthly salary must be at least ${minSalary} ETB.`,
+    });
+  }
+  if (Number(submittedSalary.toFixed(2)) !== Number(salary.toFixed(2))) {
+    return res.status(409).json({
+      error: `Monthly salary must match the verified university staff record (${salary} ETB).`,
     });
   }
   let monthlyRegularSaving;
@@ -552,9 +663,22 @@ router.post('/apply', (req, res) => {
   try {
     const cleanUsername = username.trim();
     const cleanEmployeeId = employee_id.trim();
-    if (db.prepare('SELECT id FROM users WHERE username = ?').get(cleanUsername)) {
+    const currentVerifiedStaff = findActiveUniversityStaff({
+      employeeId: cleanEmployeeId,
+      fullName: full_name,
+      phone,
+    });
+    if (!currentVerifiedStaff) {
       db.exec('ROLLBACK');
-      return res.status(409).json({ error: 'Username already exists.' });
+      return res.status(403).json({
+        error: 'Your details are not in the active university staff database. You cannot send this request.',
+      });
+    }
+    if (Number(currentVerifiedStaff.monthly_salary) !== salary) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({
+        error: 'Your verified monthly salary changed. Recheck your staff details and submit the request again.',
+      });
     }
     if (db.prepare(`
       SELECT id FROM members
@@ -564,11 +688,60 @@ router.post('/apply', (req, res) => {
       return res.status(409).json({ error: 'A membership record already exists for this employee ID.' });
     }
 
-    const userResult = db.prepare(`
-      INSERT INTO users (username, password_hash, full_name, role, is_active)
-      VALUES (?, ?, ?, 'member', 0)
-    `).run(cleanUsername, bcrypt.hashSync(password, 10), full_name.trim());
-    const userId = Number(userResult.lastInsertRowid);
+    let userId = null;
+    const linkedUser = currentVerifiedStaff.user_id
+      ? db.prepare('SELECT id, username, role, password_hash FROM users WHERE id = ?')
+        .get(currentVerifiedStaff.user_id)
+      : null;
+    if (linkedUser) {
+      if (linkedUser.username.toLowerCase() !== cleanUsername.toLowerCase()) {
+        db.exec('ROLLBACK');
+        return res.status(403).json({
+          error: 'Use the username assigned to your staff account.',
+        });
+      }
+      if (linkedUser.role !== 'member') {
+        db.exec('ROLLBACK');
+        return res.status(403).json({
+          error: 'Your account is not assigned the Member role. Contact the Admin before submitting your membership request.',
+        });
+      }
+      if (!bcrypt.compareSync(password, linkedUser.password_hash)) {
+        db.exec('ROLLBACK');
+        return res.status(403).json({
+          error: 'The password does not match your staff account. Contact the Admin to reset your password.',
+        });
+      }
+      userId = linkedUser.id;
+      db.prepare(`
+        UPDATE users SET is_active = 0, status = 'Inactive', updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(userId);
+    } else {
+      if (db.prepare('SELECT id FROM users WHERE username = ?').get(cleanUsername)) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'Username already exists.' });
+      }
+      const userResult = db.prepare(`
+        INSERT INTO users (
+          username, password_hash, full_name, role, is_active, status, employee_id, gender,
+          phone_number, monthly_salary
+        ) VALUES (?, ?, ?, 'member', 0, 'Inactive', ?, ?, ?, ?)
+      `).run(
+        cleanUsername,
+        bcrypt.hashSync(password, 10),
+        full_name.trim(),
+        cleanEmployeeId,
+        gender,
+        currentVerifiedStaff.phone_number,
+        salary
+      );
+      userId = Number(userResult.lastInsertRowid);
+      db.prepare(`
+        UPDATE university_staff SET user_id = ?
+        WHERE lower(trim(employee_id)) = lower(trim(?))
+      `).run(userId, cleanEmployeeId);
+    }
     const memberCode = nextMemberCode();
     db.prepare(`
       INSERT INTO members (
@@ -586,7 +759,7 @@ router.post('/apply', (req, res) => {
       interest_preference,
       job_title.trim(),
       department.trim(),
-      phone.trim(),
+      currentVerifiedStaff.phone_number.trim(),
       zone.trim(),
       woreda.trim(),
       kebele.trim(),
@@ -699,6 +872,7 @@ router.get(
   authenticateToken,
   authorizeRoles('admin', 'chairperson', 'accountant', 'finance', 'loan_committee', 'auditor'),
   (req, res) => {
+    const pendingFilter = req.user.role === 'admin' ? '' : "WHERE m.status != 'pending'";
     const members = db.prepare(`
       SELECT m.id, m.user_id, m.ledger_no, m.employee_id, m.member_code, m.full_name,
              m.gender, m.marital_status, m.job_title, m.department, m.staff_category,
@@ -713,6 +887,7 @@ router.get(
              u.username
       FROM members m
       LEFT JOIN users u ON u.id = m.user_id
+      ${pendingFilter}
       ORDER BY m.id DESC
     `).all();
     res.json(members);
@@ -749,6 +924,7 @@ router.post(
       registration_fee,
       beneficiary_name,
       beneficiary_relation,
+      start_date,
       auto_approve,
     } = body;
 
@@ -890,10 +1066,27 @@ router.post(
         return res.status(409).json({ error: 'A membership record already exists for this employee ID.' });
       }
 
+      const validStartDate = /^\d{4}-\d{2}-\d{2}$/.test(String(start_date || '').trim())
+        ? String(start_date).trim()
+        : null;
+      if (start_date != null && String(start_date).trim() !== '' && !validStartDate) {
+        db.exec('ROLLBACK');
+        return res.status(400).json({ error: 'Start date must be a valid YYYY-MM-DD date.' });
+      }
+
       const hash = bcrypt.hashSync(password, 10);
       const userRes = db
-        .prepare('INSERT INTO users (username, password_hash, full_name, role, is_active) VALUES (?, ?, ?, ?, ?)')
-        .run(username.trim(), hash, full_name.trim(), 'member', status === 'active' ? 1 : 0);
+        .prepare(`
+          INSERT INTO users (username, password_hash, full_name, role, is_active, status)
+          VALUES (?, ?, ?, 'member', ?, ?)
+        `)
+         .run(
+           username.trim(),
+           hash,
+           full_name.trim(),
+           status === 'active' ? 1 : 0,
+           status === 'active' ? 'Active' : 'Inactive'
+         );
       const userId = Number(userRes.lastInsertRowid);
 
       const memRes = db.prepare(`
@@ -901,8 +1094,8 @@ router.post(
           user_id, employee_id, member_code, full_name, gender, interest_preference, job_title, department,
           phone, zone, woreda, kebele, house_no, monthly_salary, monthly_regular_saving,
           monthly_saving_percentage, registration_fee, requested_share_count, requested_share_amount,
-          beneficiary_name, beneficiary_relation, status, approved_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          beneficiary_name, beneficiary_relation, status, approved_by, joined_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         userId,
         employee_id.trim(),
@@ -926,7 +1119,8 @@ router.post(
         beneficiary_name.trim(),
         beneficiary_relation.trim(),
         status,
-        status === 'active' ? req.user.id : null
+        status === 'active' ? req.user.id : null,
+        validStartDate ? `${validStartDate}T00:00:00.000Z` : new Date().toISOString()
       );
 
       const memberId = Number(memRes.lastInsertRowid);
@@ -982,6 +1176,7 @@ router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
     bank_account,
     beneficiary_name,
     beneficiary_relation,
+    start_date,
   } = req.body;
 
   if (employee_id != null && typeof employee_id !== 'string') {
@@ -1002,6 +1197,9 @@ router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
     error: 'Registration denied: Monthly salary must be at least ' + minSalary + ' ETB.',
     });
   }
+  if (start_date != null && String(start_date).trim() !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(String(start_date).trim())) {
+    return res.status(400).json({ error: 'Start date must be a valid YYYY-MM-DD date.' });
+  }
   if ([full_name, phone, department].some(
     (value) => typeof value !== 'string' || !value.trim()
   )) {
@@ -1019,6 +1217,7 @@ router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
     .get(memberId);
   if (!existingMember) return res.status(404).json({ error: 'Member not found.' });
   if (
+    req.user.role === 'member' ||
     req.user.role !== 'chairperson' &&
     monthly_salary != null &&
     String(monthly_salary).trim() !== '' &&
@@ -1079,7 +1278,8 @@ router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
     UPDATE members
     SET full_name = ?, gender = ?, interest_preference = ?, ledger_no = ?, employee_id = ?, phone = ?, email = ?, department = ?,
         staff_category = ?, employment_type = ?, monthly_salary = ?,
-        monthly_regular_saving = ?, bank_account = ?, beneficiary_name = ?, beneficiary_relation = ?
+        monthly_regular_saving = ?, bank_account = ?, beneficiary_name = ?, beneficiary_relation = ?,
+        joined_at = COALESCE(?, joined_at)
     WHERE id = ?
   `).run(
     full_name.trim(),
@@ -1097,11 +1297,32 @@ router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
     bank_account || null,
     beneficiary_name || null,
     beneficiary_relation || null,
+    start_date ? `${String(start_date).trim()}T00:00:00.000Z` : null,
     memberId
   );
 
   logAudit(req.user.id, 'UPDATE_MEMBER', 'members', memberId, `Updated profile for member ID ${memberId}`);
   res.json({ message: 'Member profile updated successfully.' });
+});
+
+router.get('/:id/salary-history', authenticateToken, authorizeRoles('chairperson'), (req, res) => {
+  const memberId = Number(req.params.id);
+  if (!Number.isSafeInteger(memberId) || memberId <= 0) {
+    return res.status(400).json({ error: 'A valid member ID is required.' });
+  }
+  const member = db.prepare('SELECT id, member_code, full_name FROM members WHERE id = ?').get(memberId);
+  if (!member) return res.status(404).json({ error: 'Member not found.' });
+  const history = db.prepare(`
+    SELECT salary_update.id, salary_update.member_id,
+      salary_update.previous_salary, salary_update.new_salary,
+      salary_update.updated_by, salary_update.reason, salary_update.updated_at,
+      updater.full_name AS updated_by_name
+    FROM member_salary_updates salary_update
+    LEFT JOIN users updater ON updater.id = salary_update.updated_by
+    WHERE salary_update.member_id = ?
+    ORDER BY salary_update.updated_at DESC, salary_update.id DESC
+  `).all(memberId);
+  return res.json({ member, history });
 });
 
 router.patch('/:id/monthly-salary', authenticateToken, authorizeRoles('chairperson'), (req, res) => {
@@ -1110,6 +1331,13 @@ router.patch('/:id/monthly-salary', authenticateToken, authorizeRoles('chairpers
     return res.status(400).json({ error: 'A valid member ID is required.' });
   }
   const salaryValue = req.body?.monthly_salary;
+  const reason = String(req.body?.reason || '').trim();
+  if (!reason) {
+    return res.status(400).json({ error: 'A reason/note is required for a salary update.' });
+  }
+  if (reason.length > 500) {
+    return res.status(400).json({ error: 'Salary update reason must be 500 characters or fewer.' });
+  }
   const salary = Number(salaryValue);
   const minSalary = getSetting('min_monthly_salary');
   if (
@@ -1121,19 +1349,49 @@ router.patch('/:id/monthly-salary', authenticateToken, authorizeRoles('chairpers
   ) {
     return res.status(400).json({ error: `Monthly salary must be at least ${minSalary} ETB and no more than 1,000,000,000 ETB.` });
   }
-  const member = db.prepare('SELECT id, full_name, monthly_salary FROM members WHERE id = ?').get(memberId);
+  const member = db.prepare(`
+    SELECT id, user_id, employee_id, full_name, monthly_salary
+    FROM members WHERE id = ?
+  `).get(memberId);
   if (!member) return res.status(404).json({ error: 'Member not found.' });
   if (Number(member.monthly_salary) === salary) {
     return res.json({ message: 'Monthly salary is unchanged.', monthly_salary: salary });
   }
-  db.prepare('UPDATE members SET monthly_salary = ? WHERE id = ?').run(salary, memberId);
-  logAudit(
-    req.user.id,
-    'UPDATE_MEMBER_MONTHLY_SALARY',
-    'members',
-    memberId,
-    `Changed monthly salary for ${member.full_name} from ${Number(member.monthly_salary || 0)} ETB to ${salary} ETB`
-  );
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare('UPDATE members SET monthly_salary = ? WHERE id = ?').run(salary, memberId);
+    if (member.user_id) {
+      db.prepare(`
+        UPDATE users SET monthly_salary = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+      `).run(salary, member.user_id);
+      db.prepare(`
+        UPDATE university_staff SET monthly_salary = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE user_id = ? OR lower(trim(employee_id)) = lower(trim(?))
+      `).run(salary, member.user_id, member.employee_id || '');
+    }
+    db.prepare(`
+      INSERT INTO member_salary_updates (
+        member_id, previous_salary, new_salary, updated_by, reason, updated_at
+      ) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    `).run(memberId, Number(member.monthly_salary || 0), salary, req.user.id, reason);
+    logAudit(
+      req.user.id,
+      'UPDATE_MEMBER_MONTHLY_SALARY',
+      'members',
+      memberId,
+      `Changed monthly salary for ${member.full_name}: previous_salary=${Number(member.monthly_salary || 0)}, new_salary=${salary}, updated_by=${req.user.full_name}, reason=${reason}`
+    );
+    db.exec('COMMIT');
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch (rollbackError) {
+      return res.status(500).json({
+        error: `Monthly salary update failed and database rollback could not complete: ${rollbackError.message}`,
+      });
+    }
+    return res.status(500).json({ error: `Monthly salary update failed: ${error.message}` });
+  }
   res.json({ message: `Monthly salary updated to ${salary.toLocaleString()} ETB.`, monthly_salary: salary });
 });
 
@@ -1185,8 +1443,8 @@ router.post(
   }
 );
 
-// Approve / update member status (Chairperson only)
-router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson'), (req, res) => {
+// Approve / update member status
+router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson', 'admin'), (req, res) => {
   const memberId = Number(req.params.id);
   const { status, rejection_reason } = req.body || {};
   if (!['active', 'rejected', 'suspended', 'resigned'].includes(status)) {
@@ -1204,6 +1462,20 @@ router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson'), (
       db.exec('ROLLBACK');
       return res.status(404).json({ error: 'Member not found.' });
     }
+    if (member.status === 'pending' && req.user.role !== 'admin') {
+      db.exec('ROLLBACK');
+      return res.status(403).json({ error: 'Pending membership requests are reviewed through Admin User Management.' });
+    }
+
+    const verifiedStaff = status === 'active'
+      ? findActiveStaffForApproval(member.employee_id, member.full_name)
+      : null;
+    if (status === 'active' && !verifiedStaff) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({
+        error: 'This request cannot be approved because the applicant is not an active match in the university staff database.',
+      });
+    }
 
     let agreedRegistrationFee;
     if (member.status === 'pending' && status === 'active') {
@@ -1215,16 +1487,43 @@ router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson'), (
     }
 
     const reason = status === 'rejected' ? rejection_reason?.trim() || null : null;
-    db.prepare(`
-      UPDATE members
-      SET status = ?, approved_by = ?, rejection_reason = ?
-      WHERE id = ?
-    `).run(status, req.user.id, reason, memberId);
+    if (verifiedStaff) {
+      db.prepare(`
+        UPDATE members
+        SET status = ?, approved_by = ?, rejection_reason = ?, phone = ?, monthly_salary = ?
+        WHERE id = ?
+      `).run(
+        status,
+        req.user.id,
+        reason,
+        verifiedStaff.phone_number,
+        Number(verifiedStaff.monthly_salary),
+        memberId
+      );
+    } else {
+      db.prepare(`
+        UPDATE members
+        SET status = ?, approved_by = ?, rejection_reason = ?
+        WHERE id = ?
+      `).run(status, req.user.id, reason, memberId);
+    }
 
     if (member.user_id && status === 'active') {
-      db.prepare('UPDATE users SET is_active = 1 WHERE id = ?').run(member.user_id);
+      db.prepare(`
+        UPDATE users SET is_active = 1, status = 'Active', updated_at = CURRENT_TIMESTAMP,
+          phone_number = COALESCE(?, phone_number),
+          monthly_salary = COALESCE(?, monthly_salary)
+        WHERE id = ?
+      `).run(
+        verifiedStaff?.phone_number || null,
+        verifiedStaff ? Number(verifiedStaff.monthly_salary) : null,
+        member.user_id
+      );
     } else if (member.user_id && status === 'rejected') {
-      db.prepare('UPDATE users SET is_active = 0 WHERE id = ?').run(member.user_id);
+      db.prepare(`
+        UPDATE users SET is_active = 0, status = 'Inactive', updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(member.user_id);
     }
 
     if (member.status === 'pending' && status === 'active') {
@@ -1368,7 +1667,10 @@ router.post(
       `).run(memberId);
 
       if (member.user_id) {
-        db.prepare('UPDATE users SET is_active = 0 WHERE id = ?').run(member.user_id);
+        db.prepare(`
+          UPDATE users SET is_active = 0, status = 'Inactive', updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `).run(member.user_id);
       }
 
       db.exec('COMMIT');

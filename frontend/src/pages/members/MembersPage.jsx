@@ -25,6 +25,7 @@ const initialForm = {
   monthly_saving_percentage: '',
   beneficiary_name: '',
   beneficiary_relation: '',
+  start_date: new Date().toISOString().slice(0, 10),
   auto_approve: true,
 };
 
@@ -34,6 +35,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
   const [submitting, setSubmitting] = useState(false);
   const [selectedMemberIds, setSelectedMemberIds] = useState([]);
   const [salaryOverrides, setSalaryOverrides] = useState({});
+  const [salaryUpdate, setSalaryUpdate] = useState(null);
   const [deletingMembers, setDeletingMembers] = useState(false);
   const [verifyingMember, setVerifyingMember] = useState(null);
   const [expandedPhoto, setExpandedPhoto] = useState(null);
@@ -78,6 +80,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
     bank_account: '',
     beneficiary_name: '',
     beneficiary_relation: '',
+    start_date: '',
   });
 
   const canRegister = user.role === 'chairperson';
@@ -296,7 +299,37 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
       bank_account: m.bank_account || '',
       beneficiary_name: m.beneficiary_name || '',
       beneficiary_relation: m.beneficiary_relation || '',
+      start_date: String(m.joined_at || '').slice(0, 10),
     });
+  };
+
+  const handleSalaryUpdate = async (event) => {
+    event.preventDefault();
+    if (!salaryUpdate) return;
+    const nextSalary = Number(salaryUpdate.newSalary);
+    if (!Number.isFinite(nextSalary) || nextSalary < minSalary) {
+      onNotify('error', `Monthly salary must be at least ${minSalary} ETB.`);
+      return;
+    }
+    if (!salaryUpdate.reason.trim()) {
+      onNotify('error', 'A reason/note is required for the salary update.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const response = await api.patch(`/members/${salaryUpdate.memberId}/monthly-salary`, {
+        monthly_salary: nextSalary,
+        reason: salaryUpdate.reason.trim(),
+      });
+      setSalaryOverrides((current) => ({ ...current, [salaryUpdate.memberId]: nextSalary }));
+      setSalaryUpdate(null);
+      onNotify('success', response.data.message);
+      onRefresh();
+    } catch (error) {
+      onNotify('error', error.response?.data?.error || 'Could not update monthly salary.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleUpdateMember = async (e) => {
@@ -352,6 +385,34 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
 
   return (
     <div className="space-y-6">
+      {salaryUpdate && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="salary-update-title">
+          <form onSubmit={handleSalaryUpdate} className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-5 shadow-xl">
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <h2 id="salary-update-title" className="text-lg font-bold text-slate-900">Update Monthly Salary</h2>
+                <p className="mt-1 text-sm text-slate-600">{salaryUpdate.fullName} · {salaryUpdate.memberCode}</p>
+              </div>
+              <button type="button" onClick={() => setSalaryUpdate(null)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100">X</button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs font-semibold text-slate-600">Previous Salary
+                <input disabled value={`${Number(salaryUpdate.previousSalary).toLocaleString()} ETB`} className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm" />
+              </label>
+              <label className="text-xs font-semibold text-slate-600">New Salary
+                <input type="number" min={Number.isFinite(minSalary) ? minSalary : 0} step="0.01" required value={salaryUpdate.newSalary} onChange={(event) => setSalaryUpdate((current) => ({ ...current, newSalary: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              </label>
+            </div>
+            <label className="mt-4 block text-xs font-semibold text-slate-600">Reason / note *
+              <textarea required maxLength={500} rows={4} value={salaryUpdate.reason} onChange={(event) => setSalaryUpdate((current) => ({ ...current, reason: event.target.value }))} placeholder="Explain the approved salary change" className="mt-1 w-full resize-none rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            </label>
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={() => setSalaryUpdate(null)} className="rounded-lg bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700">Cancel</button>
+              <button type="submit" disabled={submitting || !salaryUpdate.reason.trim()} className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{submitting ? 'Updating...' : 'Update Salary'}</button>
+            </div>
+          </form>
+        </div>
+      )}
       {canApprove && pendingApplications.length > 0 && (
         <section className="rounded-xl border-2 border-amber-300 bg-amber-50 p-6 shadow-sm">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -459,6 +520,10 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Department (የሥራ ክፍል) *</label>
                 <input required value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Start Date (Joining / Registration) *</label>
+                <input required type="date" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Monthly Salary (ETB) (ወርሃዊ ደመወዝ) *</label>
@@ -774,10 +839,16 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Monthly Salary (Min {minSalary} ETB) *</label>
-                  <input type="number" min={Number.isFinite(minSalary) ? minSalary : undefined} step="any" required value={editForm.monthly_salary} onChange={(e) => setEditForm({ ...editForm, monthly_salary: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
-                  <p className="mt-1 text-xs text-slate-500">Minimum: {minSalary} ETB/month</p>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Start Date (Joining / Registration)</label>
+                  <input type="date" value={editForm.start_date} onChange={(e) => setEditForm({ ...editForm, start_date: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
                 </div>
+                {canEditSalary && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Monthly Salary (Min {minSalary} ETB) *</label>
+                    <input type="number" min={Number.isFinite(minSalary) ? minSalary : undefined} step="any" required value={editForm.monthly_salary} onChange={(e) => setEditForm({ ...editForm, monthly_salary: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                    <p className="mt-1 text-xs text-slate-500">Minimum: {minSalary} ETB/month</p>
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
                     Monthly Saving Plan (ETB/mo){user.role === 'accountant' ? ' — Chairperson approval required' : ''}
@@ -877,6 +948,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                 <th className="px-3 py-3">Woreda (ወረዳ)</th>
                 <th className="px-3 py-3">Kebele (ቀበሌ)</th>
                 <th className="px-3 py-3">House No. (የቤት ቁጥር)</th>
+                <th className="px-3 py-3">Start Date</th>
                 <th className="px-3 py-3">Job Title / Department</th>
                 <th className="px-3 py-3">Monthly Salary</th>
                 <th className="px-3 py-3">Interest Preference</th>
@@ -939,6 +1011,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                   <td className="px-3 py-3">
                     {m.house_no || '—'}
                   </td>
+                  <td className="px-3 py-3 whitespace-nowrap">{String(m.joined_at || '').slice(0, 10) || '—'}</td>
                   <td className="px-3 py-3">
                     <span>{m.job_title || '—'}</span>
                     <span className="block text-xs text-slate-500">{m.department || '—'}</span>
@@ -952,18 +1025,14 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                       <button
                         type="button"
                         onClick={() => {
-                          const nextSalary = window.prompt('Enter the member monthly salary (ETB):', String(m.monthly_salary || 0));
-                          if (nextSalary == null) return;
-                          api.patch(`/members/${m.id}/monthly-salary`, { monthly_salary: nextSalary })
-                            .then((response) => {
-                              onNotify('success', response.data.message);
-                              const updatedSalary = Number(response.data.monthly_salary);
-                              if (Number.isFinite(updatedSalary)) {
-                                setSalaryOverrides((current) => ({ ...current, [m.id]: updatedSalary }));
-                              }
-                              onRefresh();
-                            })
-                            .catch((error) => onNotify('error', error.response?.data?.error || 'Could not update monthly salary.'));
+                          setSalaryUpdate({
+                            memberId: m.id,
+                            memberCode: m.member_code,
+                            fullName: m.full_name,
+                            previousSalary: Number(salaryOverrides[m.id] ?? m.monthly_salary ?? 0),
+                            newSalary: String(salaryOverrides[m.id] ?? m.monthly_salary ?? 0),
+                            reason: '',
+                          });
                         }}
                         className="mt-1 block text-xs font-semibold text-sky-700 hover:text-sky-900"
                       >

@@ -68,12 +68,17 @@ function calculatePayrollItems(payrollPeriod) {
   const items = [];
 
   for (const member of activeMembers) {
+    const monthlySalary = Number(member.monthly_salary || 0);
+    if (!Number.isFinite(monthlySalary) || monthlySalary <= 0) continue;
     const percentage = Number(member.monthly_saving_percentage);
     const savingAmt = Number((
       Number.isFinite(percentage) && percentage > 0
-        ? Number(member.monthly_salary || 0) * percentage / 100
+        ? monthlySalary * percentage / 100
         : Number(member.monthly_regular_saving || 0)
     ).toFixed(2));
+    if (savingAmt > monthlySalary) {
+      throw new Error(`Regular saving deduction for ${member.full_name} exceeds monthly salary ${monthlySalary} ETB. Payroll was not calculated.`);
+    }
     let loanAmt = 0;
     let loanId = null;
     let loanScheduleId = null;
@@ -101,7 +106,7 @@ function calculatePayrollItems(payrollPeriod) {
       member_code: member.member_code,
       full_name: member.full_name,
       ledger_no: member.ledger_no || null,
-      monthly_salary: Number(member.monthly_salary || 0),
+      monthly_salary: monthlySalary,
       staff_category: member.staff_category,
       saving_account_type: 'regular_saving',
       saving_amount: savingAmt,
@@ -178,6 +183,16 @@ function postPayrollDeductions(batch, batchId, bankReference, userId, { issueMem
   const vouchers = [];
   for (const { item, member, loan, installment } of preparedItems) {
     if (item.saving_amount > 0) {
+      const existingSavingEntry = db.prepare(`
+        SELECT id FROM passbook_transactions
+        WHERE member_id = ? AND account_type = 'regular_saving'
+          AND tx_type = 'deposit' AND payment_method = 'payroll_deduction'
+          AND payroll_period = ?
+        LIMIT 1
+      `).get(member.id, batch.payroll_period);
+      if (existingSavingEntry) {
+        throw payrollConflict(`Regular saving for ${member.full_name} was already posted for ${batch.payroll_period}. No duplicate deduction was applied.`);
+      }
       const balanceColumn = item.saving_account_type === 'non_regular_saving'
         ? 'non_regular_saving_balance'
         : 'regular_saving_balance';

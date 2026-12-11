@@ -38,6 +38,14 @@ const CALENDAR_MONTHS = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 const DEFAULT_BANK_NAME = 'Commercial Bank of Ethiopia (CBE)';
+
+function parseCalendarTimestamp(value) {
+  const date = String(value || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const timestamp = Date.parse(`${date}T00:00:00.000Z`);
+  if (!Number.isFinite(timestamp)) return null;
+  return new Date(timestamp).toISOString().slice(0, 10) === date ? timestamp : null;
+}
 const SYSTEM_BANK_REFERENCE_GLOB = 'CBE-REF-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]';
 const bankSlipDocumentDirectory = path.join(__dirname, '..', 'uploads', 'bank-slips');
 
@@ -2587,7 +2595,7 @@ router.post(
           'SAVING_PLAN_APPROVED',
           'members',
           member.id,
-          `Approved monthly ${currentRequest.account_type} payroll deduction change to ${savingAmount} ETB from request #${requestId}`
+          `Approved monthly ${currentRequest.account_type} payroll deduction for ${currentRequest.payroll_period || 'no target period'} to ${savingAmount} ETB from request #${requestId}; member salary ${Number(member.monthly_salary || 0)} ETB; execution remains with Finance payroll`
         );
         db.exec('COMMIT');
         return res.json({
@@ -2730,10 +2738,40 @@ router.patch(
         });
       }
 
+      if (savingType === 'regular_saving') {
+        const monthlySalary = Number(member.monthly_salary || 0);
+        if (!Number.isFinite(monthlySalary) || monthlySalary <= 0) {
+          db.exec('ROLLBACK');
+          return res.status(400).json({ error: 'A valid member monthly salary is required before requesting a regular saving deduction.' });
+        }
+        if (monthlyRegularSaving > monthlySalary) {
+          db.exec('ROLLBACK');
+          return res.status(400).json({
+            error: `Monthly saving deduction cannot exceed the member's monthly salary of ${monthlySalary.toLocaleString()} ETB.`,
+          });
+        }
+      }
+
+      const existingPendingPlan = savingType === 'regular_saving'
+        ? db.prepare(`
+            SELECT id FROM member_transaction_requests
+            WHERE member_id = ? AND request_type = 'saving_plan'
+              AND account_type = 'regular_saving' AND status = 'pending'
+              AND payroll_period = ?
+            LIMIT 1
+          `).get(memberId, targetPeriod ? `${targetPeriod.month_name}/${targetPeriod.budget_year}` : null)
+        : null;
+      if (existingPendingPlan) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({
+          error: `A regular saving deduction request already exists for ${targetPeriod.month_name}/${targetPeriod.budget_year}.`,
+        });
+      }
+
       const savingAmount = Number(monthlyRegularSaving.toFixed(2));
       const savingTypeLabel =
         savingType === 'regular_saving' ? 'Regular Saving' : 'Non-Regular Saving';
-      if (req.user.role === 'member') {
+      if (req.user.role === 'member' || savingType === 'regular_saving') {
         const result = db.prepare(`
           INSERT INTO member_transaction_requests (
             member_id, request_type, account_type, tx_type, amount, payment_method,
@@ -2745,7 +2783,7 @@ router.patch(
           savingAmount,
           targetPeriod ? `${targetPeriod.month_name}/${targetPeriod.budget_year}` : null,
           bankReference || null,
-          'Regular saving payroll deduction change request',
+          'Regular saving payroll deduction request; no passbook entry until Finance processes payroll',
           savingAmount,
           interestPreference,
           req.user.id
@@ -2762,13 +2800,20 @@ router.patch(
           status: 'pending',
           status_label: 'Pending Chairperson Approval',
           request_id: result.lastInsertRowid,
-          message: `Monthly ${savingTypeLabel} payroll deduction change to ${savingAmount} ETB submitted for Chairperson approval.`,
+          message: `Monthly ${savingTypeLabel} payroll deduction request for ${savingAmount} ETB is pending Chairperson approval. Finance will execute it once in payroll.`,
           reference_no: bankReference || null,
           monthly_regular_saving: savingAmount,
           monthly_saving_type: savingType,
           interest_preference: interestPreference,
         });
       }
+      if (savingType === 'regular_saving') {
+        db.exec('ROLLBACK');
+        return res.status(409).json({
+          error: 'Regular saving is request-only. Finance executes the approved monthly deduction once in payroll.',
+        });
+      }
+
       const balanceAfter = Number((member[balanceColumn] + savingAmount).toFixed(2));
       db.prepare(`
         UPDATE members
@@ -2776,39 +2821,12 @@ router.patch(
             ${balanceColumn} = ?
         WHERE id = ?
       `).run(savingAmount, savingType, interestPreference, balanceAfter, memberId);
-      let voucher = null;
-      if (savingAmount > 0) {
-            const insertedTransaction = db.prepare(`
-              INSERT INTO passbook_transactions (
-                member_id, account_type, tx_type, amount, balance_after,
-                payment_method, payroll_period, remarks, recorded_by
-              ) VALUES (?, ?, 'deposit', ?, ?, 'system', ?, ?, ?)
-            `).run(
-              memberId,
-              savingType,
-              savingAmount,
-              balanceAfter,
-              targetPeriod ? `${targetPeriod.month_name}/${targetPeriod.budget_year}` : null,
-              'Monthly saving plan contribution',
-              req.user.id
-            );
-            voucher = issueVoucher({
-              transactionId: Number(insertedTransaction.lastInsertRowid),
-              memberId,
-              accountType: savingType,
-              transactionType: 'deposit',
-              amount: savingAmount,
-              description: 'Monthly saving plan contribution',
-              bankReference,
-              issuedBy: req.user.id,
-            });
-      }
       logAudit(
         req.user.id,
         'UPDATE_SAVING_PLAN',
         'members',
         memberId,
-        `Monthly ${savingTypeLabel} plan set to ${savingAmount} ETB${targetPeriod ? ` for ${targetPeriod.month_name}/${targetPeriod.budget_year}` : ''}${savingAmount > 0 ? '; contribution posted' : '; payroll deduction stopped'}; interest preference: ${interestPreference}`
+        `Monthly ${savingTypeLabel} plan set to ${savingAmount} ETB${targetPeriod ? ` for ${targetPeriod.month_name}/${targetPeriod.budget_year}` : ''}; interest preference: ${interestPreference}`
       );
       db.exec('COMMIT');
       res.json({
@@ -2820,7 +2838,6 @@ router.patch(
         interest_preference: interestPreference,
         amount: savingAmount,
         balance_after: balanceAfter,
-        vouchers: voucher ? [voucher] : [],
       });
     } catch (err) {
       db.exec('ROLLBACK');
@@ -3224,6 +3241,84 @@ router.get('/monthly-interest-periods', authenticateToken, authorizeRoles('accou
   }
 });
 
+router.get('/monthly-interest-preview', authenticateToken, authorizeRoles('accountant'), (req, res) => {
+  const periodQueue = getMonthlyInterestPeriodQueue(new Date());
+  if (!periodQueue.active_period) {
+    return res.status(409).json({ error: 'No active INTEREST period opened by Chairperson', ...periodQueue });
+  }
+  const period = parseSavingInterestPeriod(periodQueue.active_period);
+  const endDate = String(req.query.end_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+    return res.status(400).json({ error: 'end_date must be a valid YYYY-MM-DD date.' });
+  }
+  const endTimestamp = parseCalendarTimestamp(endDate);
+  if (endTimestamp === null) return res.status(400).json({ error: 'end_date must be a valid calendar date.' });
+
+  const annualRate = getSetting('saving_interest_rate', { useDefault: true });
+  const activeMembers = db.prepare("SELECT * FROM members WHERE status = 'active'").all();
+  const firstSavingForMember = db.prepare(`
+    SELECT payroll_period, tx_date FROM passbook_transactions
+    WHERE member_id = ? AND account_type = 'regular_saving' AND tx_type = 'deposit' AND amount > 0
+    ORDER BY tx_date ASC, id ASC LIMIT 1
+  `);
+  const lastInterestForMember = db.prepare(`
+    SELECT payroll_period, tx_date FROM passbook_transactions
+    WHERE member_id = ? AND account_type = 'regular_saving' AND tx_type = 'interest'
+    ORDER BY tx_date DESC, id DESC LIMIT 1
+  `);
+  const members = [];
+  const skipped = [];
+  for (const member of activeMembers) {
+    const balance = roundMoney(member.regular_saving_balance ?? 0);
+    const startDate = String(member.joined_at || '').slice(0, 10);
+    if (member.interest_preference !== 'conventional') {
+      skipped.push({ member_code: member.member_code, full_name: member.full_name, reason: 'not_conventional' });
+      continue;
+    }
+    if (!Number.isFinite(balance) || balance <= 0) {
+      skipped.push({ member_code: member.member_code, full_name: member.full_name, reason: 'zero_balance' });
+      continue;
+    }
+    const firstSaving = firstSavingForMember.get(member.id);
+    const lastInterest = lastInterestForMember.get(member.id);
+    const anchorDate = String(lastInterest?.tx_date || firstSaving?.tx_date || member.joined_at || '').slice(0, 10);
+    const anchorTimestamp = parseCalendarTimestamp(anchorDate);
+    if (!startDate || parseCalendarTimestamp(startDate) === null || anchorTimestamp === null) {
+      skipped.push({ member_code: member.member_code, full_name: member.full_name, reason: 'invalid_start_date' });
+      continue;
+    }
+    const days = Math.floor((endTimestamp - anchorTimestamp) / 86400000);
+    if (days <= 0) {
+      skipped.push({ member_code: member.member_code, full_name: member.full_name, reason: 'days_not_elapsed', start_date: startDate, anchor_date: anchorDate, end_date: endDate, days });
+      continue;
+    }
+    const interest = calculateSavingInterest(balance, annualRate, days);
+    if (interest <= 0) {
+      skipped.push({ member_code: member.member_code, full_name: member.full_name, reason: 'rounded_to_zero', start_date: startDate, anchor_date: anchorDate, end_date: endDate, days });
+      continue;
+    }
+    members.push({
+      member_code: member.member_code,
+      full_name: member.full_name,
+      start_date: startDate,
+      anchor_date: anchorDate,
+      end_date: endDate,
+      eligible_days: days,
+      balance_before_etb: balance,
+      interest_etb: interest,
+      balance_after_etb: roundMoney(balance + interest),
+    });
+  }
+  return res.json({
+    period: period.label,
+    end_date: endDate,
+    annual_rate_percent: annualRate,
+    members,
+    skipped,
+    total_interest_etb: roundMoney(members.reduce((sum, member) => sum + member.interest_etb, 0)),
+  });
+});
+
 router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accountant'), (req, res) => {
   const requestedPeriodValue = req.body?.payroll_period;
   const requestedPeriod = requestedPeriodValue == null || requestedPeriodValue === ''
@@ -3235,10 +3330,14 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
   if (getSetting('enable_regular_saving') !== 1) {
     return res.status(400).json({ error: 'Regular saving is disabled in system settings.' });
   }
-  const annualRate = getSetting('saving_interest_rate');
+  const annualRate = getSetting('saving_interest_rate', { useDefault: true });
   const runAt = new Date();
   const runAtIso = runAt.toISOString();
-  const creditDate = runAtIso.slice(0, 10);
+  const requestedEndDate = String(req.body?.end_date || runAtIso.slice(0, 10)).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(requestedEndDate) || parseCalendarTimestamp(requestedEndDate) === null) {
+    return res.status(400).json({ error: 'end_date must be a valid YYYY-MM-DD date.' });
+  }
+  const creditDate = requestedEndDate;
 
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -3278,15 +3377,8 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
         ...periodQueue,
       });
     }
-    if (!periodQueue.active_period_due) {
-      db.exec('ROLLBACK');
-      return res.status(409).json({
-        error: `The active period ${period.label} is not due yet.`,
-        ...periodQueue,
-      });
-    }
     const payrollPeriod = period.label;
-    const accrualEndDate = period.nextStartDate;
+    const accrualEndDate = requestedEndDate;
 
     const existingRun = db.prepare(`
       SELECT payroll_period, credited_at FROM saving_interest_runs
@@ -3362,25 +3454,21 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
       }
 
       const firstSaving = firstSavingForMember.get(m.id);
-      if (!firstSaving) {
-        skipMember('missing_saving_start_date');
-        continue;
-      }
-      const savingStartDate = String(firstSaving.tx_date || '').slice(0, 10);
+      const savingStartDate = String(firstSaving?.tx_date || m.joined_at || '').slice(0, 10);
       const lastInterest = lastInterestForMember.get(m.id);
-      const accrualWindow = getSavingInterestAccrualWindow({
-        savingStartDate,
-        savingPeriodValue: firstSaving.payroll_period,
-        lastInterestDate: lastInterest?.tx_date,
-        lastInterestPeriodValue: lastInterest?.payroll_period,
-        targetPeriod: period,
-        effectiveDate: accrualEndDate,
-      });
-      if (accrualWindow.reason) {
-        skipMember(accrualWindow.reason);
+      const anchorDate = String(lastInterest?.tx_date || firstSaving?.tx_date || m.joined_at || '').slice(0, 10);
+      const anchorTimestamp = parseCalendarTimestamp(anchorDate);
+      const endTimestamp = parseCalendarTimestamp(accrualEndDate);
+      if (anchorTimestamp === null || endTimestamp === null) {
+        skipMember('invalid_start_date');
         continue;
       }
-      const { accrualStartDate, eligibleDays } = accrualWindow;
+      const eligibleDays = Math.floor((endTimestamp - anchorTimestamp) / 86400000);
+      if (eligibleDays <= 0) {
+        skipMember('days_not_elapsed');
+        continue;
+      }
+      const accrualStartDate = anchorDate;
 
       const interest = calculateSavingInterest(regularSavingBalance, annualRate, eligibleDays);
       if (interest <= 0) {
@@ -3392,7 +3480,10 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
       creditedMemberDetails.push({
         full_name: m.full_name,
         member_code: m.member_code,
+        start_date: String(m.joined_at || '').slice(0, 10),
         saving_start_date: savingStartDate,
+        anchor_date: accrualStartDate,
+        end_date: accrualEndDate,
         accrual_start_date: accrualStartDate,
         eligible_days: eligibleDays,
         balance_before_etb: regularSavingBalance,
@@ -3412,9 +3503,9 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
         newBal,
         payrollPeriod,
         `INT-${period.label.replace('/', '-')}-${m.member_code}`,
-        `Regular saving interest for ${payrollPeriod}; credited ${creditDate}, accrued through ${accrualEndDate} for ${eligibleDays} days from ${accrualStartDate} (${annualRate}% p.a., 360-day year).`,
+        `Interest for ${eligibleDays} days (${accrualStartDate} to ${accrualEndDate}) at ${annualRate}% p.a.`,
         req.user.id,
-        runAtIso
+        `${accrualEndDate}T00:00:00.000Z`
       );
       totalInterestPaid = roundMoney(totalInterestPaid + interest);
     }
@@ -3458,7 +3549,7 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
       'MONTHLY_INTEREST_RUN',
       'passbook_transactions',
       null,
-      `Credited ${membersCredited} and skipped ${membersSkipped} active members at ${annualRate}% for ${payrollPeriod}; credited ${creditDate}, accrued through ${accrualEndDate} using each member's period-end days on a 360-day year`
+      `Credited ${membersCredited} and skipped ${membersSkipped} active members at ${annualRate}% for ${payrollPeriod}; end date ${accrualEndDate}; each member used exact anchor-to-end elapsed days on a 360-day year`
     );
     const updatedPeriodQueue = getMonthlyInterestPeriodQueue(runAt);
     db.exec('COMMIT');
@@ -3470,6 +3561,7 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
       run_at: runAtIso,
       effective_date: creditDate,
       accrual_end_date: accrualEndDate,
+      annual_rate_percent: annualRate,
       credited_at: membersCredited > 0 ? runAtIso : null,
       period_days: period.days,
       members_credited: membersCredited,

@@ -11,6 +11,7 @@ const {
 test('interest uses each member interval with a 360-day year and cent rounding', () => {
   assert.equal(calculateSavingInterest(10000, 7, 30), 58.33);
   assert.equal(calculateSavingInterest(10000, 7, 31), 60.28);
+  assert.equal(calculateSavingInterest(10000, 3.6, 30), 30);
 });
 
 test('elapsed days are measured between member-specific dates across leap February', () => {

@@ -48,6 +48,9 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
   );
   const [interestRunSubmitting, setInterestRunSubmitting] = useState(false);
   const [lastInterestRun, setLastInterestRun] = useState(null);
+  const [interestEndDate, setInterestEndDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [interestPreview, setInterestPreview] = useState(null);
+  const [interestPreviewLoading, setInterestPreviewLoading] = useState(false);
   const activeInterestPeriod = interestPeriodQueue?.active_period_details;
   const isPeriodResponseOutdated = Boolean(
     interestPeriodQueue && (
@@ -472,6 +475,29 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
   }, [canRunInterest, regularSavingEnabled, interestRunSubmitting, onNotify]);
 
   useEffect(() => {
+    if (!canRunInterest || !regularSavingEnabled || !interestPeriodQueue?.active_period) {
+      setInterestPreview(null);
+      return undefined;
+    }
+    let active = true;
+    setInterestPreviewLoading(true);
+    api.get('/savings/monthly-interest-preview', {
+      params: { end_date: interestEndDate },
+      cache: 'no-store',
+    }).then((response) => {
+      if (active) setInterestPreview(response.data);
+    }).catch((error) => {
+      if (active) {
+        setInterestPreview(null);
+        onNotify('error', error.response?.data?.error || 'Could not preview monthly interest.');
+      }
+    }).finally(() => {
+      if (active) setInterestPreviewLoading(false);
+    });
+    return () => { active = false; };
+  }, [canRunInterest, regularSavingEnabled, interestPeriodQueue?.active_period, interestEndDate, onNotify]);
+
+  useEffect(() => {
     if (selectedMemberData?.monthly_regular_saving != null) {
       setSavingPlanAmount(String(selectedMemberData.monthly_regular_saving));
     }
@@ -527,6 +553,17 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
       onNotify('error', 'Member must purchase at least 1 share before starting a regular saving plan.');
       return;
     }
+    if (savingPlanType === 'regular_saving' && monthlyRegularSaving > 0) {
+      const memberSalary = Number(selectedMemberData?.monthly_salary ?? 0);
+      if (!Number.isFinite(memberSalary) || memberSalary <= 0) {
+        onNotify('error', 'A valid member monthly salary is required before requesting a regular saving deduction.');
+        return;
+      }
+      if (monthlyRegularSaving > memberSalary) {
+        onNotify('error', `Monthly saving deduction cannot exceed the member's monthly salary of ${memberSalary.toLocaleString()} ETB.`);
+        return;
+      }
+    }
     setSavingPlanSubmitting(true);
     if (user.role === 'accountant') setLastReceipt(null);
     try {
@@ -544,14 +581,12 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
         month_name: targetPeriod.month_name,
         budget_year: Number(targetPeriod.budget_year),
       });
-      const receiptReady = monthlyRegularSaving === 0 ||
-        recordDepositReceipt(res.data, savingPlanType, '');
-      onNotify(
-        receiptReady ? 'success' : 'error',
-        receiptReady
-          ? res.data.message
-          : t('Deposit was recorded, but the official receipt number was not returned.')
-      );
+      if (savingPlanType === 'regular_saving') {
+        onNotify('success', res.data.message || 'Regular saving plan submitted. It will be executed by Finance payroll only.');
+      } else {
+        const receiptReady = monthlyRegularSaving === 0 || recordDepositReceipt(res.data, savingPlanType, '');
+        onNotify(receiptReady ? 'success' : 'error', receiptReady ? res.data.message : t('Deposit was recorded, but the official receipt number was not returned.'));
+      }
       await Promise.all([loadPassbook(selectedMemberId), onRefresh()]);
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Failed to update monthly saving plan.');
@@ -592,14 +627,16 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
     if (
       !period ||
       interestPeriodQueue?.active_period_processed ||
-      !interestPeriodQueue?.active_period_due ||
       interestPeriodQueue?.configuration_error ||
       interestRunSubmitting ||
       interestPeriodsLoading
     ) return;
     setInterestRunSubmitting(true);
     try {
-      const res = await api.post('/savings/run-monthly-interest');
+      const res = await api.post('/savings/run-monthly-interest', {
+        payroll_period: interestPeriodQueue.active_period,
+        end_date: interestEndDate,
+      });
       setLastInterestRun(res.data);
       const periodCreditedDate = String(res.data.credited_at || '').slice(0, 10);
       const runDate = res.data.effective_date || 'unknown';
@@ -671,7 +708,9 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                 <thead className="text-[11px] uppercase text-slate-500">
                   <tr>
                     <th className="py-2 pr-3">{t('Member')}</th>
-                    <th className="py-2 pr-3">{t('Accrual start')}</th>
+                    <th className="py-2 pr-3">{t('Start Date')}</th>
+                    <th className="py-2 pr-3">{t('Anchor Date')}</th>
+                    <th className="py-2 pr-3">{t('End Date')}</th>
                     <th className="py-2 pr-3 text-right">{t('Days')}</th>
                     <th className="py-2 pr-3 text-right">{t('Balance before')}</th>
                     <th className="py-2 pr-3 text-right">{t('Interest credited')}</th>
@@ -684,7 +723,9 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                       <td className="py-2 pr-3 font-medium text-slate-800">
                         {member.full_name} <span className="text-slate-500">({member.member_code})</span>
                       </td>
-                      <td className="py-2 pr-3">{member.accrual_start_date}</td>
+                      <td className="py-2 pr-3">{member.start_date || '—'}</td>
+                      <td className="py-2 pr-3">{member.anchor_date || member.accrual_start_date || '—'}</td>
+                      <td className="py-2 pr-3">{member.end_date || lastInterestRun.accrual_end_date || '—'}</td>
                       <td className="py-2 pr-3 text-right">{member.eligible_days}</td>
                       <td className="py-2 pr-3 text-right">{Number(member.balance_before_etb).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                       <td className="py-2 pr-3 text-right font-semibold text-emerald-800">{Number(member.interest_etb).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
@@ -771,7 +812,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
           />
 
           {canRunInterest && regularSavingEnabled && (
-            <div className="w-full rounded-lg border border-sky-200 bg-sky-50 p-3 sm:max-w-sm">
+            <div className="w-full rounded-lg border border-sky-200 bg-sky-50 p-3 sm:max-w-2xl">
               <p className="mb-2 text-xs font-bold uppercase tracking-wide text-sky-900">
                 {t('Cooperative-wide batch action')}
               </p>
@@ -798,14 +839,18 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                   <br />{t('Reason')}: {activeInterestPeriod.reason || t('No reason recorded')}
                 </p>
               )}
+              <label className="mb-3 block text-xs font-semibold text-slate-700">
+                {t('Interest End Date')}
+                <input
+                  type="date"
+                  value={interestEndDate}
+                  onChange={(event) => setInterestEndDate(event.target.value)}
+                  className="mt-1 block w-full max-w-[12rem] rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                />
+              </label>
               {interestPeriodQueue?.active_period_processed && (
                 <p className="mb-2 text-xs font-semibold text-amber-800">
                   {t('Interest has already been processed for this period.')}
-                </p>
-              )}
-              {interestPeriodQueue?.active_period && !interestPeriodQueue.active_period_due && (
-                <p className="mb-2 text-xs font-semibold text-amber-800">
-                  {t('This period is not due yet.')}
                 </p>
               )}
               <div className="mb-3 rounded-md border border-sky-100 bg-white p-2">
@@ -843,6 +888,42 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                   </p>
                 )}
               </div>
+              <p className="mb-3 rounded-md border border-sky-100 bg-white px-3 py-2 text-sm text-slate-700">
+                {t('Active saving interest rate')}: <strong>{interestPreview?.annual_rate_percent ?? savingRate}% p.a.</strong>
+                {' · '}{t('Calculated as (Saving × rate × days) / 360.')}
+              </p>
+              {interestPreviewLoading ? (
+                <p className="mb-3 text-xs text-slate-500">{t('Calculating interest preview...')}</p>
+              ) : interestPreview?.members?.length ? (
+                <div className="mb-3 max-h-52 overflow-auto rounded-md border border-sky-100 bg-white">
+                  <table className="w-full min-w-[780px] text-left text-xs">
+                    <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase text-slate-600">
+                      <tr>
+                        <th className="px-2 py-2">Member</th>
+                        <th className="px-2 py-2">Start Date</th>
+                        <th className="px-2 py-2">Anchor Date</th>
+                        <th className="px-2 py-2">End Date</th>
+                        <th className="px-2 py-2 text-right">Days</th>
+                        <th className="px-2 py-2 text-right">Interest</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {interestPreview.members.map((member) => (
+                        <tr key={member.member_code}>
+                          <td className="px-2 py-2 font-medium">{member.full_name}</td>
+                          <td className="px-2 py-2">{member.start_date}</td>
+                          <td className="px-2 py-2">{member.anchor_date}</td>
+                          <td className="px-2 py-2">{member.end_date}</td>
+                          <td className="px-2 py-2 text-right">{member.eligible_days}</td>
+                          <td className="px-2 py-2 text-right font-semibold">{Number(member.interest_etb).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="mb-3 text-xs text-slate-500">{t('No eligible interest entries for this end date.')}</p>
+              )}
               <button
                 type="button"
                 onClick={handleRunInterest}
@@ -850,7 +931,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                   !interestPeriodQueue?.active_period ||
                   isPeriodResponseOutdated ||
                   interestPeriodQueue?.active_period_processed ||
-                  !interestPeriodQueue?.active_period_due ||
                   Boolean(interestPeriodQueue?.configuration_error) ||
                   interestPeriodsLoading ||
                   interestRunSubmitting
@@ -1123,7 +1203,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                     `The ${loanRate}% interest loan is unavailable; the current ${interestFreeRate}% service-charge loan remains available.`}{' '}
                   {isMember
                       ? 'This monthly payroll deduction change stays pending until the Chairperson approves it. Approval updates future deductions only; use Bank Slips to request a deposit.'
-                    : 'Submitting posts this amount as a deposit now and sets it for future payroll deductions.'}
+                    : 'Submitting creates a plan request only. It remains pending until Chairperson approval and is executed once by Finance payroll.'}
                 </p>
                 <form onSubmit={handleSavingPlanUpdate}>
                   <fieldset

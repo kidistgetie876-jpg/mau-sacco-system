@@ -556,7 +556,7 @@ export default function LandingPage({ accessControls }) {
     setSelfieCameraError('');
   };
 
-  const handleApplicationNext = () => {
+  const handleApplicationNext = async () => {
     setApplicationError('');
     if (applicationStep === 1) {
       if (!applicationFormRef.current?.reportValidity()) return;
@@ -583,6 +583,38 @@ export default function LandingPage({ accessControls }) {
       const normalizedPhone = applicationForm.phone.trim().replace(/[\s().-]/g, '');
       if (!/^(?:0|\+?251)[79]\d{8}$/.test(normalizedPhone)) {
         setApplicationError('Enter a valid Ethiopian mobile phone number, such as 0912345678 or +251912345678.');
+        return;
+      }
+      try {
+        const eligibilityResponse = await api.post('/members/eligibility', {
+          employee_id: applicationForm.employee_id,
+          full_name: applicationForm.full_name,
+          phone: applicationForm.phone,
+        });
+        if (!eligibilityResponse.data?.eligible) {
+          setApplicationError(
+            eligibilityResponse.data?.error ||
+              'Your details are not in the active university staff database. You cannot send this request.'
+          );
+          return;
+        }
+        const verifiedSalary = Number(eligibilityResponse.data.monthly_salary);
+        if (!Number.isFinite(verifiedSalary) || verifiedSalary < 0) {
+          setApplicationError('The verified university staff salary could not be read. Please contact the SACCO Admin.');
+          return;
+        }
+        if (Number(applicationMonthlySalary.toFixed(2)) !== Number(verifiedSalary.toFixed(2))) {
+          setApplicationForm((form) => ({ ...form, monthly_salary: String(verifiedSalary) }));
+          setApplicationError(
+            `Your salary was checked against the staff database and updated to ${verifiedSalary} ETB. Review your saving commitment, then select Next again.`
+          );
+          return;
+        }
+      } catch (error) {
+        setApplicationError(
+          error.response?.data?.error ||
+            'Could not verify your details against the active university staff database.'
+        );
         return;
       }
       setApplicationStep(2);
@@ -623,6 +655,31 @@ export default function LandingPage({ accessControls }) {
     setApplicationError('');
     setApplicationResult(null);
     try {
+      const eligibilityResponse = await api.post('/members/eligibility', {
+        employee_id: applicationForm.employee_id,
+        full_name: applicationForm.full_name,
+        phone: applicationForm.phone,
+      });
+      if (!eligibilityResponse.data?.eligible) {
+        setApplicationError(
+          eligibilityResponse.data?.error ||
+            'Your details are not in the active university staff database. You cannot send this request.'
+        );
+        return;
+      }
+      const latestVerifiedSalary = Number(eligibilityResponse.data.monthly_salary);
+      if (
+        !Number.isFinite(latestVerifiedSalary) ||
+        Number(applicationMonthlySalary.toFixed(2)) !== Number(latestVerifiedSalary.toFixed(2))
+      ) {
+        if (Number.isFinite(latestVerifiedSalary)) {
+          setApplicationForm((form) => ({ ...form, monthly_salary: String(latestVerifiedSalary) }));
+        }
+        setApplicationError(
+          'Your verified salary changed after you completed the form. Review the updated salary and saving commitment, then send the request again.'
+        );
+        return;
+      }
       const applicationPayload = {
         full_name: applicationForm.full_name,
         employee_id: applicationForm.employee_id,
@@ -1387,7 +1444,7 @@ export default function LandingPage({ accessControls }) {
                       <button type="button" onClick={handleApplicationNext} disabled={!canContinueIdPhotos} className="rounded-lg bg-blue-950 px-5 py-2 text-sm font-bold text-white transition hover:bg-blue-900 disabled:cursor-not-allowed disabled:opacity-50">Next</button>
                     ) : (
                       <button type="submit" disabled={!canSubmitApplication} className="rounded-lg bg-blue-950 px-5 py-2 text-sm font-bold text-white transition hover:bg-blue-900 disabled:cursor-not-allowed disabled:opacity-60">
-                        {applicationSubmitting ? 'Submitting…' : 'Submit Application'}
+                        {applicationSubmitting ? 'Sending Request…' : 'Send Request'}
                       </button>
                     )}
                   </div>

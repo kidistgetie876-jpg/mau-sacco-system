@@ -10,10 +10,10 @@ const { JWT_SECRET, authenticateToken, authorizeRoles, logAudit } = require('../
 const { getSystemStatus, lockdownResponse } = require('../utils/maintenanceMode');
 
 const router = express.Router();
-const RESET_CODE_TTL_MS = 10 * 60 * 1000;
+const RESET_CODE_TTL_MS = 15 * 60 * 1000;
 const RESET_CODE_RESEND_DELAY_MS = 60 * 1000;
 const RESET_CODE_MAX_ATTEMPTS = 5;
-const RESET_CODE_MESSAGE = 'If an active Admin account matches that email, a verification code has been sent.';
+const RESET_CODE_MESSAGE = 'If an active account matches that email, a password reset code has been sent.';
 const INVALID_RESET_CODE_MESSAGE = 'The verification code is invalid or expired.';
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -25,13 +25,11 @@ function normalizeEmail(value) {
 
 function logSmtpError(context, error) {
   console.error(context, {
-    message: error?.message,
     code: error?.code,
-    response: error?.response,
   });
 }
 
-async function sendAdminResetCode(email, code) {
+async function sendPasswordResetCode(email, code) {
   const host = process.env.SMTP_HOST?.trim() || 'smtp.gmail.com';
   const port = Number(process.env.SMTP_PORT || 587);
   const user = process.env.SMTP_USER?.trim();
@@ -42,38 +40,28 @@ async function sendAdminResetCode(email, code) {
   );
 
   if (!smtpConfigured) {
-    if (process.env.NODE_ENV === 'production') {
-      const error = new Error('Email delivery is not configured.');
-      error.statusCode = 503;
-      logSmtpError('[admin-password-reset] Email delivery is not configured.', error);
-      throw error;
-    }
-    console.info(`[admin-password-reset] SMTP is not configured. Development verification code for ${email}: ${code}`);
-    return;
-  }
-
-  try {
-    const caFile = process.env.SMTP_CA_CERT?.trim();
-    const tlsOptions = { rejectUnauthorized: true };
-    if (caFile) tlsOptions.ca = [...tls.rootCertificates, fs.readFileSync(caFile)];
-    const transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure: Number(process.env.SMTP_PORT) === 465,
-      auth: { user, pass },
-      tls: tlsOptions,
-    });
-    await transporter.sendMail({
-      from,
-      to: email,
-      subject: 'MAU SACCO Admin Password Reset Code',
-      text: `Your MAU SACCO Admin password reset code is ${code}. It expires in 10 minutes. If you did not request this, ignore this email.`,
-      html: `<p>Your MAU SACCO Admin password reset code is <strong>${code}</strong>.</p><p>It expires in 10 minutes. If you did not request this, ignore this email.</p>`,
-    });
-  } catch (error) {
-    logSmtpError('[admin-password-reset] Nodemailer email delivery failed:', error);
+    const error = new Error('Email delivery is not configured.');
+    error.statusCode = 503;
     throw error;
   }
+
+  const caFile = process.env.SMTP_CA_CERT?.trim();
+  const tlsOptions = { rejectUnauthorized: true };
+  if (caFile) tlsOptions.ca = [...tls.rootCertificates, fs.readFileSync(caFile)];
+  const transporter = nodemailer.createTransport({
+    host,
+    port,
+    secure: Number(process.env.SMTP_PORT) === 465,
+    auth: { user, pass },
+    tls: tlsOptions,
+  });
+  await transporter.sendMail({
+    from,
+    to: email,
+    subject: 'MAU SACCO Password Reset Code',
+    text: `Your MAU SACCO password reset code is ${code}. It expires in 15 minutes. If you did not request this, ignore this email.`,
+    html: `<p>Your MAU SACCO password reset code is <strong>${code}</strong>.</p><p>It expires in 15 minutes. If you did not request this, ignore this email.</p>`,
+  });
 }
 
 router.get('/admin/recovery-email', authenticateToken, authorizeRoles('admin'), (req, res) => {
@@ -88,16 +76,16 @@ router.put('/admin/recovery-email', authenticateToken, authorizeRoles('admin'), 
 
   const existingAdmin = db.prepare(`
     SELECT id FROM users
-    WHERE lower(email) = ? AND role = 'admin' AND id != ?
+    WHERE lower(trim(email)) = ? AND id != ?
   `).get(email, req.user.id);
   if (existingAdmin) {
-    return res.status(409).json({ error: 'That recovery email is already assigned to another Admin.' });
+    return res.status(409).json({ error: 'That email is already assigned to another user.' });
   }
 
   db.exec('BEGIN IMMEDIATE');
   try {
     const updated = db.prepare(`
-      UPDATE users SET email = ?
+      UPDATE users SET email = ?, updated_at = CURRENT_TIMESTAMP
       WHERE id = ? AND role = 'admin' AND is_active = 1
     `).run(email, req.user.id);
     if (updated.changes !== 1) {
@@ -115,19 +103,22 @@ router.put('/admin/recovery-email', authenticateToken, authorizeRoles('admin'), 
   return res.json({ message: 'Admin recovery email updated.', email });
 });
 
-router.post('/admin/forgot-password', async (req, res) => {
+async function requestPasswordReset(req, res) {
   const email = normalizeEmail(req.body?.email);
   if (!email) return res.status(400).json({ error: 'Enter a valid email address.' });
 
-  const admin = db.prepare(`
+  const matchingUsers = db.prepare(`
     SELECT id FROM users
-    WHERE lower(email) = lower(?) AND lower(role) = lower(?) AND is_active = 1
-  `).get(email, 'admin');
-  if (!admin) return res.json({ message: RESET_CODE_MESSAGE });
+    WHERE lower(trim(email)) = ? AND is_active = 1
+    ORDER BY id
+    LIMIT 2
+  `).all(email);
+  if (matchingUsers.length !== 1) return res.json({ message: RESET_CODE_MESSAGE });
+  const targetUser = matchingUsers[0];
 
   const existingCode = db.prepare(`
     SELECT sent_at FROM password_reset_codes WHERE user_id = ?
-  `).get(admin.id);
+  `).get(targetUser.id);
   const lastSentAt = Date.parse(existingCode?.sent_at || '');
   if (Number.isFinite(lastSentAt) && Date.now() - lastSentAt < RESET_CODE_RESEND_DELAY_MS) {
     return res.json({ message: RESET_CODE_MESSAGE });
@@ -145,28 +136,23 @@ router.post('/admin/forgot-password', async (req, res) => {
       expires_at = excluded.expires_at,
       sent_at = excluded.sent_at,
       attempts = 0
-  `).run(admin.id, codeHash, expiresAt, sentAt);
+  `).run(targetUser.id, codeHash, expiresAt, sentAt);
 
   try {
-    await sendAdminResetCode(email, code);
+    await sendPasswordResetCode(email, code);
   } catch (error) {
     db.prepare('DELETE FROM password_reset_codes WHERE user_id = ? AND code_hash = ?')
-      .run(admin.id, codeHash);
-    logSmtpError('[admin-password-reset] Failed to send verification code:', error);
-    const response = {
-      error: 'Unable to send a verification code right now. Try again later.',
-    };
-    if (process.env.NODE_ENV === 'development') {
-      response.detail = error.message || 'Unable to send verification code';
-      response.code = error.code;
-    }
-    return res.status(error.statusCode || 503).json(response);
+      .run(targetUser.id, codeHash);
+    logSmtpError('[password-reset] Failed to send verification code:', error);
+    return res.status(error.statusCode || 503).json({
+      error: 'Unable to send a password reset email right now. Check the email service configuration or try again later.',
+    });
   }
 
   return res.json({ message: RESET_CODE_MESSAGE });
-});
+}
 
-router.post('/admin/reset-password', (req, res) => {
+function resetPasswordWithCode(req, res) {
   const email = normalizeEmail(req.body?.email);
   const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
   const newPassword = req.body?.newPassword;
@@ -177,31 +163,36 @@ router.post('/admin/reset-password', (req, res) => {
     return res.status(400).json({ error: 'New password must be at least 6 characters.' });
   }
 
-  const admin = db.prepare(`
+  const matchingUsers = db.prepare(`
     SELECT id FROM users
-    WHERE lower(email) = ? AND lower(role) = 'admin' AND is_active = 1
-  `).get(email);
-  if (!admin) return res.status(400).json({ error: INVALID_RESET_CODE_MESSAGE });
+    WHERE lower(trim(email)) = ? AND is_active = 1
+    ORDER BY id
+    LIMIT 2
+  `).all(email);
+  if (matchingUsers.length !== 1) {
+    return res.status(400).json({ error: INVALID_RESET_CODE_MESSAGE });
+  }
+  const targetUser = matchingUsers[0];
 
   db.exec('BEGIN IMMEDIATE');
   try {
     const reset = db.prepare(`
       SELECT code_hash, expires_at, attempts
       FROM password_reset_codes WHERE user_id = ?
-    `).get(admin.id);
+    `).get(targetUser.id);
     if (!reset) {
       db.exec('ROLLBACK');
       return res.status(400).json({ error: INVALID_RESET_CODE_MESSAGE });
     }
 
     if (!Number.isFinite(Date.parse(reset.expires_at)) || Date.parse(reset.expires_at) <= Date.now()) {
-      db.prepare('DELETE FROM password_reset_codes WHERE user_id = ?').run(admin.id);
+      db.prepare('DELETE FROM password_reset_codes WHERE user_id = ?').run(targetUser.id);
       db.exec('COMMIT');
       return res.status(400).json({ error: INVALID_RESET_CODE_MESSAGE });
     }
 
     if (reset.attempts >= RESET_CODE_MAX_ATTEMPTS) {
-      db.prepare('DELETE FROM password_reset_codes WHERE user_id = ?').run(admin.id);
+      db.prepare('DELETE FROM password_reset_codes WHERE user_id = ?').run(targetUser.id);
       db.exec('COMMIT');
       return res.status(429).json({ error: 'Too many verification attempts. Request a new code.' });
     }
@@ -209,10 +200,10 @@ router.post('/admin/reset-password', (req, res) => {
     if (!bcrypt.compareSync(code, reset.code_hash)) {
       const attempts = reset.attempts + 1;
       if (attempts >= RESET_CODE_MAX_ATTEMPTS) {
-        db.prepare('DELETE FROM password_reset_codes WHERE user_id = ?').run(admin.id);
+        db.prepare('DELETE FROM password_reset_codes WHERE user_id = ?').run(targetUser.id);
       } else {
         db.prepare('UPDATE password_reset_codes SET attempts = ? WHERE user_id = ?')
-          .run(attempts, admin.id);
+          .run(attempts, targetUser.id);
       }
       db.exec('COMMIT');
       return res.status(attempts >= RESET_CODE_MAX_ATTEMPTS ? 429 : 400).json({
@@ -224,24 +215,29 @@ router.post('/admin/reset-password', (req, res) => {
 
     const passwordHash = bcrypt.hashSync(newPassword, 10);
     const updated = db.prepare(`
-      UPDATE users SET password_hash = ?
-      WHERE id = ? AND lower(email) = ? AND lower(role) = 'admin' AND is_active = 1
-    `).run(passwordHash, admin.id, email);
+      UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND lower(trim(email)) = ? AND is_active = 1
+    `).run(passwordHash, targetUser.id, email);
     if (updated.changes !== 1) {
-      db.prepare('DELETE FROM password_reset_codes WHERE user_id = ?').run(admin.id);
+      db.prepare('DELETE FROM password_reset_codes WHERE user_id = ?').run(targetUser.id);
       db.exec('COMMIT');
       return res.status(400).json({ error: INVALID_RESET_CODE_MESSAGE });
     }
 
-    db.prepare('DELETE FROM password_reset_codes WHERE user_id = ?').run(admin.id);
-    logAudit(admin.id, 'ADMIN_PASSWORD_RESET_EMAIL_OTP', 'users', admin.id, 'Admin password reset using email verification code.');
+    db.prepare('DELETE FROM password_reset_codes WHERE user_id = ?').run(targetUser.id);
+    logAudit(targetUser.id, 'USER_PASSWORD_RESET_EMAIL_CODE', 'users', targetUser.id, 'User password reset using email verification code.');
     db.exec('COMMIT');
-    return res.json({ message: 'Admin password reset successfully. You can now sign in.' });
+    return res.json({ message: 'Password reset successfully. You can now sign in.' });
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
   }
-});
+}
+
+router.post('/forgot-password', requestPasswordReset);
+router.post('/reset-password', resetPasswordWithCode);
+router.post('/admin/forgot-password', requestPasswordReset);
+router.post('/admin/reset-password', resetPasswordWithCode);
 
 router.post('/login', (req, res) => {
   const { username, password } = req.body;
@@ -327,7 +323,8 @@ router.post('/change-password', authenticateToken, (req, res) => {
   }
 
   const newHash = bcrypt.hashSync(newPassword, 10);
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(newHash, req.user.id);
+  db.prepare('UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+    .run(newHash, req.user.id);
   logAudit(req.user.id, 'CHANGE_PASSWORD', 'users', req.user.id, 'User changed own password');
 
   res.json({ message: 'Password updated successfully.' });

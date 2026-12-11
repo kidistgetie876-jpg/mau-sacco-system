@@ -48,12 +48,43 @@ function initializeDatabase() {
       password_hash TEXT NOT NULL,
       full_name TEXT NOT NULL,
       email TEXT,
+      employee_id TEXT,
+      gender TEXT,
+      phone_number TEXT,
+      field_of_study TEXT,
+      qualification_level TEXT,
+      staff_type TEXT,
+      nationality TEXT,
+      joining_date TEXT,
+      monthly_salary REAL CHECK (monthly_salary IS NULL OR monthly_salary >= 0),
+      status TEXT NOT NULL DEFAULT 'Active',
       role TEXT NOT NULL CHECK (
         role IN ('admin', 'chairperson', 'loan_committee', 'accountant', 'finance', 'auditor', 'member')
       ),
       is_active INTEGER NOT NULL DEFAULT 1,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS university_staff (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id TEXT NOT NULL COLLATE NOCASE,
+      user_id INTEGER UNIQUE REFERENCES users(id) ON DELETE SET NULL,
+      full_name TEXT NOT NULL,
+      gender TEXT NOT NULL,
+      phone_number TEXT NOT NULL,
+      field_of_study TEXT NOT NULL,
+      qualification_level TEXT NOT NULL,
+      staff_type TEXT NOT NULL,
+      status TEXT NOT NULL,
+      nationality TEXT NOT NULL,
+      joining_date TEXT NOT NULL,
+      monthly_salary REAL NOT NULL CHECK (monthly_salary >= 0),
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_university_staff_employee_id
+      ON university_staff(lower(trim(employee_id)));
 
     -- 2. MAU SACCO Members
     CREATE TABLE IF NOT EXISTS members (
@@ -713,6 +744,20 @@ function initializeDatabase() {
     );
 
     -- 12. Audit Logs
+    CREATE TABLE IF NOT EXISTS member_salary_updates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL,
+      previous_salary REAL NOT NULL,
+      new_salary REAL NOT NULL,
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      reason TEXT NOT NULL,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_member_salary_updates_member
+      ON member_salary_updates(member_id, updated_at DESC);
+
     CREATE TABLE IF NOT EXISTS audit_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER,
@@ -964,6 +1009,50 @@ function initializeDatabase() {
   const userColumns = new Set(
     db.prepare('PRAGMA table_info(users)').all().map((column) => column.name)
   );
+  for (const [column, definition] of [
+    ['employee_id', 'TEXT'],
+    ['gender', 'TEXT'],
+    ['phone_number', 'TEXT'],
+    ['field_of_study', 'TEXT'],
+    ['qualification_level', 'TEXT'],
+    ['staff_type', 'TEXT'],
+    ['nationality', 'TEXT'],
+    ['joining_date', 'TEXT'],
+    ['monthly_salary', 'REAL CHECK (monthly_salary IS NULL OR monthly_salary >= 0)'],
+    ['status', "TEXT NOT NULL DEFAULT 'Active'"],
+    ['updated_at', 'DATETIME'],
+  ]) {
+    if (!userColumns.has(column)) {
+      db.exec(`ALTER TABLE users ADD COLUMN ${column} ${definition};`);
+    }
+  }
+  const universityStaffColumns = new Set(
+    db.prepare('PRAGMA table_info(university_staff)').all().map((column) => column.name)
+  );
+  if (!universityStaffColumns.has('user_id')) {
+    db.exec('ALTER TABLE university_staff ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;');
+  }
+  db.exec(`
+    UPDATE users SET status = CASE WHEN is_active = 1 THEN 'Active' ELSE 'Inactive' END;
+    UPDATE users SET updated_at = COALESCE(updated_at, created_at, CURRENT_TIMESTAMP);
+    UPDATE users SET
+      employee_id = (SELECT employee_id FROM university_staff WHERE user_id = users.id),
+      gender = (SELECT gender FROM university_staff WHERE user_id = users.id),
+      phone_number = (SELECT phone_number FROM university_staff WHERE user_id = users.id),
+      field_of_study = (SELECT field_of_study FROM university_staff WHERE user_id = users.id),
+      qualification_level = (SELECT qualification_level FROM university_staff WHERE user_id = users.id),
+      staff_type = (SELECT staff_type FROM university_staff WHERE user_id = users.id),
+      nationality = (SELECT nationality FROM university_staff WHERE user_id = users.id),
+      joining_date = (SELECT joining_date FROM university_staff WHERE user_id = users.id),
+      monthly_salary = (SELECT monthly_salary FROM university_staff WHERE user_id = users.id)
+    WHERE id IN (SELECT user_id FROM university_staff WHERE user_id IS NOT NULL);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_employee_id
+      ON users(lower(trim(employee_id)))
+      WHERE employee_id IS NOT NULL AND trim(employee_id) <> '';
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_university_staff_user_id
+      ON university_staff(user_id)
+      WHERE user_id IS NOT NULL;
+  `);
   if (!userColumns.has('email')) {
     db.exec('ALTER TABLE users ADD COLUMN email TEXT;');
   }

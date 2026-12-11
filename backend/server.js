@@ -37,6 +37,7 @@ const payrollRoutes = require('./routes/payrollRoutes');
 const reportRoutes = require('./routes/reportRoutes');
 const accountantRoutes = require('./routes/accountantRoutes');
 const storedSlipRoutes = require('./routes/storedSlipRoutes');
+const staffRoutes = require('./routes/staffRoutes');
 
 const app = express();
 
@@ -65,6 +66,7 @@ app.use(systemLockdownMiddleware);
 app.use('/api/system', systemRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
+app.use('/api/staff', staffRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/members', memberRoutes);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Camera } from 'lucide-react';
+import { Camera, Save } from 'lucide-react';
 import api from '../../api/client';
 import { getProfilePhotoUrl } from '../../utils/profilePhoto';
 import { useLanguage } from '../../i18n/useLanguage';
@@ -11,6 +11,7 @@ export default function ProfilePage({
   user,
   memberProfile,
   onProfilePhotoSaved,
+  onUsernameSaved,
   onRecoveryEmailSaved,
   onNotify,
   onNavigate,
@@ -19,6 +20,8 @@ export default function ProfilePage({
   const [selectedPhoto, setSelectedPhoto] = useState('');
   const [savingPhoto, setSavingPhoto] = useState(false);
   const [failedPhotoUrl, setFailedPhotoUrl] = useState('');
+  const [username, setUsername] = useState(user.username || '');
+  const [savingUsername, setSavingUsername] = useState(false);
   const [recoveryEmail, setRecoveryEmail] = useState(user.email || '');
   const [savingRecoveryEmail, setSavingRecoveryEmail] = useState(false);
 
@@ -41,7 +44,6 @@ export default function ProfilePage({
 
   const profileFields = [
     [t('Full name'), user.full_name],
-    [t('Username'), user.username],
     [t('Role'), t(user.role.replace(/_/g, ' '))],
     ...(memberProfile
       ? [
@@ -117,6 +119,32 @@ export default function ProfilePage({
     }
   };
 
+  const handleSaveUsername = async (event) => {
+    event.preventDefault();
+    const normalizedUsername = username.trim().toLowerCase();
+    if (!/^[a-z0-9_.-]{3,32}$/.test(normalizedUsername)) {
+      onNotify(
+        'error',
+        'Username must be 3–32 characters and contain only letters, numbers, dots, underscores, or hyphens.'
+      );
+      return;
+    }
+
+    setSavingUsername(true);
+    try {
+      const response = await api.patch(`/users/${user.id}/username`, {
+        username: normalizedUsername,
+      });
+      setUsername(response.data.username);
+      onUsernameSaved(response.data.username);
+      onNotify('success', response.data.message);
+    } catch (error) {
+      onNotify('error', error.response?.data?.error || 'Failed to update your username.');
+    } finally {
+      setSavingUsername(false);
+    }
+  };
+
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
       <div className="mb-5">
@@ -163,6 +191,40 @@ export default function ProfilePage({
           </button>
           <p className="basis-full text-xs text-slate-500">{t('JPEG, PNG, or WebP. Maximum file size: 5 MB.')}</p>
         </div>
+      </form>
+      <form
+        onSubmit={handleSaveUsername}
+        className="mb-6 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5"
+      >
+        <label htmlFor="profile-username" className="mb-2 block text-sm font-semibold text-slate-800">
+          {t('Username')}
+        </label>
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <input
+            id="profile-username"
+            type="text"
+            required
+            minLength={3}
+            maxLength={32}
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+            className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100"
+          />
+          <button
+            type="submit"
+            disabled={savingUsername || username.trim().toLowerCase() === user.username}
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Save size={15} />
+            {savingUsername ? t('Saving…') : t('Save Username')}
+          </button>
+        </div>
+        <p className="mt-2 text-xs text-slate-500">
+          Use this username the next time you sign in. It is saved in lowercase.
+        </p>
       </form>
       {user.role === 'admin' && (
         <form

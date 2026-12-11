@@ -35,10 +35,19 @@ function authenticateToken(req, res, next) {
 }
 
 function authorizeRoles(...allowedRoles) {
+  const normalizedAllowedRoles = allowedRoles.map((role) =>
+    typeof role === 'string' ? role.trim().toLowerCase() : ''
+  );
   return (req, res, next) => {
-    if (!req.user || !allowedRoles.includes(req.user.role)) {
+    const userRole = typeof req.user?.role === 'string'
+      ? req.user.role.trim().toLowerCase()
+      : '';
+    if (!userRole || !normalizedAllowedRoles.includes(userRole)) {
       return res.status(403).json({
-        error: `Forbidden. Required role: ${allowedRoles.join(' or ')}`,
+        error: `Forbidden. Required role: ${normalizedAllowedRoles
+          .filter(Boolean)
+          .map((role) => role[0].toUpperCase() + role.slice(1))
+          .join(' or ')}`,
       });
     }
     next();

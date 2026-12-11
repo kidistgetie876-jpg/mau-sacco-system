@@ -114,7 +114,7 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
       label: t('Settings'),
       icon: Settings,
       items: [
-        canSeeUsers && { tab: 'users', label: t('Users & Roles'), icon: ShieldCheck },
+        canSeeUsers && { tab: 'users', label: t('User Management'), icon: ShieldCheck },
         canSeeBackup && { tab: 'backup', label: t('Backup & Recovery'), icon: HardDriveDownload },
         canSeeAdminLogs && { tab: 'admin_logs', label: t('Activity & Security Logs'), icon: Activity },
         canSeeSystemLockdown && { tab: 'system_lockdown', label: t('System Lockdown'), icon: Settings },

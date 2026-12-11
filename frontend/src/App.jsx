@@ -194,6 +194,10 @@ export default function App() {
     setUser((currentUser) => currentUser ? { ...currentUser, email } : currentUser);
   };
 
+  const handleUsernameSaved = (username) => {
+    setUser((currentUser) => currentUser ? { ...currentUser, username } : currentUser);
+  };
+
   useEffect(() => {
     if (!localStorage.getItem('mau_token')) return undefined;
     let active = true;
@@ -228,6 +232,13 @@ export default function App() {
     try {
       const meRes = await api.get('/auth/me');
       setMemberProfile(meRes.data.memberProfile);
+      if (currentUser.role !== meRes.data.user.role) {
+        setUser((authenticatedUser) => (
+          authenticatedUser?.id === currentUser.id
+            ? { ...authenticatedUser, role: meRes.data.user.role }
+            : authenticatedUser
+        ));
+      }
       if ((currentUser.profile_photo_url || null) !== (meRes.data.user.profile_photo_url || null)) {
         const updatedUser = { ...currentUser, ...meRes.data.user };
         setUser(updatedUser);
@@ -639,6 +650,7 @@ export default function App() {
               user={user}
               memberProfile={memberProfile}
               onProfilePhotoSaved={handleProfilePhotoSaved}
+              onUsernameSaved={handleUsernameSaved}
               onRecoveryEmailSaved={handleRecoveryEmailSaved}
               onNotify={notify}
               onNavigate={setActiveTab}
@@ -663,6 +675,7 @@ export default function App() {
               usersList={usersList}
               onRefresh={() => loadData(user)}
               onNotify={notify}
+              onUsernameSaved={handleUsernameSaved}
               onRecoveryEmailSaved={handleRecoveryEmailSaved}
             />
           )}
