@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import api from '../../api/client';
 import { useSystemStatus } from '../../contexts/SystemStatusContext';
+import DataResetPanel from './DataResetPanel';
+import { ADMIN_DATA_RESET_TARGETS } from './dataResetTargets';
 
 const REASON_OPTIONS = [
   'Scheduled System Maintenance',
@@ -72,7 +74,7 @@ function StatusPill({ open }) {
   );
 }
 
-export default function SystemAccessPage({ onNotify }) {
+export default function SystemAccessPage({ onNotify, onRefresh }) {
   const { systemStatus, refreshSystemStatus, refreshAccessControls } = useSystemStatus();
   const [closureChoiceOverride, setClosureChoiceOverride] = useState(null);
   const [customReasonOverride, setCustomReasonOverride] = useState(null);
@@ -373,6 +375,8 @@ export default function SystemAccessPage({ onNotify }) {
           <Save size={16} /> {savingControls ? 'Saving…' : 'Save Access Controls'}
         </button>
       </section>
+
+      <DataResetPanel allowedTargets={ADMIN_DATA_RESET_TARGETS} onRefresh={onRefresh} />
     </div>
   );
 }

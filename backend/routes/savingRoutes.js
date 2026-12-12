@@ -1509,10 +1509,16 @@ router.post(
   }
 );
 
-const processSavingsTransaction = (req, res, approvalRequestId = null, bankSlipId = null) => {
+const processSavingsTransaction = (
+  req,
+  res,
+  approvalRequestId = null,
+  bankSlipId = null,
+  isInitialApplicationShare = false
+) => {
   const {
     member_id, account_type, tx_type, amount, share_qty, payment_method,
-    payroll_period, month_name, budget_year, reference_no, remarks,
+    payroll_period, month_name, budget_year, reference_no, remarks, confirmed_amount,
   } = req.body;
   const memberId = Number(member_id);
   if (!Number.isInteger(memberId) || memberId <= 0) {
@@ -1523,6 +1529,12 @@ const processSavingsTransaction = (req, res, approvalRequestId = null, bankSlipI
   }
   if (!['deposit', 'withdrawal'].includes(tx_type)) {
     return res.status(400).json({ error: 'Transaction type must be deposit or withdrawal.' });
+  }
+  if (
+    isInitialApplicationShare &&
+    (account_type !== 'share' || tx_type !== 'deposit')
+  ) {
+    return res.status(400).json({ error: 'Initial application shares must be recorded as a share deposit.' });
   }
   if (req.user.role === 'member' && tx_type === 'deposit') {
     return res.status(403).json({
@@ -1634,6 +1646,69 @@ const processSavingsTransaction = (req, res, approvalRequestId = null, bankSlipI
       db.exec('ROLLBACK');
       return res.status(400).json({ error: 'Member is not active.' });
     }
+    if (isInitialApplicationShare) {
+      const requestedShareCount = Number(member.requested_share_count);
+      if (
+        !Number.isSafeInteger(requestedShareCount) ||
+        requestedShareCount <= 0 ||
+        Number(share_qty) !== requestedShareCount
+      ) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({
+          error: 'The application share count is invalid or changed. Refresh the member list before recording payment.',
+        });
+      }
+      const existingShareTransaction = db.prepare(`
+        SELECT id FROM passbook_transactions
+        WHERE member_id = ? AND account_type = 'share'
+        LIMIT 1
+      `).get(member.id);
+      const existingShareLedger = db.prepare(`
+        SELECT id FROM financial_ledger
+        WHERE member_id = ? AND entry_type = 'income' AND category = 'share_capital'
+        LIMIT 1
+      `).get(member.id);
+      const pendingShareRequest = db.prepare(`
+        SELECT id FROM member_transaction_requests
+        WHERE member_id = ? AND account_type = 'share'
+          AND tx_type = 'deposit' AND status = 'pending'
+        LIMIT 1
+      `).get(member.id);
+      const pendingShareSlip = db.prepare(`
+        SELECT id FROM bank_slips
+        WHERE member_id = ? AND account_type = 'share'
+          AND transaction_type = 'deposit'
+          AND status IN ('submitted', 'submitted_for_verification', 'verified')
+        LIMIT 1
+      `).get(member.id);
+      const reusedBankReference = db.prepare(`
+        SELECT id FROM financial_ledger
+        WHERE lower(trim(bank_reference)) = lower(?)
+        UNION ALL
+        SELECT id FROM passbook_transactions
+        WHERE lower(trim(reference_no)) = lower(?)
+        UNION ALL
+        SELECT id FROM bank_slips
+        WHERE lower(trim(bank_reference)) = lower(?)
+        LIMIT 1
+      `).get(bankReference, bankReference, bankReference);
+      if (
+        Number(member.share_count) > 0 ||
+        Number(member.share_balance) > 0 ||
+        existingShareTransaction ||
+        existingShareLedger ||
+        pendingShareRequest ||
+        pendingShareSlip ||
+        reusedBankReference
+      ) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({
+          error: reusedBankReference
+            ? 'This bank/CBE reference has already been used. Verify the original entry before retrying.'
+            : 'Share capital is already recorded or a share purchase is awaiting verification for this member.',
+        });
+      }
+    }
     if (
       tx_type === 'withdrawal' &&
       ['regular_saving', 'non_regular_saving'].includes(account_type)
@@ -1684,7 +1759,11 @@ const processSavingsTransaction = (req, res, approvalRequestId = null, bankSlipI
       : approvalRequest
         ? Number(approvalRequest.unit_share_price)
         : getSetting('share_unit_price');
-    const qty = account_type === 'share' ? Number(share_qty) : 0;
+    const qty = account_type === 'share'
+      ? isInitialApplicationShare
+        ? Number(member.requested_share_count)
+        : Number(share_qty)
+      : 0;
     if (account_type === 'share' && (!Number.isSafeInteger(qty) || qty <= 0)) {
       db.exec('ROLLBACK');
       return res.status(400).json({ error: 'Share quantity must be a positive whole number.' });
@@ -1698,6 +1777,20 @@ const processSavingsTransaction = (req, res, approvalRequestId = null, bankSlipI
     if (txAmount <= 0) {
       db.exec('ROLLBACK');
       return res.status(400).json({ error: 'Amount must be at least 0.01 ETB.' });
+    }
+    if (
+      isInitialApplicationShare &&
+      (
+        confirmed_amount == null ||
+        String(confirmed_amount).trim() === '' ||
+        !Number.isFinite(Number(confirmed_amount)) ||
+        Number(Number(confirmed_amount).toFixed(2)) !== txAmount
+      )
+    ) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({
+        error: 'The verified payment amount no longer matches the current share price. Refresh and verify the bank amount again.',
+      });
     }
     if (
       verifiedBankSlip &&
@@ -1991,13 +2084,17 @@ const processSavingsTransaction = (req, res, approvalRequestId = null, bankSlipI
     }
 
     if (account_type === 'share' && tx_type === 'deposit') {
+      const shareCapitalDescription = isInitialApplicationShare
+        ? `Initial share purchase verified from membership application (${qty} share${qty === 1 ? '' : 's'}) for ${member.member_code} (${member.full_name})`
+        : `Share capital purchase (${qty} share${qty === 1 ? '' : 's'}) for ${member.member_code} (${member.full_name})`;
       db.prepare(`
         INSERT INTO financial_ledger (
-          entry_type, category, amount, description, bank_reference, recorded_by, member_id
-        ) VALUES ('income', 'share_capital', ?, ?, ?, ?, ?)
+          entry_type, category, amount, description, bank_reference, recorded_by, member_id,
+          affects_treasury
+        ) VALUES ('income', 'share_capital', ?, ?, ?, ?, ?, 1)
       `).run(
         txAmount,
-        `Share capital purchase (${qty} share${qty === 1 ? '' : 's'}) for ${member.member_code} (${member.full_name})`,
+        shareCapitalDescription,
         bankReference || null,
         req.user.id,
         member.id
@@ -2048,6 +2145,57 @@ const processSavingsTransaction = (req, res, approvalRequestId = null, bankSlipI
     res.status(500).json({ error: err.message });
   }
 };
+
+router.post(
+  '/members/:memberId/initial-shares',
+  authenticateToken,
+  authorizeRoles('finance', 'accountant', 'chairperson'),
+  (req, res) => {
+    const memberId = Number(req.params.memberId);
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const shareQty = Number(body.share_qty);
+    const confirmedAmount = Number(body.confirmed_amount);
+    const referenceNo = typeof body.reference_no === 'string' ? body.reference_no.trim() : '';
+    const note = typeof body.remarks === 'string' ? body.remarks.trim() : '';
+
+    if (!Number.isSafeInteger(memberId) || memberId <= 0) {
+      return res.status(400).json({ error: 'A valid member ID is required.' });
+    }
+    if (!Number.isSafeInteger(shareQty) || shareQty <= 0) {
+      return res.status(400).json({ error: 'A valid application share count is required.' });
+    }
+    if (!Number.isFinite(confirmedAmount) || confirmedAmount <= 0) {
+      return res.status(400).json({ error: 'Confirm the verified initial share payment amount.' });
+    }
+    if (!referenceNo || referenceNo.length > 200) {
+      return res.status(400).json({ error: 'A bank/CBE reference of 1-200 characters is required.' });
+    }
+    if (body.confirmed !== true) {
+      return res.status(400).json({ error: 'Confirm that the payment was reconciled against the bank record.' });
+    }
+    if (note.length > 500) {
+      return res.status(400).json({ error: 'Remarks must be 500 characters or fewer.' });
+    }
+
+    return processSavingsTransaction({
+      user: req.user,
+      body: {
+        member_id: memberId,
+        account_type: 'share',
+        tx_type: 'deposit',
+        share_qty: shareQty,
+        payment_method: 'bank_transfer',
+        reference_no: referenceNo,
+        remarks: [
+          'Initial share purchase verified from membership application',
+          note,
+        ].filter(Boolean).join(' — '),
+        confirmed_amount: confirmedAmount,
+        confirmed: true,
+      },
+    }, res, null, null, true);
+  }
+);
 
 router.post(
   '/bank-slips/:slipId/post',

@@ -57,6 +57,8 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
   const canSeeReports = canShow('reports', ['chairperson', 'accountant', 'auditor'].includes(user.role));
   const canSeeStoredSlips = canShow('stored_slips', ['member', 'finance', 'accountant', 'chairperson'].includes(user.role));
   const canSeeShareCommitments = canShow('share_commitments', ['member', 'chairperson', 'finance'].includes(user.role));
+  const canSeeOpeningCapital = canShow('opening_capital', isFinance);
+  const canSeeFinanceMemberSalaries = canShow('finance_member_salaries', isFinance);
 
   const groups = useMemo(() => [
     {
@@ -85,7 +87,7 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
       icon: ClipboardCheck,
       items: [
         canSeeShareCommitments && { tab: 'share_commitments', label: t('Share Commitment Changes'), icon: FileClock },
-        canReviewWithdrawals && { tab: 'withdrawal_requests', label: t('Withdrawal Requests'), icon: ClipboardCheck },
+        canReviewWithdrawals && { tab: 'withdrawal_requests', label: t('Membership & Withdrawal Requests'), icon: ClipboardCheck },
         canDisburseWithdrawals && { tab: 'withdrawal_disbursements', label: t('Withdrawal Disbursement'), icon: Banknote },
       ].filter(Boolean),
     },
@@ -107,6 +109,15 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
         canVerifyBankSlips && { tab: 'accountant_bank_slips', label: t('Bank Slip / Payroll Verification'), icon: ClipboardCheck },
         canSeeOfficialVouchers && { tab: 'accountant_vouchers', label: t('Official Vouchers'), icon: FileCheck2 },
         canSeeReports && { tab: 'reports', label: t('Cooperative Reports'), icon: BarChart3 },
+      ].filter(Boolean),
+    },
+    {
+      id: 'finance-operations',
+      label: t('Finance Operations'),
+      icon: Landmark,
+      items: [
+        canSeeOpeningCapital && { tab: 'opening_capital', label: t('Opening / Seed Capital'), icon: Landmark },
+        canSeeFinanceMemberSalaries && { tab: 'finance_member_salaries', label: t('Member Salaries & Deductions'), icon: Users },
       ].filter(Boolean),
     },
     {
@@ -135,6 +146,8 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
     canSeeLoans,
     canSeeMembers,
     canSeeOfficialVouchers,
+    canSeeOpeningCapital,
+    canSeeFinanceMemberSalaries,
     canSeePassbook,
     canSeePayroll,
     canSeePolicySettings,

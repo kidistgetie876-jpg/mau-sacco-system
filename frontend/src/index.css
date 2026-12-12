@@ -5,6 +5,11 @@
   margin: 12mm;
 }
 
+@page passbook {
+  size: A4 landscape;
+  margin: 8mm;
+}
+
 @media print {
   body.printing-receipt * {
     visibility: hidden !important;
@@ -37,6 +42,113 @@
 
   body.printing-receipt .receipt-print-root button {
     display: none !important;
+  }
+
+  body.printing-passbook * {
+    visibility: hidden !important;
+  }
+
+  body.printing-passbook .passbook-booklet,
+  body.printing-passbook .passbook-booklet * {
+    visibility: visible !important;
+  }
+
+  body.printing-passbook .app-shell {
+    display: block !important;
+    min-height: 0 !important;
+    background: #fff !important;
+  }
+
+  body.printing-passbook .app-shell > aside,
+  body.printing-passbook .app-shell > div > header {
+    display: none !important;
+  }
+
+  body.printing-passbook .app-shell > div {
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+  }
+
+  body.printing-passbook .app-content {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  body.printing-passbook .app-content > :not(.passbook-page) {
+    display: none !important;
+  }
+
+  body.printing-passbook .passbook-page {
+    display: block !important;
+    margin: 0 !important;
+  }
+
+  body.printing-passbook .passbook-page > header,
+  body.printing-passbook .passbook-account-tabs {
+    display: none !important;
+  }
+
+  body.printing-passbook .passbook-booklet {
+    page: passbook;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    border: 0.5pt solid #9aa8b4 !important;
+    border-left: 2pt solid #244665 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    color: #17212b !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  body.printing-passbook .passbook-particulars,
+  body.printing-passbook .passbook-ledger,
+  body.printing-passbook .passbook-ledger .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  body.printing-passbook .passbook-ledger-table {
+    width: 100% !important;
+    min-width: 0 !important;
+    table-layout: fixed;
+  }
+
+  body.printing-passbook .passbook-ledger-head {
+    display: table-header-group;
+  }
+
+  body.printing-passbook .passbook-ledger-table th,
+  body.printing-passbook .passbook-ledger-table td {
+    padding: 3pt 4pt !important;
+    font-size: 7pt !important;
+    line-height: 1.2 !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+  }
+
+  body.printing-passbook .passbook-ledger-table-all th,
+  body.printing-passbook .passbook-ledger-table-all td {
+    padding: 2pt !important;
+    font-size: 6pt !important;
+  }
+
+  body.printing-passbook .passbook-ledger-row {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  body.printing-passbook .passbook-balance-cell,
+  body.printing-passbook .passbook-particular {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
 

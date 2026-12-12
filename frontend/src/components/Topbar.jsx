@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import api from '../api/client';
+import PasswordInput from './PasswordInput';
 import { getProfilePhotoUrl } from '../utils/profilePhoto';
 import { useLanguage } from '../i18n/useLanguage';
 import { useSystemStatus } from '../contexts/SystemStatusContext';
@@ -96,9 +97,12 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
 
       let operationalNotifications = [];
       if (['accountant', 'chairperson'].includes(user.role)) {
-        const [transactionsResponse, payrollResponse] = await Promise.all([
+        const [transactionsResponse, payrollResponse, membershipQueueResponse] = await Promise.all([
           api.get('/savings/pending-transactions'),
           api.get('/payroll/pending-approval-batches'),
+          user.role === 'chairperson'
+            ? api.get('/members/chairperson-queue/count')
+            : Promise.resolve({ data: { count: 0 } }),
         ]);
         const memberRequests = Array.isArray(transactionsResponse.data)
           ? transactionsResponse.data.filter(Boolean)
@@ -106,7 +110,15 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
         const payrollBatches = Array.isArray(payrollResponse.data)
           ? payrollResponse.data.filter(Boolean)
           : [];
+        const pendingMembershipCount = Number(membershipQueueResponse.data?.count) || 0;
         operationalNotifications = [
+          ...(pendingMembershipCount > 0 ? [{
+            id: 'membership-queue',
+            pendingCount: pendingMembershipCount,
+            title: `${pendingMembershipCount} membership request${pendingMembershipCount === 1 ? '' : 's'} awaiting review`,
+            detail: 'Open Requests & Approvals to review staff applications.',
+            targetTab: 'withdrawal_requests',
+          }] : []),
           ...memberRequests.map((request) => ({
             id: `transaction-${request.id}`,
             title: `${request.member_name || 'Member'} · ${request.account_type?.replace(/_/g, ' ') || 'Savings'} ${request.tx_type || 'request'}`,
@@ -140,7 +152,9 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
       }
 
       setNotificationsError('');
-      setNotifications([...roleNotifications, ...operationalNotifications]);
+      setNotifications(user.role === 'chairperson'
+        ? [...operationalNotifications, ...roleNotifications]
+        : [...roleNotifications, ...operationalNotifications]);
     } catch (error) {
       setNotificationsError(error.response?.data?.error || 'Could not load notifications.');
     } finally {
@@ -157,6 +171,15 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
       window.clearInterval(intervalId);
     };
   }, [canLoadNotifications, loadNotifications]);
+
+  useEffect(() => {
+    const refreshMembershipNotifications = () => void loadNotifications();
+    window.addEventListener('mau:membership-requests-updated', refreshMembershipNotifications);
+    return () => window.removeEventListener(
+      'mau:membership-requests-updated',
+      refreshMembershipNotifications
+    );
+  }, [loadNotifications]);
 
   const openPasswordDialog = () => {
     setMenuOpen(false);
@@ -184,6 +207,7 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
       await api.post('/auth/change-password', {
         currentPassword: passwords.currentPassword,
         newPassword: passwords.newPassword,
+        confirmPassword: passwords.confirmPassword,
       });
       setPasswordDialogOpen(false);
       onNotify('success', 'Password updated successfully.');
@@ -195,10 +219,17 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
   };
 
   const roleLabel = user.role.replace(/_/g, ' ');
-  const profilePhotoUrl = getProfilePhotoUrl(user.profile_photo_url);
+  const profilePhotoUrl = getProfilePhotoUrl(user.profile_photo_url, user.profile_photo_version);
   const showProfilePhoto = profilePhotoUrl && failedPhotoUrl !== user.profile_photo_url;
   const canReviewApprovals = ['accountant', 'chairperson'].includes(user.role);
-  const notificationCount = notifications.length;
+  const notificationCount = notifications.reduce(
+    (count, notification) => count + (
+      notification.id === 'membership-queue'
+        ? Number(notification.pendingCount) || 0
+        : 1
+    ),
+    0
+  );
 
   return (
     <>
@@ -316,6 +347,9 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
                                 }
                                 setNotificationsOpen(false);
                                 onNavigate(notification.targetTab || 'dashboard');
+                              } else if (notification.targetTab) {
+                                setNotificationsOpen(false);
+                                onNavigate(notification.targetTab);
                               }
                             }}
                             className="w-full px-4 py-3 text-left hover:bg-sky-50"
@@ -491,37 +525,34 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
             <form onSubmit={handlePasswordChange} className="space-y-4">
               <label className="block text-sm font-medium text-slate-700">
                 {t('Current Password')}
-                <input
-                  type="password"
+                <PasswordInput
                   autoComplete="current-password"
                   required
                   value={passwords.currentPassword}
                   onChange={(event) => setPasswords((current) => ({ ...current, currentPassword: event.target.value }))}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 pr-11 text-sm"
                 />
               </label>
               <label className="block text-sm font-medium text-slate-700">
                 {t('New Password')}
-                <input
-                  type="password"
+                <PasswordInput
                   autoComplete="new-password"
                   minLength={6}
                   required
                   value={passwords.newPassword}
                   onChange={(event) => setPasswords((current) => ({ ...current, newPassword: event.target.value }))}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 pr-11 text-sm"
                 />
               </label>
               <label className="block text-sm font-medium text-slate-700">
                 {t('Confirm New Password')}
-                <input
-                  type="password"
+                <PasswordInput
                   autoComplete="new-password"
                   minLength={6}
                   required
                   value={passwords.confirmPassword}
                   onChange={(event) => setPasswords((current) => ({ ...current, confirmPassword: event.target.value }))}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 pr-11 text-sm"
                 />
               </label>
               <div className="flex justify-end gap-2 pt-1">

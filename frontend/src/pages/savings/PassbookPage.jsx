@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BookOpen } from 'lucide-react';
+import { BookOpen, Printer } from 'lucide-react';
 import api from '../../api/client';
 import MemberSearchSelect from '../../components/MemberSearchSelect';
 import { useLanguage } from '../../i18n/useLanguage';
@@ -9,6 +9,41 @@ function formatTransactionDate(transaction) {
   if (!value) return '—';
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString();
+}
+
+function formatPassbookAmount(value) {
+  const amount = Number(value);
+  return Number.isFinite(amount) && amount > 0 ? amount.toLocaleString() : '—';
+}
+
+function formatPassbookBalance(value) {
+  const balance = Number(value);
+  return value == null || !Number.isFinite(balance) ? '—' : balance.toLocaleString();
+}
+
+function isDebitTransaction(transaction) {
+  return ['withdrawal', 'settlement'].includes(transaction.tx_type);
+}
+
+function isCreditTransaction(transaction) {
+  return ['deposit', 'dividend', 'payment'].includes(transaction.tx_type);
+}
+
+function VerificationDetails({ transaction, t }) {
+  const approvalStatus = transaction.approval_status;
+  const approvalLabel = ['pending', 'rejected'].includes(approvalStatus)
+    ? transaction.approval_status_label || t(approvalStatus === 'pending' ? 'Pending' : 'Rejected')
+    : '';
+
+  return (
+    <div className="space-y-1">
+      {approvalLabel && <span className="block font-semibold text-amber-800">{approvalLabel}</span>}
+      <span className="block font-semibold">{transaction.recorded_by_name || t('System')}</span>
+      {transaction.payroll_period && <span className="block">{transaction.payroll_period}</span>}
+      {transaction.reference_no && <span className="block font-mono text-xs">{transaction.reference_no}</span>}
+      {transaction.remarks && <span className="block">{transaction.remarks}</span>}
+    </div>
+  );
 }
 
 export default function PassbookPage({ user, memberProfile, membersList, onNotify }) {
@@ -176,10 +211,22 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
     : accountFilter === 'non_regular_saving'
       ? Number(member?.non_regular_saving_balance ?? 0)
       : Number(member?.share_balance ?? 0);
-  const visibleColumnCount = accountFilter === 'all' ? 9 : accountFilter === 'share' ? 8 : 7;
+  const visibleColumnCount = accountFilter === 'all' ? 11 : accountFilter === 'share' ? 7 : 6;
+  const tableMinWidth = accountFilter === 'all'
+    ? 'min-w-[1500px]'
+    : accountFilter === 'share'
+      ? 'min-w-[1150px]'
+      : 'min-w-[900px]';
+
+  const handlePrintPassbook = () => {
+    const cleanup = () => document.body.classList.remove('printing-passbook');
+    document.body.classList.add('printing-passbook');
+    window.addEventListener('afterprint', cleanup, { once: true });
+    window.print();
+  };
 
   return (
-    <section className="space-y-5">
+    <section className="passbook-page space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900">
@@ -190,19 +237,31 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
             {t('Review your savings, share balances, and complete transaction history.')}
           </p>
         </div>
-        {!isMember && (
-          <MemberSearchSelect
-            members={membersList}
-            value={activeMemberId}
-            label={t('Select Member')}
-            className="w-full sm:w-80"
-            onChange={(memberId) => {
-              setSelectedMemberId(memberId);
-              setPassbook(null);
-              setLoadErrorMemberId('');
-            }}
-          />
-        )}
+        <div className="flex flex-wrap items-end gap-3">
+          {!isMember && (
+            <MemberSearchSelect
+              members={membersList}
+              value={activeMemberId}
+              label={t('Select Member')}
+              className="w-full sm:w-80"
+              onChange={(memberId) => {
+                setSelectedMemberId(memberId);
+                setPassbook(null);
+                setLoadErrorMemberId('');
+              }}
+            />
+          )}
+          {member && (
+            <button
+              type="button"
+              onClick={handlePrintPassbook}
+              className="inline-flex items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800"
+            >
+              <Printer size={16} aria-hidden="true" />
+              {t('Print Passbook / Save as PDF')}
+            </button>
+          )}
+        </div>
       </header>
 
       {member && (
@@ -355,30 +414,44 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
                 </h3>
                 <p className="mt-1 text-xs">
                   {accountFilter === 'all'
-                    ? t('Deposits, withdrawals, interest, and share purchases.')
+                    ? t('Credits, debits, interest, share transactions, and account balances.')
                     : t('Transactions for the selected account only.')}
                 </p>
               </div>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1050px] text-left text-sm">
+              <table className={`passbook-ledger-table w-full ${tableMinWidth} text-left text-sm ${accountFilter === 'all' ? 'passbook-ledger-table-all' : ''}`}>
                 <thead className="passbook-ledger-head">
                   <tr>
                     <th className="px-3 py-3">{t('Date (ቀን)')}</th>
-                    <th className="px-3 py-3">{t('Account')}</th>
-                    <th className="px-3 py-3">{t('Type (Deposit / Payroll / Withdrawal)')}</th>
-                    {(accountFilter === 'all' || accountFilter === 'share') && (
-                      <th className="px-3 py-3">{t('Shares')}</th>
+                    {accountFilter === 'all' && <th className="px-3 py-3">{t('Account')}</th>}
+                    {accountFilter !== 'share' && (
+                      <>
+                        <th className="px-3 py-3">{t('Deposit / Credit (ገቢ)')}</th>
+                        <th className="px-3 py-3">{t('Withdrawal / Debit (ወጪ)')}</th>
+                        <th className="px-3 py-3">{t('Interest (ወለድ)')}</th>
+                      </>
                     )}
-                    <th className="px-3 py-3">
-                      {accountFilter === 'share' ? t('Share total (ETB)') : t('Amount (ETB)')}
-                    </th>
-                    <th className="px-3 py-3">{t('Balance (ቀሪ)')}</th>
+                    {accountFilter === 'share' && (
+                      <>
+                        <th className="px-3 py-3">{t('Unit Share Price (የአንድ ዕጣ ዋጋ)')}</th>
+                        <th className="px-3 py-3">{t('Number of Shares (የዕጣ ብዛት)')}</th>
+                        <th className="px-3 py-3">{t('Share Deposit (ገቢ)')}</th>
+                        <th className="px-3 py-3">{t('Share Withdrawal (ወጪ)')}</th>
+                      </>
+                    )}
                     {accountFilter === 'all' && (
-                      <th className="px-3 py-3">{t('Total (አጠቃላይ)')}</th>
+                      <>
+                        <th className="px-3 py-3">{t('Shares (quantity × unit price)')}</th>
+                        <th className="px-3 py-3">{t('Share Deposit (ገቢ)')}</th>
+                        <th className="px-3 py-3">{t('Share Withdrawal (ወጪ)')}</th>
+                      </>
                     )}
-                    <th className="px-3 py-3">{t('Payroll Period / Reference / Remarks')}</th>
-                    <th className="px-3 py-3">{t('Recorded By')}</th>
+                    <th className="px-3 py-3">{accountFilter === 'share' ? t('Share Balance (ቀሪ)') : t('Balance (ቀሪ)')}</th>
+                    {accountFilter === 'all' && <th className="px-3 py-3">{t('Total Balance (አጠቃላይ)')}</th>}
+                    <th className="px-3 py-3">
+                      {t('Verified By / Receiver (የተቀባይ ማረጋገጫ) / Reference / Remarks')}
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="passbook-ledger-body divide-y divide-slate-200">
@@ -413,72 +486,88 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
                   <td className="px-3 py-3 text-slate-600">
                     {formatTransactionDate(transaction)}
                   </td>
-                  <td className="px-3 py-3 capitalize">{transaction.account_type.replace('_', ' ')}</td>
-                  <td className="px-3 py-3">
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-                        transaction.approval_status === 'pending'
-                          ? 'bg-amber-100 text-amber-800'
-                          : transaction.approval_status === 'rejected'
-                            ? 'bg-slate-200 text-slate-700'
-                            : transaction.tx_type === 'withdrawal'
-                              ? 'bg-red-100 text-red-700'
-                              : transaction.account_type === 'share'
-                                ? 'bg-indigo-100 text-indigo-800'
-                              : transaction.tx_type === 'interest'
-                                ? 'bg-sky-100 text-sky-800'
-                                : 'bg-sky-100 text-sky-800'
-                      }`}
-                    >
-                      {transaction.approval_status === 'pending'
-                        ? transaction.approval_status_label || t('Pending Accountant / Bank Verification')
-                        : transaction.approval_status === 'rejected'
-                          ? t('Rejected')
-                          : transaction.account_type === 'share' && transaction.approval_status === 'approved'
-                            ? `${transaction.tx_type === 'deposit' ? t('Share Purchase') : t(transaction.tx_type)} · ${t('Approved')}`
-                          : transaction.tx_type === 'deposit' && transaction.payment_method === 'payroll_deduction'
-                            ? t('Payroll Deposit')
-                            : t(transaction.tx_type.charAt(0).toUpperCase() + transaction.tx_type.slice(1))}
-                    </span>
-                  </td>
-                  {(accountFilter === 'all' || accountFilter === 'share') && (
-                    <td className="px-3 py-3">
-                    {transaction.account_type === 'share' && Number(transaction.share_qty) > 0
-                      ? (
-                        <>
-                          <span className="block font-semibold">
-                            {Number(transaction.share_qty)} {Number(transaction.share_qty) === 1 ? t('share') : t('shares')}
-                          </span>
-                          <span className="block text-xs text-slate-500">
-                            {Number(transaction.unit_share_price).toLocaleString()} ETB each
-                          </span>
-                        </>
-                      )
-                      : '-'}
-                    </td>
+                  {accountFilter === 'all' && (
+                    <td className="px-3 py-3 capitalize">{transaction.account_type.replace('_', ' ')}</td>
                   )}
-                  <td className={`px-3 py-3 font-semibold ${transaction.tx_type === 'withdrawal' ? 'text-red-700' : ''}`}>
-                    {transaction.tx_type === 'withdrawal' ? '-' : ''}
-                    {Number(transaction.account_type === 'share'
-                      ? transaction.share_total_amount
-                      : transaction.amount).toLocaleString()}
-                  </td>
-                  <td className="px-3 py-3 font-bold text-blue-900">
-                    {transaction.balance_after == null
-                      ? '—'
-                      : Number(transaction.balance_after).toLocaleString()}
+                  {accountFilter !== 'share' && (
+                    <>
+                      <td className="px-3 py-3 font-semibold tabular-nums">
+                        {transaction.account_type !== 'share' && isCreditTransaction(transaction)
+                          ? formatPassbookAmount(transaction.amount)
+                          : '—'}
+                      </td>
+                      <td className="px-3 py-3 font-semibold tabular-nums">
+                        {transaction.account_type !== 'share' && isDebitTransaction(transaction)
+                          ? formatPassbookAmount(transaction.amount)
+                          : '—'}
+                      </td>
+                      <td className="px-3 py-3 font-semibold tabular-nums">
+                        {transaction.tx_type === 'interest'
+                          ? formatPassbookAmount(transaction.amount)
+                          : '—'}
+                      </td>
+                    </>
+                  )}
+                  {accountFilter === 'share' && (
+                    <>
+                      <td className="px-3 py-3 text-right tabular-nums">
+                        {formatPassbookAmount(transaction.unit_share_price)}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums">
+                        {formatPassbookAmount(transaction.share_qty)}
+                      </td>
+                      <td className="px-3 py-3 text-right font-semibold tabular-nums">
+                        {isCreditTransaction(transaction) || transaction.tx_type === 'interest'
+                          ? formatPassbookAmount(transaction.share_total_amount)
+                          : '—'}
+                      </td>
+                      <td className="px-3 py-3 text-right font-semibold tabular-nums">
+                        {isDebitTransaction(transaction)
+                          ? formatPassbookAmount(transaction.share_total_amount)
+                          : '—'}
+                      </td>
+                    </>
+                  )}
+                  {accountFilter === 'all' && (
+                    <>
+                      <td className="px-3 py-3">
+                        {transaction.account_type === 'share' && Number(transaction.share_qty) > 0
+                          ? (
+                            <>
+                              <span className="block font-semibold tabular-nums">
+                                {Number(transaction.share_qty).toLocaleString()}{' '}
+                                {Number(transaction.share_qty) === 1 ? t('share') : t('shares')}
+                              </span>
+                              <span className="block text-xs text-slate-500 tabular-nums">
+                                {formatPassbookAmount(transaction.unit_share_price)} ETB each
+                              </span>
+                            </>
+                          )
+                          : '—'}
+                      </td>
+                      <td className="px-3 py-3 font-semibold tabular-nums">
+                        {transaction.account_type === 'share' && isCreditTransaction(transaction)
+                          ? formatPassbookAmount(transaction.share_total_amount)
+                          : '—'}
+                      </td>
+                      <td className="px-3 py-3 font-semibold tabular-nums">
+                        {transaction.account_type === 'share' && isDebitTransaction(transaction)
+                          ? formatPassbookAmount(transaction.share_total_amount)
+                          : '—'}
+                      </td>
+                    </>
+                  )}
+                  <td className="px-3 py-3 text-right font-bold text-blue-900 tabular-nums">
+                    {formatPassbookBalance(transaction.balance_after)}
                   </td>
                   {accountFilter === 'all' && (
-                    <td className="px-3 py-3 font-bold text-sky-900">
-                      {transaction.total_balance_after.toLocaleString()}
+                    <td className="px-3 py-3 text-right font-bold text-sky-900 tabular-nums">
+                      {Number(transaction.total_balance_after).toLocaleString()}
                     </td>
                   )}
                   <td className="px-3 py-3 text-slate-600">
-                    {transaction.payroll_period ? `[${transaction.payroll_period}] ` : ''}
-                    {transaction.reference_no ? `${transaction.reference_no} · ` : ''}
-                    {transaction.remarks || '-'}
+                    <VerificationDetails transaction={transaction} t={t} />
                   </td>
-                  <td className="px-3 py-3 text-slate-500">{transaction.recorded_by_name || 'System'}</td>
                 </tr>
               ))}
             </tbody>

@@ -38,6 +38,7 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
   const { t } = useLanguage();
   const [slips, setSlips] = useState([]);
   const [payrollBatches, setPayrollBatches] = useState([]);
+  const [payrollItems, setPayrollItems] = useState([]);
   const [selectedSlip, setSelectedSlip] = useState(null);
   const [selectedPayrollBatch, setSelectedPayrollBatch] = useState(null);
   const [form, setForm] = useState({
@@ -54,10 +55,13 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [payrollSubmitting, setPayrollSubmitting] = useState(false);
+  const [payrollItemsLoading, setPayrollItemsLoading] = useState(false);
+  const [payrollItemsError, setPayrollItemsError] = useState('');
   const [loadError, setLoadError] = useState('');
   const [documentPreview, setDocumentPreview] = useState(null);
   const [systemSlipPreview, setSystemSlipPreview] = useState(null);
   const requestInFlight = useRef(false);
+  const payrollDetailsRequest = useRef(0);
 
   useEffect(() => () => {
     if (documentPreview?.url) URL.revokeObjectURL(documentPreview.url);
@@ -110,14 +114,38 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
     setForm({ verified_amount: '', bank_reference: '', rejection_note: '' });
   };
 
-  const selectPayrollBatch = (batch) => {
+  const selectPayrollBatch = async (batch) => {
+    const requestId = ++payrollDetailsRequest.current;
     setSelectedSlip(null);
     setSelectedPayrollBatch(batch);
+    setPayrollItems([]);
+    setPayrollItemsError('');
+    setPayrollItemsLoading(true);
     setPayrollForm({ verified_amount: '', bank_reference: '', rejection_reason: '' });
+    try {
+      const response = await api.get('/payroll', {
+        params: { period: batch.payroll_period, batch_id: batch.batch_id },
+      });
+      if (requestId === payrollDetailsRequest.current) {
+        setPayrollItems(Array.isArray(response.data) ? response.data : []);
+      }
+    } catch (error) {
+      if (requestId === payrollDetailsRequest.current) {
+        const message = error.response?.data?.error || 'Could not load this payroll deduction breakdown.';
+        setPayrollItemsError(message);
+        onNotify('error', message);
+      }
+    } finally {
+      if (requestId === payrollDetailsRequest.current) setPayrollItemsLoading(false);
+    }
   };
 
   const closePayrollSelection = () => {
+    payrollDetailsRequest.current += 1;
     setSelectedPayrollBatch(null);
+    setPayrollItems([]);
+    setPayrollItemsError('');
+    setPayrollItemsLoading(false);
     setPayrollForm({ verified_amount: '', bank_reference: '', rejection_reason: '' });
   };
 
@@ -185,6 +213,10 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
   const handlePayrollReview = async (event, decision) => {
     event?.preventDefault();
     if (!selectedPayrollBatch || payrollSubmitting) return;
+    if (decision === 'approve' && (payrollItemsLoading || payrollItemsError || payrollItems.length === 0)) {
+      onNotify('error', 'Load the member salary and deduction breakdown before approving this payroll batch.');
+      return;
+    }
 
     const verifiedAmount = Number(payrollForm.verified_amount);
     if (decision === 'approve') {
@@ -385,9 +417,9 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
             <div>
               <h2 className="text-lg font-bold text-slate-900">{t('Inspect and verify monthly payroll deposit')}</h2>
               <p className="mt-1 text-sm text-slate-600">
-                {selectedPayrollBatch.receipt_status === 'submitted_awaiting_receipt'
+                {selectedPayrollBatch.finance_posted_at
                   ? t("Compare Finance's deposit proof with the bank statement. Member savings and treasury were posted on Finance submission; verification will not post them again.")
-                  : t('This is a legacy payroll submission. Verify the bank statement before approving; approval will post the payroll deductions.')}
+                  : t('Compare Finance’s submitted deduction breakdown and deposit proof with the bank statement. Approval confirms the deposit in Treasury and posts the payroll deductions to member Passbooks once; rejection leaves balances unchanged.')}
               </p>
             </div>
             <button type="button" onClick={closePayrollSelection} className="text-sm font-semibold text-slate-600 hover:text-slate-900">
@@ -396,6 +428,8 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
           </div>
           <dl className="mt-4 grid gap-3 rounded-lg bg-slate-50 p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
             <div><dt className="text-slate-500">Payroll period</dt><dd className="font-semibold text-slate-900">{selectedPayrollBatch.payroll_period}</dd></div>
+            <div><dt className="text-slate-500">Salary deduction type</dt><dd className="font-semibold capitalize text-slate-900">{selectedPayrollBatch.deduction_type || 'Legacy payroll'}</dd></div>
+            <div><dt className="text-slate-500">Effective deduction date</dt><dd className="font-semibold text-slate-900">{selectedPayrollBatch.effective_date || '—'}</dd></div>
             <div><dt className="text-slate-500">Members</dt><dd className="font-semibold text-slate-900">{selectedPayrollBatch.member_count}</dd></div>
             <div><dt className="text-slate-500">Expected batch total</dt><dd className="font-semibold text-blue-900">{formatEtb(selectedPayrollBatch.total_amount)}</dd></div>
             <div><dt className="text-slate-500">Authorized by</dt><dd className="font-semibold text-slate-900">{selectedPayrollBatch.requested_by_name || '—'}</dd></div>
@@ -408,6 +442,72 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
               <PayrollDepositProof batch={selectedPayrollBatch} settings={settings} />
             </div>
           )}
+          <div className="mt-5">
+            <h3 className="mb-2 font-semibold text-slate-900">Member salary and deduction breakdown</h3>
+            {payrollItemsError && (
+              <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+                {payrollItemsError}
+              </p>
+            )}
+            <div className="overflow-x-auto rounded-lg border border-slate-200">
+              <table className="w-full min-w-[1100px] text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-600">
+                  <tr>
+                    <th className="px-3 py-3">Member ID &amp; Full Name</th>
+                    <th className="px-3 py-3 text-right">Monthly Salary (ETB)</th>
+                    <th className="px-3 py-3 text-right">Share Deduction (ETB)</th>
+                    <th className="px-3 py-3 text-right">Regular Saving Deduction (ETB)</th>
+                    <th className="px-3 py-3 text-right">Loan Repayment (ETB)</th>
+                    <th className="px-3 py-3 text-right">Total Deduction (ETB)</th>
+                    <th className="px-3 py-3 text-right">Net Salary After Deduction (ETB)</th>
+                    <th className="px-3 py-3">Status / Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {payrollItemsLoading ? (
+                    <tr><td colSpan="8" className="px-3 py-6 text-center text-slate-500">Loading member deductions…</td></tr>
+                  ) : payrollItems.length === 0 ? (
+                    <tr><td colSpan="8" className="px-3 py-6 text-center text-slate-500">No member deduction details are available for this batch.</td></tr>
+                  ) : payrollItems.map((item) => {
+                    const parsedSalary = Number(item.monthly_salary);
+                    const salary = item.monthly_salary !== null
+                      && item.monthly_salary !== undefined
+                      && item.monthly_salary !== ''
+                      && Number.isFinite(parsedSalary)
+                      ? parsedSalary
+                      : null;
+                    const total = Number(item.total_amount || 0);
+                    return (
+                      <tr key={item.member_id}>
+                        <td className="px-3 py-3">
+                          <span className="block font-semibold text-slate-900">{item.member_code || item.ledger_no || '—'}</span>
+                          <span className="block text-xs text-slate-600">{item.full_name || '—'}</span>
+                        </td>
+                        <td className="px-3 py-3 text-right tabular-nums">{salary === null ? '—' : formatEtb(salary)}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{formatEtb(item.share_amount)}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{formatEtb(item.saving_amount)}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{formatEtb(item.loan_repayment_amount)}</td>
+                        <td className="px-3 py-3 text-right font-semibold tabular-nums">{formatEtb(total)}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{salary === null ? '—' : formatEtb(salary - total)}</td>
+                        <td className="px-3 py-3">
+                          <span className={`inline-flex rounded-full px-2 py-1 text-xs font-semibold ${
+                            selectedPayrollBatch.finance_posted_at
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}>
+                            {selectedPayrollBatch.finance_posted_at
+                              ? 'Already posted; deposit verification pending'
+                              : 'Awaiting deposit approval and Passbook posting'}
+                          </span>
+                          <span className="mt-1 block text-xs text-slate-500">Batch actions apply to all listed members.</span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
           <form onSubmit={(event) => handlePayrollReview(event, 'approve')} className="mt-5 grid gap-4 md:grid-cols-2">
             <label className="text-sm font-medium text-slate-700">
               Bank statement amount confirmed by Accountant (ETB)
@@ -437,19 +537,19 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
             <div className="flex flex-wrap gap-2 md:col-span-2">
               <button
                 type="submit"
-                disabled={payrollSubmitting}
+                disabled={payrollSubmitting || payrollItemsLoading || Boolean(payrollItemsError) || payrollItems.length === 0}
                 className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
               >
                 <CheckCircle2 size={16} />
                 {payrollSubmitting
                   ? 'Processing…'
-                  : selectedPayrollBatch.receipt_status === 'submitted_awaiting_receipt'
+                  : selectedPayrollBatch.finance_posted_at
                     ? t('Confirm Deposit & Issue Official Receipt')
-                    : t('Verify and Post Legacy Payroll')}
+                    : t('Approve Deposit & Post Payroll to Passbooks')}
               </button>
             </div>
           </form>
-          {selectedPayrollBatch.receipt_status !== 'submitted_awaiting_receipt' && (
+          {!selectedPayrollBatch.finance_posted_at && (
           <div className="mt-5 border-t border-slate-200 pt-4">
             <label className="block text-sm font-medium text-slate-700">
               Rejection reason
@@ -481,7 +581,7 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
           <div>
             <h2 className="font-bold text-slate-900">Payroll Verification</h2>
             <p className="mt-1 text-xs text-slate-500">
-              {payrollBatches.length} payroll batch(es) awaiting Accountant receipt
+              {payrollBatches.length} payroll batch(es) awaiting Accountant approval or receipt reconciliation
             </p>
           </div>
         </div>
@@ -492,7 +592,12 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
             {payrollBatches.map((batch) => (
               <article key={batch.batch_id} className="flex flex-wrap items-center justify-between gap-4 p-5">
                 <div>
-                  <p className="font-semibold text-slate-900">{batch.payroll_period} · {batch.member_count} members</p>
+                  <p className="font-semibold text-slate-900">
+                    {batch.payroll_period} · {batch.member_count} members
+                    {batch.deduction_type
+                      ? ` · ${batch.deduction_type} deduction · effective ${batch.effective_date || '—'}`
+                      : ''}
+                  </p>
                   <p className="mt-1 text-sm font-bold text-blue-900">{formatEtb(batch.total_amount)}</p>
                   <p className="mt-1 text-xs text-slate-500">
                     Authorized by {batch.requested_by_name || '—'} · Breakdown submitted by {batch.submitted_by_name || '—'}

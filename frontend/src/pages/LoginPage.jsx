@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import api from '../api/client';
+import PasswordInput from '../components/PasswordInput';
 import SystemShutdownCard from '../components/SystemShutdownCard';
 import { useLanguage } from '../i18n/useLanguage';
 
@@ -129,7 +130,7 @@ export default function LoginPage({ onLogin }) {
 
       await api.post(
         '/auth/change-password',
-        { currentPassword, newPassword },
+        { currentPassword, newPassword, confirmPassword },
         { headers: { Authorization: `Bearer ${loginResponse.data.token}` } },
       );
 
@@ -364,10 +365,9 @@ export default function LoginPage({ onLogin }) {
                 </div>
                 <div className="relative">
                   <LockKeyhole size={18} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
+                  <PasswordInput
                     id="password"
                     name="password"
-                    type="password"
                     value={password}
                     onChange={updatePassword}
                     autoComplete="current-password"
@@ -375,7 +375,7 @@ export default function LoginPage({ onLogin }) {
                     required
                     disabled={loading}
                     aria-invalid={Boolean(error)}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3.5 pl-11 pr-4 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3.5 pl-11 pr-12 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
                   />
                 </div>
               </div>
@@ -509,10 +509,9 @@ export default function LoginPage({ onLogin }) {
               </label>
               <div className="relative">
                 <LockKeyhole size={18} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
+                <PasswordInput
                   id="current-password"
                   name="current-password"
-                  type="password"
                   value={currentPassword}
                   onChange={(event) => setCurrentPassword(event.target.value)}
                   autoComplete="current-password"
@@ -520,7 +519,7 @@ export default function LoginPage({ onLogin }) {
                   required
                   disabled={loading}
                   aria-invalid={Boolean(error)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3.5 pl-11 pr-4 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3.5 pl-11 pr-12 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
                 />
               </div>
             </div>
@@ -531,10 +530,9 @@ export default function LoginPage({ onLogin }) {
               </label>
               <div className="relative">
                 <ShieldCheck size={18} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
+                <PasswordInput
                   id="new-password"
                   name="new-password"
-                  type="password"
                   value={newPassword}
                   onChange={(event) => setNewPassword(event.target.value)}
                   autoComplete="new-password"
@@ -543,7 +541,7 @@ export default function LoginPage({ onLogin }) {
                   required
                   disabled={loading}
                   aria-invalid={Boolean(error)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3.5 pl-11 pr-4 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3.5 pl-11 pr-12 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
                 />
               </div>
             </div>
@@ -554,10 +552,9 @@ export default function LoginPage({ onLogin }) {
               </label>
               <div className="relative">
                 <LockKeyhole size={18} aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
+                <PasswordInput
                   id="confirm-password"
                   name="confirm-password"
-                  type="password"
                   value={confirmPassword}
                   onChange={(event) => setConfirmPassword(event.target.value)}
                   autoComplete="new-password"
@@ -566,7 +563,7 @@ export default function LoginPage({ onLogin }) {
                   required
                   disabled={loading}
                   aria-invalid={Boolean(error)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3.5 pl-11 pr-4 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3.5 pl-11 pr-12 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
                 />
               </div>
             </div>
@@ -732,10 +729,9 @@ export default function LoginPage({ onLogin }) {
                 <label htmlFor="admin-reset-new-password" className="mb-2 block text-sm font-semibold text-slate-700">
                   New password
                 </label>
-                <input
+                <PasswordInput
                   id="admin-reset-new-password"
                   name="new-password"
-                  type="password"
                   autoComplete="new-password"
                   minLength={6}
                   value={adminResetPassword}
@@ -743,17 +739,16 @@ export default function LoginPage({ onLogin }) {
                   placeholder="At least 6 characters"
                   required
                   disabled={adminResetLoading}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 pr-12 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
                 />
               </div>
               <div>
                 <label htmlFor="admin-reset-confirm-password" className="mb-2 block text-sm font-semibold text-slate-700">
                   Confirm new password
                 </label>
-                <input
+                <PasswordInput
                   id="admin-reset-confirm-password"
                   name="confirm-password"
-                  type="password"
                   autoComplete="new-password"
                   minLength={6}
                   value={adminResetConfirmPassword}
@@ -761,7 +756,7 @@ export default function LoginPage({ onLogin }) {
                   placeholder="Re-enter the new password"
                   required
                   disabled={adminResetLoading}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 pr-12 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
                 />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">

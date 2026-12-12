@@ -264,15 +264,21 @@ router.post('/login', (req, res) => {
     return res.status(503).json(lockdownResponse(systemStatus));
   }
 
+  const membership = db.prepare('SELECT status FROM members WHERE user_id = ?').get(user.id);
+  const membershipStatus = typeof membership?.status === 'string'
+    ? membership.status.trim().toLocaleLowerCase()
+    : '';
+  if (membershipStatus === 'pending') {
+    logAudit(user.id, 'LOGIN_FAILED', 'users', user.id, `Failed login for "${cleanUsername}" (membership pending approval)`);
+    return res.status(403).json({
+      error: 'Your membership application is pending Chairperson approval. You can log in after it is approved.',
+    });
+  }
+
   if (!user.is_active) {
-    const membership = role === 'member'
-      ? db.prepare('SELECT status FROM members WHERE user_id = ?').get(user.id)
-      : null;
-    const error = membership?.status === 'pending'
-      ? 'Your membership application is pending Chairperson approval. You can log in after it is approved.'
-      : membership?.status === 'rejected'
-        ? 'Your membership application was rejected. Please contact the SACCO Chairperson.'
-        : 'Your account is inactive. Please contact the system administrator.';
+    const error = membershipStatus === 'rejected'
+      ? 'Your membership application was rejected. Please contact the SACCO Chairperson.'
+      : 'Your account is inactive. Please contact the system administrator.';
     logAudit(user.id, 'LOGIN_FAILED', 'users', user.id, `Failed login for "${cleanUsername}" (inactive account)`);
     return res.status(403).json({ error });
   }
@@ -312,19 +318,34 @@ router.get('/me', authenticateToken, (req, res) => {
 });
 
 router.post('/change-password', authenticateToken, (req, res) => {
-  const { currentPassword, newPassword } = req.body;
-  if (!currentPassword || !newPassword || newPassword.length < 6) {
+  const currentPassword = req.body?.currentPassword;
+  const newPassword = req.body?.newPassword;
+  const confirmPassword = req.body?.confirmPassword;
+
+  if (typeof currentPassword !== 'string' || currentPassword.length === 0) {
+    return res.status(400).json({ error: 'Current password is required.' });
+  }
+  if (typeof newPassword !== 'string' || newPassword.length < 6) {
     return res.status(400).json({ error: 'New password must be at least 6 characters.' });
   }
+  if (typeof confirmPassword !== 'string' || newPassword !== confirmPassword) {
+    return res.status(400).json({ error: 'New passwords do not match.' });
+  }
 
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  const user = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id);
+  if (!user) {
+    return res.status(404).json({ error: 'User account not found.' });
+  }
   if (!bcrypt.compareSync(currentPassword, user.password_hash)) {
     return res.status(400).json({ error: 'Current password is incorrect.' });
   }
 
   const newHash = bcrypt.hashSync(newPassword, 10);
-  db.prepare('UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+  const updated = db.prepare('UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
     .run(newHash, req.user.id);
+  if (updated.changes !== 1) {
+    return res.status(404).json({ error: 'User account not found.' });
+  }
   logAudit(req.user.id, 'CHANGE_PASSWORD', 'users', req.user.id, 'User changed own password');
 
   res.json({ message: 'Password updated successfully.' });

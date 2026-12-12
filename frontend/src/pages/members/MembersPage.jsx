@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { UserPlus, CheckCircle, XCircle, AlertTriangle, LogOut, Edit3, Trash2, X, Eye } from 'lucide-react';
 import api from '../../api/client';
+import PasswordInput from '../../components/PasswordInput';
+import DataResetPanel from '../settings/DataResetPanel';
+import { CHAIRPERSON_DATA_RESET_TARGETS } from '../settings/dataResetTargets';
 import { useLanguage } from '../../i18n/useLanguage';
 
-const SHARE_PRICE = 100;
 const initialForm = {
   full_name: '',
   gender: '',
@@ -40,6 +42,23 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
   const [verifyingMember, setVerifyingMember] = useState(null);
   const [expandedPhoto, setExpandedPhoto] = useState(null);
   const [loadingVerificationId, setLoadingVerificationId] = useState(null);
+  const [warningModal, setWarningModal] = useState(null);
+  const [warningReason, setWarningReason] = useState('missed_saving');
+  const [warningNotes, setWarningNotes] = useState('');
+  const [warningError, setWarningError] = useState('');
+  const [savingWarning, setSavingWarning] = useState(false);
+  const [settlementModal, setSettlementModal] = useState(null);
+  const [settlementPreview, setSettlementPreview] = useState(null);
+  const [settlementError, setSettlementError] = useState('');
+  const [loadingSettlementPreview, setLoadingSettlementPreview] = useState(false);
+  const [settlingExit, setSettlingExit] = useState(false);
+  const [initialShareMember, setInitialShareMember] = useState(null);
+  const [initialShareReference, setInitialShareReference] = useState('');
+  const [initialShareRemarks, setInitialShareRemarks] = useState('');
+  const [initialShareConfirmed, setInitialShareConfirmed] = useState(false);
+  const [initialShareError, setInitialShareError] = useState('');
+  const [recordingInitialShares, setRecordingInitialShares] = useState(false);
+  const settlementPreviewRequestRef = useRef(0);
   const minSalaryValue = settings.find((s) => s.setting_key === 'min_monthly_salary')?.setting_value;
   const minSalary = minSalaryValue == null || String(minSalaryValue).trim() === ''
     ? Number.NaN
@@ -51,8 +70,16 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
     ? Number.NaN
     : Number(minimumMonthlySavingValue);
   const regFee = settings.find((s) => s.setting_key === 'registration_fee')?.setting_value ?? '';
+  const shareUnitPriceValue = settings.find(
+    (setting) => setting.setting_key === 'share_unit_price'
+  )?.setting_value;
+  const shareUnitPrice = shareUnitPriceValue == null || String(shareUnitPriceValue).trim() === ''
+    ? Number.NaN
+    : Number(shareUnitPriceValue);
   const requestedShareCount = Number(form.requested_share_count || 0);
-  const requestedShareAmount = requestedShareCount * SHARE_PRICE;
+  const requestedShareAmount = requestedShareCount * shareUnitPrice;
+  const initialShareCount = Number(initialShareMember?.requested_share_count || 0);
+  const initialShareAmount = Number((initialShareCount * shareUnitPrice).toFixed(2));
   const monthlySavingEstimate = form.monthly_saving_mode === 'percentage'
     ? Number((Number(form.monthly_salary) * Number(form.monthly_saving_percentage) / 100).toFixed(2))
     : Number(form.monthly_regular_saving);
@@ -86,7 +113,8 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
   const canRegister = user.role === 'chairperson';
   const canApprove = user.role === 'chairperson';
   const canWarn = ['chairperson', 'accountant'].includes(user.role);
-  const canSettle = ['chairperson', 'accountant'].includes(user.role);
+  const canSettle = user.role === 'chairperson';
+  const canRecordInitialShares = ['finance', 'accountant', 'chairperson'].includes(user.role);
   const canEdit = ['chairperson', 'accountant', 'finance'].includes(user.role);
   const canEditSalary = user.role === 'chairperson';
   const canDelete = ['chairperson', 'admin'].includes(user.role);
@@ -149,6 +177,10 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
     const registrationFee = registrationFeeAmount;
     if (!Number.isFinite(registrationFee) || registrationFee < 0) {
       onNotify('error', 'The registration fee setting is invalid. Contact the system administrator.');
+      return;
+    }
+    if (!Number.isFinite(shareUnitPrice) || shareUnitPrice <= 0) {
+      onNotify('error', 'The share unit price setting is invalid. Contact the system administrator.');
       return;
     }
     if (
@@ -236,6 +268,59 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
     }
   };
 
+  const openInitialShareModal = (member) => {
+    setInitialShareMember(member);
+    setInitialShareReference('');
+    setInitialShareRemarks('');
+    setInitialShareConfirmed(false);
+    setInitialShareError('');
+  };
+
+  const handleInitialShareSubmit = async (event) => {
+    event.preventDefault();
+    if (!initialShareMember) return;
+    if (!Number.isSafeInteger(initialShareCount) || initialShareCount <= 0) {
+      setInitialShareError('The application share count is invalid.');
+      return;
+    }
+    if (!Number.isFinite(shareUnitPrice) || shareUnitPrice <= 0 || !Number.isFinite(initialShareAmount)) {
+      setInitialShareError('The share unit price setting is invalid. Contact the system administrator.');
+      return;
+    }
+    if (!initialShareReference.trim()) {
+      setInitialShareError('Enter the bank/CBE reference for the reconciled payment.');
+      return;
+    }
+    if (!initialShareConfirmed) {
+      setInitialShareError('Confirm that the payment was reconciled against the bank record.');
+      return;
+    }
+
+    setRecordingInitialShares(true);
+    setInitialShareError('');
+    try {
+      const { data } = await api.post(
+        `/savings/members/${initialShareMember.id}/initial-shares`,
+        {
+          share_qty: initialShareCount,
+          confirmed_amount: initialShareAmount,
+          reference_no: initialShareReference.trim(),
+          remarks: initialShareRemarks.trim(),
+          confirmed: true,
+        }
+      );
+      onNotify('success', data.message || 'Initial share purchase recorded.');
+      setInitialShareMember(null);
+      onRefresh();
+    } catch (error) {
+      setInitialShareError(
+        error.response?.data?.error || 'Failed to record the initial share purchase.'
+      );
+    } finally {
+      setRecordingInitialShares(false);
+    }
+  };
+
   const handleVerifyMember = async (member) => {
     setExpandedPhoto(null);
     setLoadingVerificationId(member.id);
@@ -249,35 +334,96 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
     }
   };
 
-  const handleWarn = async (id, name) => {
-    const reason = window.prompt(
-      `Issue warning for ${name}?\nType reason: missed_saving or missed_loan_repayment`,
-      'missed_saving'
-    );
-    if (!reason) return;
+  const openWarningModal = (member) => {
+    const currentCount = Math.max(0, Number(member.warning_count) || 0);
+    if (currentCount >= 3) {
+      onNotify('error', 'The member has already reached the third warning. Review Exit / Settle to close the account.');
+      return;
+    }
+    setWarningModal({ member, currentCount });
+    setWarningReason('missed_saving');
+    setWarningNotes('');
+    setWarningError('');
+  };
+
+  const openSettlementReview = async (member, thirdStrikeReached = false) => {
+    const requestId = ++settlementPreviewRequestRef.current;
+    setSettlementModal({
+      memberId: member.id,
+      fullName: member.full_name,
+      memberCode: member.member_code,
+      thirdStrikeReached,
+    });
+    setSettlementPreview(null);
+    setSettlementError('');
+    setLoadingSettlementPreview(true);
     try {
-      const res = await api.post(`/members/${id}/warn`, {
-        reason: reason === 'missed_loan_repayment' ? 'missed_loan_repayment' : 'missed_saving',
-        notes: 'Issued from Members panel',
-      });
-      onNotify('success', res.data.message);
-      onRefresh();
+      const response = await api.get(`/members/${member.id}/exit-preview`);
+      if (requestId === settlementPreviewRequestRef.current) {
+        setSettlementPreview(response.data);
+      }
     } catch (err) {
-      onNotify('error', err.response?.data?.error || 'Failed to issue warning.');
+      if (requestId === settlementPreviewRequestRef.current) {
+        setSettlementError(err.response?.data?.error || 'Failed to load exit settlement details.');
+      }
+    } finally {
+      if (requestId === settlementPreviewRequestRef.current) {
+        setLoadingSettlementPreview(false);
+      }
     }
   };
 
-  const handleSettleExit = async (m) => {
-    const ok = window.confirm(
-      `Settle exit & close account for ${m.full_name} (${m.member_code})?\n\nThis returns Saving + Shares, deducts any unpaid Loan balance, and retains the non-refundable ${regFee} ETB registration fee.`
-    );
-    if (!ok) return;
+  const closeSettlementReview = () => {
+    settlementPreviewRequestRef.current += 1;
+    setSettlementModal(null);
+    setSettlementPreview(null);
+    setSettlementError('');
+    setLoadingSettlementPreview(false);
+  };
+
+  const handleWarnSubmit = async (event) => {
+    event.preventDefault();
+    if (!warningModal) return;
+    const cleanNotes = warningNotes.trim();
+    if (warningReason === 'other' && !cleanNotes) {
+      setWarningError('Add a note when the warning reason is Other.');
+      return;
+    }
+    setSavingWarning(true);
+    setWarningError('');
     try {
-      const res = await api.post(`/members/${m.id}/settle-exit`);
-      onNotify('success', res.data.message);
+      const response = await api.post(`/members/${warningModal.member.id}/warn`, {
+        reason: warningReason,
+        notes: cleanNotes,
+      });
+      const warnedMember = warningModal.member;
+      setWarningModal(null);
+      setWarningNotes('');
+      onNotify('success', response.data.message);
+      onRefresh();
+      if (response.data.warning_number === 3 && user.role === 'chairperson') {
+        openSettlementReview(warnedMember, true);
+      }
+    } catch (err) {
+      setWarningError(err.response?.data?.error || 'Failed to issue warning.');
+    } finally {
+      setSavingWarning(false);
+    }
+  };
+
+  const handleSettleExit = async () => {
+    if (!settlementModal || !settlementPreview?.can_settle) return;
+    setSettlingExit(true);
+    setSettlementError('');
+    try {
+      const response = await api.post(`/members/${settlementModal.memberId}/settle-exit`);
+      onNotify('success', response.data.message);
+      closeSettlementReview();
       onRefresh();
     } catch (err) {
-      onNotify('error', err.response?.data?.error || 'Exit settlement failed.');
+      setSettlementError(err.response?.data?.error || 'Exit settlement failed.');
+    } finally {
+      setSettlingExit(false);
     }
   };
 
@@ -385,6 +531,223 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
 
   return (
     <div className="space-y-6">
+      {user?.role === 'chairperson' && (
+        <DataResetPanel allowedTargets={CHAIRPERSON_DATA_RESET_TARGETS} onRefresh={onRefresh} />
+      )}
+      {warningModal && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-4">
+          <form
+            onSubmit={handleWarnSubmit}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="member-warning-title"
+            className="w-full max-w-lg space-y-5 rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
+              <div>
+                <h2 id="member-warning-title" className="text-lg font-bold text-slate-900">Issue Member Warning</h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  {warningModal.member.full_name} · {warningModal.member.member_code}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close warning dialog"
+                disabled={savingWarning}
+                onClick={() => setWarningModal(null)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
+              <p className="font-semibold text-amber-950">
+                Current warnings: {warningModal.currentCount}/3
+              </p>
+              <p className="mt-1 text-sm text-amber-900">
+                This will record warning #{warningModal.currentCount + 1} of 3.
+              </p>
+              {warningModal.currentCount === 2 && (
+                <p role="alert" className="mt-2 text-sm font-semibold text-red-800">
+                  A third warning dismisses the member. The Chairperson will then review Exit / Settle.
+                </p>
+              )}
+            </div>
+            <label className="block text-sm font-semibold text-slate-700">
+              Warning reason
+              <select
+                required
+                value={warningReason}
+                onChange={(event) => {
+                  setWarningReason(event.target.value);
+                  setWarningError('');
+                }}
+                className="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-normal text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-100"
+              >
+                <option value="missed_saving">Missed savings</option>
+                <option value="missed_loan_repayment">Missed loan repayment</option>
+                <option value="other">Other</option>
+              </select>
+            </label>
+            <label className="block text-sm font-semibold text-slate-700">
+              Notes {warningReason === 'other' ? '*' : '(optional)'}
+              <textarea
+                value={warningNotes}
+                onChange={(event) => {
+                  setWarningNotes(event.target.value);
+                  setWarningError('');
+                }}
+                maxLength={1000}
+                required={warningReason === 'other'}
+                rows={4}
+                placeholder="Add context for the member warning"
+                className="mt-1.5 w-full resize-y rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-100"
+              />
+              <span className="mt-1 block text-xs font-normal text-slate-500">Saved with the warning timestamp and included in the member’s warning history.</span>
+            </label>
+            {warningError && (
+              <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+                {warningError}
+              </p>
+            )}
+            <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
+              <button
+                type="button"
+                disabled={savingWarning}
+                onClick={() => setWarningModal(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingWarning}
+                className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {savingWarning ? 'Saving warning…' : `Issue Warning ${warningModal.currentCount + 1}`}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {settlementModal && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="member-settlement-title"
+            className="my-auto max-h-[92vh] w-full max-w-2xl space-y-5 overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
+              <div>
+                <h2 id="member-settlement-title" className="text-lg font-bold text-slate-900">Review Exit / Settle</h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  {settlementModal.fullName} · {settlementModal.memberCode}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close settlement review"
+                disabled={settlingExit}
+                onClick={closeSettlementReview}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            {settlementModal.thirdStrikeReached && (
+              <div role="status" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+                Third warning recorded. The member is dismissed. Review the balances and warning history below; no settlement occurs until you confirm.
+              </div>
+            )}
+            {loadingSettlementPreview && (
+              <p role="status" className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">Loading current balances, loan debt, and warning history…</p>
+            )}
+            {settlementError && (
+              <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{settlementError}</p>
+            )}
+            {settlementPreview && (
+              <>
+                <section className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-bold text-slate-900">Settlement summary</h3>
+                    <span className="rounded-full bg-slate-200 px-2.5 py-1 text-xs font-semibold capitalize text-slate-700">
+                      {settlementPreview.member.status} · Warnings {settlementPreview.member.warning_count}/3
+                    </span>
+                  </div>
+                  <dl className="grid gap-x-5 gap-y-3 text-sm sm:grid-cols-2">
+                    {[
+                      ['Regular savings', settlementPreview.regular_savings, 'ETB'],
+                      ['Non-regular savings', settlementPreview.non_regular_savings, 'ETB'],
+                      [`Shares (${Number(settlementPreview.share_count || 0).toLocaleString()})`, settlementPreview.share_balance, 'ETB'],
+                      ['Gross capital', settlementPreview.gross_capital, 'ETB'],
+                      ['Outstanding loan debt', settlementPreview.active_loan_balance, 'ETB'],
+                      ['Registration fee retained', settlementPreview.registration_fee_retained, 'ETB'],
+                      ['Estimated net payout', settlementPreview.net_payout, 'ETB'],
+                    ].map(([label, amount, unit]) => (
+                      <div key={label} className="flex justify-between gap-3 border-b border-slate-200 pb-2">
+                        <dt className="text-slate-600">{label}</dt>
+                        <dd className={`font-semibold ${label === 'Estimated net payout' ? 'text-blue-950' : 'text-slate-900'}`}>
+                          {Number(amount || 0).toLocaleString()} {unit}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+                <section className="space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <h3 className="font-bold text-slate-900">Warning history</h3>
+                    <span className="text-xs font-semibold text-slate-500">{settlementPreview.warning_history.length} recorded</span>
+                  </div>
+                  {settlementPreview.warning_history.length === 0 ? (
+                    <p className="rounded-lg border border-dashed border-slate-300 p-3 text-sm text-slate-500">No warnings are recorded for this member.</p>
+                  ) : (
+                    <ol className="max-h-48 space-y-2 overflow-y-auto rounded-lg border border-slate-200 p-3">
+                      {settlementPreview.warning_history.map((warning) => (
+                        <li key={`${warning.warning_number}-${warning.issued_at}`} className="border-b border-slate-100 pb-2 last:border-0 last:pb-0">
+                          <p className="text-sm font-semibold text-slate-800">
+                            Warning {warning.warning_number}/3 · {warning.reason.replaceAll('_', ' ')}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {warning.issued_at || 'Timestamp unavailable'} · Issued by {warning.issued_by_name || 'former staff account'}
+                          </p>
+                          {warning.notes && <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">{warning.notes}</p>}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </section>
+                {!settlementPreview.can_settle && (
+                  <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                    Settlement is blocked because outstanding loan debt exceeds the member’s savings and share capital. No balances will be changed.
+                  </p>
+                )}
+              </>
+            )}
+            <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
+              <button
+                type="button"
+                disabled={settlingExit}
+                onClick={closeSettlementReview}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSettleExit}
+                disabled={loadingSettlementPreview || settlingExit || !settlementPreview?.can_settle}
+                className="inline-flex items-center gap-2 rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <LogOut size={15} />
+                {settlingExit ? 'Settling…' : 'Confirm Exit & Settle'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
       {salaryUpdate && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="salary-update-title">
           <form onSubmit={handleSalaryUpdate} className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-5 shadow-xl">
@@ -552,7 +915,9 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Share Amount (ETB) (የዕጣ ዋጋ)</label>
                 <input readOnly value={Number.isSafeInteger(requestedShareCount) && requestedShareCount > 0 ? String(requestedShareAmount) : ''} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-slate-100 text-sm" />
-                <p className="mt-1 text-xs text-slate-500">Calculated at 100 ETB per share.</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Calculated at {Number.isFinite(shareUnitPrice) ? `${shareUnitPrice.toLocaleString()} ETB` : '—'} per share.
+                </p>
               </div>
               <div className="sm:col-span-2 lg:col-span-4">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Monthly Saving Commitment *</label>
@@ -589,7 +954,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Login Password (የይለፍ ቃል) *</label>
-                <input required type="password" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                <PasswordInput required autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full px-3 py-2 pr-11 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Beneficiary Name *</label>
@@ -923,8 +1288,8 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
             </button>
           ))}
         </div>
-        <div className="overflow-x-auto">
-          <table className="min-w-[2200px] w-full text-sm text-left">
+        <div className="overflow-x-auto scroll-smooth">
+          <table className="min-w-[3200px] w-full whitespace-nowrap text-sm text-left">
             <thead className="bg-slate-50 text-slate-600 uppercase text-xs">
               <tr>
                 {canDelete && (
@@ -941,23 +1306,32 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                     />
                   </th>
                 )}
-                <th className="px-3 py-3">Member Code / Employee ID</th>
-                <th className="px-3 py-3">{t('Full Name')} / Gender</th>
+                <th className="px-3 py-3">Member Code</th>
+                <th className="px-3 py-3">Employee ID</th>
+                <th className="px-3 py-3">{t('Full Name')}</th>
+                <th className="px-3 py-3">Gender</th>
                 <th className="px-3 py-3">Phone</th>
                 <th className="px-3 py-3">Zone (ዞን)</th>
                 <th className="px-3 py-3">Woreda (ወረዳ)</th>
                 <th className="px-3 py-3">Kebele (ቀበሌ)</th>
                 <th className="px-3 py-3">House No. (የቤት ቁጥር)</th>
                 <th className="px-3 py-3">Start Date</th>
-                <th className="px-3 py-3">Job Title / Department</th>
+                <th className="px-3 py-3">Job Title</th>
+                <th className="px-3 py-3">Department</th>
+                <th className="px-3 py-3">Staff Category</th>
+                <th className="px-3 py-3">Employment Type</th>
                 <th className="px-3 py-3">Monthly Salary</th>
                 <th className="px-3 py-3">Interest Preference</th>
                 <th className="px-3 py-3">Registration Fee</th>
-                <th className="px-3 py-3">Committed Shares / Value</th>
-                <th className="px-3 py-3">Monthly Saving Commitment</th>
+                <th className="px-3 py-3">Committed Shares</th>
+                <th className="px-3 py-3">Share Value</th>
+                <th className="px-3 py-3">Monthly Saving Rate</th>
+                <th className="px-3 py-3">Monthly Saving Amount</th>
                 <th className="px-3 py-3">REG. SAVING</th>
                 <th className="px-3 py-3">Actual Shares</th>
-                <th className="px-3 py-3">Beneficiary</th>
+                <th className="px-3 py-3">Share Balance</th>
+                <th className="px-3 py-3">Beneficiary Name</th>
+                <th className="px-3 py-3">Beneficiary Relation</th>
                 <th className="px-3 py-3">{t('Warnings')}</th>
                 <th className="px-3 py-3">{t('Status')}</th>
                 <th className="px-3 py-3">{t('Actions')}</th>
@@ -966,7 +1340,7 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
             <tbody className="divide-y divide-slate-200">
               {filteredMembers.length === 0 && (
                 <tr>
-                  <td colSpan={canDelete ? 20 : 19} className="px-4 py-6 text-center text-slate-400">{memberFilter === 'all' ? t('No members registered yet.') : 'No members match this filter.'}</td>
+                  <td colSpan={canDelete ? 30 : 29} className="px-4 py-6 text-center text-slate-400">{memberFilter === 'all' ? t('No members registered yet.') : 'No members match this filter.'}</td>
                 </tr>
               )}
               {filteredMembers.map((m) => (
@@ -987,15 +1361,10 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                       />
                     </td>
                   )}
-                  <td className="px-3 py-3 font-semibold">
-                    {m.member_code}
-                    {m.employee_id && <span className="block text-xs text-slate-500">Employee ID: {m.employee_id}</span>}
-                    {m.ledger_no && <span className="block text-xs text-slate-400">ደ/ቁ: {m.ledger_no}</span>}
-                  </td>
-                  <td className="px-3 py-3">
-                    <span className="font-medium text-slate-900">{m.full_name}</span>
-                    <span className="block text-xs text-slate-500">{m.gender || '—'}</span>
-                  </td>
+                  <td className="px-3 py-3 font-semibold">{m.member_code || '—'}</td>
+                  <td className="px-3 py-3">{m.employee_id || '—'}</td>
+                  <td className="px-3 py-3 font-medium text-slate-900">{m.full_name || '—'}</td>
+                  <td className="px-3 py-3">{m.gender || '—'}</td>
                   <td className="px-3 py-3">
                     {m.phone || '—'}
                   </td>
@@ -1012,13 +1381,10 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                     {m.house_no || '—'}
                   </td>
                   <td className="px-3 py-3 whitespace-nowrap">{String(m.joined_at || '').slice(0, 10) || '—'}</td>
-                  <td className="px-3 py-3">
-                    <span>{m.job_title || '—'}</span>
-                    <span className="block text-xs text-slate-500">{m.department || '—'}</span>
-                    <span className="block text-xs text-slate-400">
-                      {[m.staff_category, m.employment_type].filter(Boolean).join(' · ')}
-                    </span>
-                  </td>
+                  <td className="px-3 py-3">{m.job_title || '—'}</td>
+                  <td className="px-3 py-3">{m.department || '—'}</td>
+                  <td className="px-3 py-3">{m.staff_category || '—'}</td>
+                  <td className="px-3 py-3">{m.employment_type || '—'}</td>
                   <td className="px-3 py-3 whitespace-nowrap">
                     <span>{Number(salaryOverrides[m.id] ?? m.monthly_salary ?? 0).toLocaleString()} ETB</span>
                     {canEditSalary && (
@@ -1034,40 +1400,40 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                             reason: '',
                           });
                         }}
-                        className="mt-1 block text-xs font-semibold text-sky-700 hover:text-sky-900"
+                        className="ml-2 inline-flex text-xs font-semibold text-sky-700 hover:text-sky-900"
                       >
                         Update salary
                       </button>
                     )}
                   </td>
                   <td className="px-3 py-3">
-                    <span className="block text-xs text-slate-500">
-                      {m.interest_preference === 'interest_free' ? 'Interest-Free' : 'Conventional (With Interest)'}
-                    </span>
+                    {m.interest_preference === 'interest_free' ? 'Interest-Free' : 'Conventional (With Interest)'}
                   </td>
                   <td className="px-3 py-3 whitespace-nowrap">{Number(m.registration_fee || 0).toLocaleString()} ETB</td>
-                  <td className="px-3 py-3 whitespace-nowrap">
-                    {Number(m.requested_share_count || 0).toLocaleString()} shares
-                    <span className="block text-xs text-slate-500">{Number(m.requested_share_amount || 0).toLocaleString()} ETB</span>
-                  </td>
-                  <td className="px-3 py-3 whitespace-nowrap">
+                  <td className="px-3 py-3">{Number(m.requested_share_count || 0).toLocaleString()}</td>
+                  <td className="px-3 py-3">{Number(m.requested_share_amount || 0).toLocaleString()} ETB</td>
+                  <td className="px-3 py-3">
                     {m.monthly_saving_percentage != null && Number(m.monthly_saving_percentage) > 0
                       ? `${Number(m.monthly_saving_percentage).toLocaleString()}%`
-                      : `${Number(m.monthly_regular_saving || 0).toLocaleString()} ETB`}
-                    <span className="block text-xs text-slate-500">
-                      {Number(m.monthly_regular_saving || 0).toLocaleString()} ETB/month
+                      : '—'}
+                  </td>
+                  <td className="px-3 py-3">{Number(m.monthly_regular_saving || 0).toLocaleString()} ETB/month</td>
+                  <td className="px-3 py-3 font-medium whitespace-nowrap">{Number(m.regular_saving_balance || 0).toLocaleString()} ETB</td>
+                  <td className="px-3 py-3">{Number(m.share_count || 0).toLocaleString()}</td>
+                  <td className="px-3 py-3">{Number(m.share_balance || 0).toLocaleString()} ETB</td>
+                  <td className="px-3 py-3">{m.beneficiary_name || '—'}</td>
+                  <td className="px-3 py-3">{m.beneficiary_relation || '—'}</td>
+                  <td className="px-3 py-3">
+                    <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${
+                      Number(m.warning_count || 0) >= 3
+                        ? 'bg-red-100 text-red-800'
+                        : Number(m.warning_count || 0) > 0
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-slate-100 text-slate-700'
+                    }`}>
+                      Warnings: {Number(m.warning_count || 0)}/3
                     </span>
                   </td>
-                  <td className="px-3 py-3 font-medium whitespace-nowrap">{Number(m.regular_saving_balance || 0).toLocaleString()} ETB</td>
-                  <td className="px-3 py-3 whitespace-nowrap">
-                    {Number(m.share_count || 0).toLocaleString()} shares
-                    <span className="block text-xs text-slate-500">{Number(m.share_balance || 0).toLocaleString()} ETB</span>
-                  </td>
-                  <td className="px-3 py-3">
-                    <span>{m.beneficiary_name || '—'}</span>
-                    <span className="block text-xs text-slate-500">{m.beneficiary_relation || '—'}</span>
-                  </td>
-                  <td className="px-3 py-3 font-semibold text-amber-700">{m.warning_count} / 3</td>
                   <td className="px-3 py-3">
                     <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
                       m.status === 'active' ? 'bg-sky-100 text-sky-800' : m.status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-700'
@@ -1091,13 +1457,26 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
                         </button>
                       </>
                     )}
+                    {canRecordInitialShares &&
+                      m.status === 'active' &&
+                      Number(m.requested_share_count) > 0 &&
+                      Number(m.share_count) === 0 &&
+                      Number(m.share_balance) === 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openInitialShareModal(m)}
+                          className="inline-flex items-center gap-1 rounded bg-indigo-700 px-2 py-1 text-xs text-white hover:bg-indigo-800"
+                        >
+                          <CheckCircle size={13} /> Verify / Record Shares
+                        </button>
+                      )}
                     {canWarn && m.status === 'active' && (
-                      <button onClick={() => handleWarn(m.id, m.full_name)} className="inline-flex items-center gap-1 px-2 py-1 bg-amber-600 text-white text-xs rounded hover:bg-amber-700 cursor-pointer">
+                      <button type="button" onClick={() => openWarningModal(m)} className="inline-flex items-center gap-1 px-2 py-1 bg-amber-600 text-white text-xs rounded hover:bg-amber-700 cursor-pointer">
                         <AlertTriangle size={13} /> Warn
                       </button>
                     )}
                     {canSettle && m.status !== 'resigned' && (
-                      <button onClick={() => handleSettleExit(m)} className="inline-flex items-center gap-1 px-2 py-1 bg-slate-700 text-white text-xs rounded hover:bg-slate-800 cursor-pointer">
+                      <button type="button" onClick={() => openSettlementReview(m)} className="inline-flex items-center gap-1 px-2 py-1 bg-slate-700 text-white text-xs rounded hover:bg-slate-800 cursor-pointer">
                         <LogOut size={13} /> Exit / Settle
                       </button>
                     )}
@@ -1108,6 +1487,89 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
           </table>
         </div>
       </div>
+      {initialShareMember && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4">
+          <form
+            onSubmit={handleInitialShareSubmit}
+            className="w-full max-w-xl space-y-5 rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">Verify / Record Initial Shares</h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  {initialShareMember.member_code} · {initialShareMember.full_name}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close initial share verification"
+                onClick={() => setInitialShareMember(null)}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="rounded-lg border border-indigo-100 bg-indigo-50 p-4 text-sm text-indigo-950">
+              Record only after checking the bank/CBE payment. This will post{' '}
+              <strong>{initialShareCount.toLocaleString()} shares</strong> at{' '}
+              <strong>{Number.isFinite(shareUnitPrice) ? shareUnitPrice.toLocaleString() : '—'} ETB</strong>{' '}
+              each (<strong>{Number.isFinite(initialShareAmount) ? initialShareAmount.toLocaleString() : '—'} ETB</strong>)
+              to the member passbook and treasury ledger.
+            </div>
+            <label className="block text-sm font-semibold text-slate-700">
+              Bank / CBE reference *
+              <input
+                required
+                maxLength={200}
+                value={initialShareReference}
+                onChange={(event) => setInitialShareReference(event.target.value)}
+                className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
+              />
+            </label>
+            <label className="block text-sm font-semibold text-slate-700">
+              Remarks
+              <textarea
+                maxLength={500}
+                rows={2}
+                value={initialShareRemarks}
+                onChange={(event) => setInitialShareRemarks(event.target.value)}
+                className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
+              />
+            </label>
+            <label className="flex items-start gap-2 text-sm text-slate-700">
+              <input
+                required
+                type="checkbox"
+                checked={initialShareConfirmed}
+                onChange={(event) => setInitialShareConfirmed(event.target.checked)}
+                className="mt-1"
+              />
+              <span>I reconciled this reference and amount against the bank record.</span>
+            </label>
+            {initialShareError && (
+              <p role="alert" className="text-sm font-medium text-red-700">{initialShareError}</p>
+            )}
+            <div className="flex justify-end gap-2 border-t pt-4">
+              <button
+                type="button"
+                onClick={() => setInitialShareMember(null)}
+                disabled={recordingInitialShares}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={recordingInitialShares}
+                className="inline-flex items-center gap-2 rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-800 disabled:opacity-60"
+              >
+                <CheckCircle size={15} />
+                {recordingInitialShares ? 'Recording...' : 'Verify & Record'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

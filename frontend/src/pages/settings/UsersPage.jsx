@@ -1,6 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ChevronDown, Copy, Download, KeyRound, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { useCallback, useState } from 'react';
+import {
+  ChevronDown,
+  Copy,
+  Download,
+  KeyRound,
+  Pencil,
+  Save,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
 import api from '../../api/client';
+import PasswordInput from '../../components/PasswordInput';
 import { useLanguage } from '../../i18n/useLanguage';
 import StaffDatabaseUpload from './StaffDatabaseUpload';
 
@@ -103,6 +113,7 @@ export default function UsersPage({
   onNotify,
   onUsernameSaved,
   onRecoveryEmailSaved,
+  onFullNameSaved,
 }) {
   const { t } = useLanguage();
   const [roleFilter, setRoleFilter] = useState('all');
@@ -112,10 +123,14 @@ export default function UsersPage({
   const [usernameDrafts, setUsernameDrafts] = useState({});
   const [savingEmailUserId, setSavingEmailUserId] = useState(null);
   const [savingUsernameUserId, setSavingUsernameUserId] = useState(null);
+  const [editingUser, setEditingUser] = useState(null);
+  const [editUserForm, setEditUserForm] = useState(null);
+  const [savingUserEdit, setSavingUserEdit] = useState(false);
+  const [editUserError, setEditUserError] = useState('');
+  const [deleteTargetUser, setDeleteTargetUser] = useState(null);
+  const [deletingUserId, setDeletingUserId] = useState(null);
+  const [deleteUserError, setDeleteUserError] = useState('');
   const [resetCredential, setResetCredential] = useState(null);
-  const [joinRequests, setJoinRequests] = useState([]);
-  const [joinQueueError, setJoinQueueError] = useState('');
-  const [reviewingJoinRequestId, setReviewingJoinRequestId] = useState(null);
   const [universityStaffOpen, setUniversityStaffOpen] = useState(false);
   const [universityStaff, setUniversityStaff] = useState([]);
   const [universityStaffLoading, setUniversityStaffLoading] = useState(false);
@@ -132,33 +147,6 @@ export default function UsersPage({
   });
 
   const isAdmin = user?.role?.trim().toLowerCase() === 'admin';
-  const refreshJoinRequests = useCallback(async () => {
-    if (!isAdmin) return;
-    try {
-      const sessionResponse = await api.get('/auth/me', { cache: 'no-store' });
-      const authenticatedRole = sessionResponse.data?.user?.role;
-      if (typeof authenticatedRole !== 'string' || authenticatedRole.trim().toLowerCase() !== 'admin') {
-        setJoinRequests([]);
-        setJoinQueueError('');
-        return;
-      }
-      const response = await api.get('/members/admin-queue', { cache: 'no-store' });
-      setJoinRequests(Array.isArray(response.data) ? response.data : []);
-      setJoinQueueError('');
-    } catch (error) {
-      if ([401, 403].includes(error.response?.status)) {
-        setJoinRequests([]);
-        setJoinQueueError('');
-        return;
-      }
-      setJoinQueueError(error.response?.data?.error || 'Could not load membership requests.');
-    }
-  }, [isAdmin]);
-
-  useEffect(() => {
-    if (isAdmin) refreshJoinRequests();
-  }, [isAdmin, refreshJoinRequests]);
-
   const refreshUniversityStaff = useCallback(async () => {
     if (!isAdmin) return;
     setUniversityStaffLoading(true);
@@ -209,27 +197,6 @@ export default function UsersPage({
     }
   };
 
-  const handleReviewJoinRequest = async (application, status) => {
-    const rejectionReason = status === 'rejected'
-      ? window.prompt(`Reason for rejecting ${application.full_name}'s request:`)
-      : null;
-    if (status === 'rejected' && rejectionReason === null) return;
-    setReviewingJoinRequestId(application.id);
-    try {
-      const response = await api.patch(`/members/${application.id}/approve`, {
-        status,
-        ...(status === 'rejected' ? { rejection_reason: rejectionReason.trim() } : {}),
-      });
-      onNotify('success', response.data.message);
-      await refreshJoinRequests();
-      onRefresh();
-    } catch (error) {
-      onNotify('error', error.response?.data?.error || 'Could not review this membership request.');
-    } finally {
-      setReviewingJoinRequestId(null);
-    }
-  };
-
   const handleCreateUser = async (e) => {
     e.preventDefault();
     try {
@@ -246,7 +213,7 @@ export default function UsersPage({
     try {
       const res = await api.patch(`/users/${u.id}/status`, { is_active: !u.is_active });
       onNotify('success', res.data.message);
-      await Promise.all([onRefresh?.(), refreshJoinRequests()]);
+      await onRefresh?.();
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Failed to update user status.');
     }
@@ -342,8 +309,102 @@ export default function UsersPage({
     }
   };
 
+  const openEditUser = (targetUser) => {
+    setEditingUser(targetUser);
+    setEditUserForm({
+      full_name: targetUser.full_name || '',
+      username: targetUser.username || '',
+      email: targetUser.email || '',
+      role: targetUser.role || 'member',
+      status: targetUser.is_active ? 'active' : 'disabled',
+    });
+    setEditUserError('');
+  };
+
+  const handleUpdateUser = async (event) => {
+    event.preventDefault();
+    if (!editingUser || !editUserForm) return;
+
+    const fullName = editUserForm.full_name.trim();
+    const username = editUserForm.username.trim().toLowerCase();
+    const email = editUserForm.email.trim().toLowerCase();
+    if (!fullName || fullName.length > 200) {
+      setEditUserError('Enter a full name of 200 characters or fewer.');
+      return;
+    }
+    if (!/^[a-z0-9_.-]{3,32}$/.test(username)) {
+      setEditUserError('Username must be 3–32 characters and contain only letters, numbers, dots, underscores, or hyphens.');
+      return;
+    }
+    if (email && !/^[^\s@]+@(mkau\.edu\.et|gmail\.com)$/i.test(email)) {
+      setEditUserError('Enter a valid email address ending in @mkau.edu.et or @gmail.com, or leave it blank.');
+      return;
+    }
+
+    setSavingUserEdit(true);
+    setEditUserError('');
+    try {
+      const response = await api.put(`/users/${editingUser.id}`, {
+        full_name: fullName,
+        username,
+        email,
+        role: editUserForm.role,
+        status: editUserForm.status,
+      });
+      const updatedUser = response.data.user;
+      setUsernameDrafts((drafts) => ({ ...drafts, [updatedUser.id]: updatedUser.username }));
+      setEmailDrafts((drafts) => ({ ...drafts, [updatedUser.id]: updatedUser.email || '' }));
+      if (Number(updatedUser.id) === Number(user.id)) {
+        onUsernameSaved?.(updatedUser.username);
+        onRecoveryEmailSaved?.(updatedUser.email || '');
+        onFullNameSaved?.(updatedUser.full_name);
+      }
+      setEditingUser(null);
+      setEditUserForm(null);
+      onNotify('success', response.data.message);
+      await onRefresh?.();
+    } catch (error) {
+      setEditUserError(error.response?.data?.error || 'Failed to update user account.');
+    } finally {
+      setSavingUserEdit(false);
+    }
+  };
+
+  const openDeleteUser = (targetUser) => {
+    setDeleteTargetUser(targetUser);
+    setDeleteUserError('');
+  };
+
+  const handleDeleteUser = async () => {
+    if (!deleteTargetUser) return;
+    setDeletingUserId(deleteTargetUser.id);
+    setDeleteUserError('');
+    try {
+      const response = await api.delete(`/users/${deleteTargetUser.id}`);
+      setSelectedUserIds((ids) => ids.filter((id) => id !== Number(deleteTargetUser.id)));
+      setDeleteTargetUser(null);
+      onNotify('success', response.data.message);
+      await onRefresh?.();
+    } catch (error) {
+      setDeleteUserError(error.response?.data?.error || 'Failed to delete user account.');
+    } finally {
+      setDeletingUserId(null);
+    }
+  };
+
   const filteredUsers =
     roleFilter === 'all' ? usersList : usersList.filter((u) => u.role === roleFilter);
+  const activeAdminCount = usersList.filter(
+    (u) => u.role === 'admin' && Number(u.is_active) === 1
+  ).length;
+  const getDeleteGuardMessage = (targetUser) => {
+    if (Number(targetUser.id) === Number(user.id)) return 'You cannot delete your own account.';
+    if (targetUser.username === 'admin') return 'The bootstrap admin account cannot be deleted.';
+    if (targetUser.role === 'admin' && Number(targetUser.is_active) === 1 && activeAdminCount <= 1) {
+      return 'The last active admin account cannot be deleted.';
+    }
+    return '';
+  };
   const normalizedStaffSearch = universityStaffSearch.trim().toLowerCase();
   const filteredUniversityStaff = normalizedStaffSearch
     ? universityStaff.filter((staffRecord) => [
@@ -386,102 +447,6 @@ export default function UsersPage({
 
   return (
     <div className="space-y-6">
-      <section className="rounded-xl border border-sky-200 bg-white p-6 shadow-sm">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-lg font-bold text-slate-800">Pending Membership Requests</h3>
-            <p className="mt-1 text-sm text-slate-600">
-              Requests are checked against active university staff records before they can be approved.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={refreshJoinRequests}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            Refresh ({joinRequests.length})
-          </button>
-        </div>
-        {joinQueueError && (
-          <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
-            {joinQueueError}
-          </p>
-        )}
-        {joinRequests.length === 0 ? (
-          <p className="rounded-lg bg-slate-50 px-4 py-5 text-sm text-slate-500">
-            No pending membership requests.
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[850px] text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase text-slate-600">
-                <tr>
-                  <th className="px-3 py-3">Applicant</th>
-                  <th className="px-3 py-3">Employee ID</th>
-                  <th className="px-3 py-3">Phone</th>
-                  <th className="px-3 py-3">Verified Salary</th>
-                  <th className="px-3 py-3">Staff Status</th>
-                  <th className="px-3 py-3">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {joinRequests.map((application) => {
-                  const eligible = Boolean(application.approval_eligible) &&
-                    String(application.staff_status || '').toLowerCase() === 'active' &&
-                    Boolean(application.verified_phone_number) &&
-                    application.verified_monthly_salary != null &&
-                    Number.isFinite(Number(application.verified_monthly_salary));
-                  return (
-                    <tr key={application.id}>
-                      <td className="px-3 py-3">
-                        <strong className="block">{application.full_name}</strong>
-                        <span className="text-xs text-slate-500">{application.member_code}</span>
-                      </td>
-                      <td className="px-3 py-3">{application.employee_id}</td>
-                      <td className="px-3 py-3">{application.verified_phone_number || application.phone || '—'}</td>
-                      <td className="px-3 py-3">
-                        {application.verified_monthly_salary == null
-                          ? '—'
-                          : `${Number(application.verified_monthly_salary).toLocaleString()} ETB`}
-                      </td>
-                      <td className="px-3 py-3">
-                        <span className={eligible ? 'font-semibold text-emerald-700' : 'font-semibold text-red-700'}>
-                          {eligible
-                            ? application.staff_status
-                            : application.staff_status
-                              ? 'Verification mismatch'
-                              : 'Not found'}
-                        </span>
-                      </td>
-                      <td className="px-3 py-3">
-                        <div className="flex gap-2 whitespace-nowrap">
-                          <button
-                            type="button"
-                            disabled={!eligible || reviewingJoinRequestId === application.id}
-                            onClick={() => handleReviewJoinRequest(application, 'active')}
-                            className="rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            Approve
-                          </button>
-                          <button
-                            type="button"
-                            disabled={reviewingJoinRequestId === application.id}
-                            onClick={() => handleReviewJoinRequest(application, 'rejected')}
-                            className="rounded bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <h3 className="mb-1 text-lg font-bold text-slate-800">University Staff Database</h3>
         <p className="mb-4 text-sm text-slate-600">
@@ -493,9 +458,8 @@ export default function UsersPage({
         <StaffDatabaseUpload
           onNotify={onNotify}
           onUploadComplete={async () => {
-            const refreshes = [refreshJoinRequests()];
-            if (universityStaffOpen) refreshes.push(refreshUniversityStaff());
-            await Promise.all([...refreshes, onRefresh?.()]);
+            if (universityStaffOpen) await refreshUniversityStaff();
+            await onRefresh?.();
           }}
         />
         <div className="mt-4 border-t border-slate-200 pt-4">
@@ -647,13 +611,12 @@ export default function UsersPage({
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Password *')}</label>
-              <input
-                type="password"
+              <PasswordInput
                 value={newUser.password}
                 onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
                 required
                 minLength={6}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                className="w-full px-3 py-2 pr-11 border border-slate-300 rounded-lg text-sm"
               />
             </div>
             <div>
@@ -866,6 +829,25 @@ export default function UsersPage({
                   </td>
                   <td className="px-3 py-3 space-x-2 whitespace-nowrap">
                     <button
+                      type="button"
+                      onClick={() => openEditUser(u)}
+                      aria-label={`Edit user ${u.username}`}
+                      title="Edit user"
+                      className="inline-flex items-center justify-center rounded border border-slate-300 bg-white p-1.5 text-slate-600 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800"
+                    >
+                      <Pencil size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openDeleteUser(u)}
+                      disabled={Boolean(getDeleteGuardMessage(u)) || deletingUserId === u.id}
+                      aria-label={`Delete user ${u.username}`}
+                      title={getDeleteGuardMessage(u) || 'Delete user'}
+                      className="inline-flex items-center justify-center rounded border border-red-200 bg-white p-1.5 text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                    <button
                       onClick={() => handleResetPassword(u)}
                       className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 cursor-pointer"
                     >
@@ -886,6 +868,164 @@ export default function UsersPage({
           </table>
         </div>
       </div>
+      {editingUser && editUserForm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-user-title"
+            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl bg-white p-6 shadow-2xl"
+          >
+            <h2 id="edit-user-title" className="text-lg font-bold text-slate-900">Edit user account</h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Update account details for {editingUser.username}.
+            </p>
+            <form onSubmit={handleUpdateUser} className="mt-5 space-y-4">
+              <label className="block text-sm font-medium text-slate-700">
+                Full name
+                <input
+                  type="text"
+                  required
+                  maxLength={200}
+                  autoComplete="name"
+                  value={editUserForm.full_name}
+                  onChange={(event) => setEditUserForm((form) => ({ ...form, full_name: event.target.value }))}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-100"
+                />
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Username
+                <input
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={32}
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={editUserForm.username}
+                  onChange={(event) => setEditUserForm((form) => ({ ...form, username: event.target.value }))}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-100"
+                />
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Email
+                <input
+                  type="text"
+                  inputMode="email"
+                  maxLength={254}
+                  autoComplete="email"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={editUserForm.email}
+                  onChange={(event) => setEditUserForm((form) => ({ ...form, email: event.target.value }))}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-100"
+                />
+              </label>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-sm font-medium text-slate-700">
+                  Role
+                  <select
+                    value={editUserForm.role}
+                    disabled={Number(editingUser.id) === Number(user.id)}
+                    onChange={(event) => setEditUserForm((form) => ({ ...form, role: event.target.value }))}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
+                  >
+                    {ROLES.map((roleOption) => (
+                      <option key={roleOption.value} value={roleOption.value}>{roleOption.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm font-medium text-slate-700">
+                  Status
+                  <select
+                    value={editUserForm.status}
+                    disabled={Number(editingUser.id) === Number(user.id)}
+                    onChange={(event) => setEditUserForm((form) => ({ ...form, status: event.target.value }))}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
+                  >
+                    <option value="active">Active</option>
+                    <option value="disabled">Disabled</option>
+                  </select>
+                </label>
+              </div>
+              {Number(editingUser.id) === Number(user.id) && (
+                <p className="text-xs text-slate-500">
+                  Your own admin role and account status cannot be changed here.
+                </p>
+              )}
+              {editUserError && (
+                <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                  {editUserError}
+                </p>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={savingUserEdit}
+                  onClick={() => {
+                    setEditingUser(null);
+                    setEditUserForm(null);
+                    setEditUserError('');
+                  }}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingUserEdit}
+                  className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {savingUserEdit ? 'Saving…' : 'Save changes'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+      {deleteTargetUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-user-title"
+            className="w-full max-w-md rounded-xl bg-white p-6 shadow-2xl"
+          >
+            <h2 id="delete-user-title" className="text-lg font-bold text-slate-900">Delete user account?</h2>
+            <p className="mt-2 text-sm text-slate-600">
+              Permanently delete {deleteTargetUser.full_name} ({deleteTargetUser.username})? Audit history is retained.
+              Accounts linked to SACCO member history cannot be hard-deleted; disable those accounts instead.
+            </p>
+            {deleteUserError && (
+              <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                {deleteUserError}
+              </p>
+            )}
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingUserId === deleteTargetUser.id}
+                onClick={() => {
+                  setDeleteTargetUser(null);
+                  setDeleteUserError('');
+                }}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingUserId === deleteTargetUser.id}
+                onClick={handleDeleteUser}
+                className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Trash2 size={15} /> {deletingUserId === deleteTargetUser.id ? 'Deleting…' : 'Delete user'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

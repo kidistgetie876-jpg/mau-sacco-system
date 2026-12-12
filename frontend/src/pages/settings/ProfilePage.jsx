@@ -14,7 +14,6 @@ export default function ProfilePage({
   onUsernameSaved,
   onRecoveryEmailSaved,
   onNotify,
-  onNavigate,
 }) {
   const { t } = useLanguage();
   const [selectedPhoto, setSelectedPhoto] = useState('');
@@ -55,7 +54,7 @@ export default function ProfilePage({
       : []),
   ].filter(([, value]) => value);
 
-  const savedPhotoUrl = getProfilePhotoUrl(user.profile_photo_url);
+  const savedPhotoUrl = getProfilePhotoUrl(user.profile_photo_url, user.profile_photo_version);
   const visiblePhotoUrl = selectedPhoto || (
     failedPhotoUrl === user.profile_photo_url ? '' : savedPhotoUrl
   );
@@ -93,12 +92,22 @@ export default function ProfilePage({
       const response = await api.post('/users/profile-photo', {
         imageData: selectedPhoto,
       });
-      onProfilePhotoSaved(response.data.profile_photo_url);
+      const profilePhotoUrl = response.data.user?.profile_photo_url
+        || response.data.profile_photo_url;
+      if (typeof profilePhotoUrl !== 'string' || !profilePhotoUrl) {
+        throw new Error('The saved profile photo URL was not returned by the server.');
+      }
+      onProfilePhotoSaved({
+        ...response.data.user,
+        profile_photo_url: profilePhotoUrl,
+      });
       setSelectedPhoto('');
       onNotify('success', 'Profile photo updated successfully.');
-      onNavigate('dashboard');
     } catch (error) {
-      onNotify('error', error.response?.data?.error || 'Failed to update your profile photo.');
+      onNotify(
+        'error',
+        error.response?.data?.error || error.message || 'Failed to update your profile photo.'
+      );
     } finally {
       setSavingPhoto(false);
     }

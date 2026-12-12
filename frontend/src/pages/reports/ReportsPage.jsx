@@ -20,6 +20,9 @@ export default function ReportsPage({ reportSummary, loansList = [] }) {
   const loans = reportSummary.loans || {};
   const repayments = reportSummary.repayments || {};
   const ledger = reportSummary.ledger || {};
+  const establishmentCapitalEntries = Array.isArray(ledger.establishment_capital_entries)
+    ? ledger.establishment_capital_entries
+    : [];
   const decidedLoans = (Array.isArray(loansList) ? loansList : [])
     .filter((loan) => loan && loan.status !== 'pending_committee');
 
@@ -90,6 +93,49 @@ export default function ReportsPage({ reportSummary, loansList = [] }) {
           <div className="flex justify-between"><span>Net Financial Balance:</span><strong className="text-blue-900">{formatAmount(ledger.net_balance)} ETB</strong></div>
         </div>
       </div>
+
+      <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+        <div className="mb-4 flex flex-wrap items-baseline justify-between gap-3">
+          <div>
+            <h4 className="font-bold text-blue-900">{t('Establishment / Seed Capital — Cooperative Treasury')}</h4>
+            <p className="mt-1 text-xs text-slate-500">
+              {t('Opening capital is treasury income and is separate from individual member savings.')}
+            </p>
+          </div>
+          <strong className="text-blue-900">
+            {formatAmount(ledger.establishment_capital_total)} ETB
+          </strong>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs sm:text-sm">
+            <thead className="bg-slate-50 text-xs uppercase text-slate-600">
+              <tr>
+                <th className="px-3 py-2">{t('Date')}</th>
+                <th className="px-3 py-2">{t('Amount (ETB)')}</th>
+                <th className="px-3 py-2">{t('Reference / Voucher Number')}</th>
+                <th className="px-3 py-2">{t('Source Note')}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {establishmentCapitalEntries.map((entry) => (
+                <tr key={entry.id}>
+                  <td className="px-3 py-2">{String(entry.entry_date || '').slice(0, 10) || '—'}</td>
+                  <td className="px-3 py-2 font-semibold">{formatAmount(entry.amount)}</td>
+                  <td className="px-3 py-2 font-mono text-xs">{entry.bank_reference || '—'}</td>
+                  <td className="px-3 py-2 text-slate-600">{entry.description || '—'}</td>
+                </tr>
+              ))}
+              {establishmentCapitalEntries.length === 0 && (
+                <tr>
+                  <td colSpan="4" className="px-3 py-4 text-center text-slate-400">
+                    {t('No establishment capital entries recorded.')}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       {/* 5. Decision History */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">

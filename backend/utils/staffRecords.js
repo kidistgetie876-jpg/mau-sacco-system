@@ -23,17 +23,27 @@ function normalizeFullName(value) {
     .toLowerCase();
 }
 
+function normalizeGender(value) {
+  const gender = String(value ?? '').trim().toLocaleLowerCase();
+  if (gender === 'male' || gender === 'm') return 'male';
+  if (gender === 'female' || gender === 'f') return 'female';
+  return null;
+}
+
 function normalizePhone(value) {
-  let phone = String(value ?? '').trim().replace(/[\s().-]/g, '');
-  if (/^[79]\d{8}$/.test(phone)) phone = `0${phone}`;
-  if (!/^(?:0|\+?251)[79]\d{8}$/.test(phone)) return null;
-  const digits = phone.replace(/^\+/, '');
-  return digits.startsWith('0') ? `251${digits.slice(1)}` : digits;
+  const digits = String(value ?? '').replace(/\D/g, '');
+  const localNumber = digits.startsWith('251')
+    ? `0${digits.slice(3)}`
+    : digits.startsWith('0')
+      ? digits
+      : /^[79]\d{8}$/.test(digits)
+        ? `0${digits}`
+        : '';
+  return /^0[79]\d{8}$/.test(localNumber) ? localNumber : null;
 }
 
 function formatPhoneNumber(value) {
-  const normalized = normalizePhone(value);
-  return normalized ? `0${normalized.slice(3)}` : '';
+  return normalizePhone(value) || '';
 }
 
 function formatExcelDate(value, date1904 = false) {
@@ -79,8 +89,11 @@ function validateStaffRecord(record) {
   if (normalized.employee_id.length > 64) {
     errors.push('employee_id must be 64 characters or fewer.');
   }
-  if (!['male', 'female'].includes(normalized.gender.toLocaleLowerCase())) {
+  const gender = normalizeGender(normalized.gender);
+  if (!gender) {
     errors.push('gender must be Male or Female.');
+  } else {
+    normalized.gender = gender === 'male' ? 'Male' : 'Female';
   }
   if (!normalizePhone(normalized.phone_number)) {
     errors.push('phone_number must be a valid Ethiopian mobile number.');
@@ -108,9 +121,6 @@ function validateStaffRecord(record) {
     }
   }
 
-  normalized.gender = normalized.gender
-    ? normalized.gender[0].toLocaleUpperCase() + normalized.gender.slice(1).toLocaleLowerCase()
-    : '';
   normalized.status = normalized.status[0].toLocaleUpperCase() +
     normalized.status.slice(1).toLocaleLowerCase();
   normalized.phone_number = formatPhoneNumber(normalized.phone_number);
@@ -123,6 +133,7 @@ module.exports = {
   formatPhoneNumber,
   normalizeEmployeeId,
   normalizeFullName,
+  normalizeGender,
   normalizePhone,
   validateStaffRecord,
 };

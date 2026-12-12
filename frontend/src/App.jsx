@@ -7,6 +7,8 @@ import SystemShutdownCard from './components/SystemShutdownCard';
 import LoginPage from './pages/LoginPage';
 import LandingPage from './pages/LandingPage';
 import DashboardPage from './pages/DashboardPage';
+import OpeningCapitalPage from './pages/finance/OpeningCapitalPage';
+import FinanceMemberSalariesPage from './pages/finance/FinanceMemberSalariesPage';
 import MembersPage from './pages/members/MembersPage';
 import PassbookPage from './pages/savings/PassbookPage';
 import BankSlipsPage from './pages/savings/BankSlipsPage';
@@ -32,6 +34,8 @@ import { SystemStatusContext } from './contexts/SystemStatusContext';
 
 const TAB_ROUTES = {
   dashboard: '/dashboard',
+  opening_capital: '/opening-capital',
+  finance_member_salaries: '/member-salaries',
   profile: '/profile',
   saving_monthly_management: '/saving-monthly-management',
   withdrawal_requests: '/withdrawal-requests',
@@ -59,6 +63,8 @@ const ROUTE_TABS = Object.fromEntries(
   Object.entries(TAB_ROUTES).map(([tab, route]) => [route, tab])
 );
 const TAB_ROLES = {
+  opening_capital: ['finance'],
+  finance_member_salaries: ['finance'],
   saving_monthly_management: ['chairperson'],
   withdrawal_requests: ['chairperson'],
   withdrawal_disbursements: ['accountant'],
@@ -185,9 +191,10 @@ export default function App() {
     return () => window.removeEventListener('mau:unauthorized', handleUnauthorized);
   }, [handleLogout]);
 
-  const handleProfilePhotoSaved = (profilePhotoUrl) => {
-    const updatedUser = { ...user, profile_photo_url: profilePhotoUrl };
-    setUser(updatedUser);
+  const handleProfilePhotoSaved = (updatedUser) => {
+    setUser((currentUser) => currentUser
+      ? { ...currentUser, ...updatedUser, profile_photo_version: Date.now() }
+      : currentUser);
   };
 
   const handleRecoveryEmailSaved = (email) => {
@@ -196,6 +203,10 @@ export default function App() {
 
   const handleUsernameSaved = (username) => {
     setUser((currentUser) => currentUser ? { ...currentUser, username } : currentUser);
+  };
+
+  const handleFullNameSaved = (fullName) => {
+    setUser((currentUser) => currentUser ? { ...currentUser, full_name: fullName } : currentUser);
   };
 
   useEffect(() => {
@@ -645,6 +656,14 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'opening_capital' && user.role === 'finance' && (
+            <OpeningCapitalPage settings={settings} onNotify={notify} />
+          )}
+
+          {activeTab === 'finance_member_salaries' && user.role === 'finance' && (
+            <FinanceMemberSalariesPage />
+          )}
+
           {activeTab === 'profile' && (
             <ProfilePage
               user={user}
@@ -653,7 +672,6 @@ export default function App() {
               onUsernameSaved={handleUsernameSaved}
               onRecoveryEmailSaved={handleRecoveryEmailSaved}
               onNotify={notify}
-              onNavigate={setActiveTab}
             />
           )}
 
@@ -677,11 +695,12 @@ export default function App() {
               onNotify={notify}
               onUsernameSaved={handleUsernameSaved}
               onRecoveryEmailSaved={handleRecoveryEmailSaved}
+              onFullNameSaved={handleFullNameSaved}
             />
           )}
 
           {activeTab === 'system_lockdown' && isAdmin && (
-            <SystemAccessPage onNotify={notify} />
+            <SystemAccessPage onNotify={notify} onRefresh={() => loadData(user)} />
           )}
 
           {activeTab === 'policy_settings' && user.role === 'chairperson' && (

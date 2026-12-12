@@ -48,6 +48,7 @@ function initializeDatabase() {
       password_hash TEXT NOT NULL,
       full_name TEXT NOT NULL,
       email TEXT,
+      profile_photo_url TEXT,
       employee_id TEXT,
       gender TEXT,
       phone_number TEXT,
@@ -348,6 +349,8 @@ function initializeDatabase() {
       ledger_no TEXT,
       staff_category TEXT NOT NULL CHECK (staff_category IN ('academic', 'admin')),
       saving_amount REAL NOT NULL DEFAULT 0,
+      share_amount REAL NOT NULL DEFAULT 0,
+      share_qty INTEGER NOT NULL DEFAULT 0,
       loan_repayment_amount REAL NOT NULL DEFAULT 0,
       total_amount REAL NOT NULL DEFAULT 0,
       remarks TEXT,
@@ -361,6 +364,10 @@ function initializeDatabase() {
     CREATE TABLE IF NOT EXISTS payroll_approval_batches (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       payroll_period TEXT NOT NULL,
+      effective_date TEXT,
+      deduction_type TEXT CHECK (
+        deduction_type IS NULL OR deduction_type IN ('share', 'saving', 'both')
+      ),
       status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
       member_count INTEGER NOT NULL DEFAULT 0,
       total_amount REAL NOT NULL DEFAULT 0,
@@ -399,6 +406,9 @@ function initializeDatabase() {
         saving_account_type IN ('regular_saving', 'non_regular_saving')
       ),
       saving_amount REAL NOT NULL DEFAULT 0,
+      share_amount REAL NOT NULL DEFAULT 0,
+      share_qty INTEGER NOT NULL DEFAULT 0,
+      unit_share_price REAL NOT NULL DEFAULT 0,
       loan_repayment_amount REAL NOT NULL DEFAULT 0,
       loan_id INTEGER,
       loan_schedule_id INTEGER,
@@ -1026,6 +1036,29 @@ function initializeDatabase() {
       db.exec(`ALTER TABLE users ADD COLUMN ${column} ${definition};`);
     }
   }
+  const payrollDeductionColumns = new Set(
+    db.prepare('PRAGMA table_info(payroll_deductions)').all().map((column) => column.name)
+  );
+  for (const [column, definition] of [
+    ['share_amount', 'REAL NOT NULL DEFAULT 0'],
+    ['share_qty', 'INTEGER NOT NULL DEFAULT 0'],
+  ]) {
+    if (!payrollDeductionColumns.has(column)) {
+      db.exec(`ALTER TABLE payroll_deductions ADD COLUMN ${column} ${definition};`);
+    }
+  }
+  const payrollItemColumns = new Set(
+    db.prepare('PRAGMA table_info(payroll_approval_items)').all().map((column) => column.name)
+  );
+  for (const [column, definition] of [
+    ['share_amount', 'REAL NOT NULL DEFAULT 0'],
+    ['share_qty', 'INTEGER NOT NULL DEFAULT 0'],
+    ['unit_share_price', 'REAL NOT NULL DEFAULT 0'],
+  ]) {
+    if (!payrollItemColumns.has(column)) {
+      db.exec(`ALTER TABLE payroll_approval_items ADD COLUMN ${column} ${definition};`);
+    }
+  }
   const universityStaffColumns = new Set(
     db.prepare('PRAGMA table_info(university_staff)').all().map((column) => column.name)
   );
@@ -1119,6 +1152,8 @@ function initializeDatabase() {
   }
 
   for (const [column, definition] of [
+    ['effective_date', 'TEXT'],
+    ['deduction_type', "TEXT CHECK (deduction_type IS NULL OR deduction_type IN ('share', 'saving', 'both'))"],
     ['bank_reference', 'TEXT'],
     ['verified_amount', 'REAL'],
     ['workflow_stage', "TEXT NOT NULL DEFAULT 'submitted' CHECK (workflow_stage IN ('authorized', 'submitted', 'approved', 'rejected'))"],

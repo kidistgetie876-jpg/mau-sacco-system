@@ -3,34 +3,49 @@ const bcrypt = require('bcryptjs');
 const { db } = require('../database/db');
 const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/auth');
 const { getSetting } = require('../utils/settingsHelper');
+const { getMemberWarningTransition } = require('../utils/memberWarnings');
 const { deleteMemberRecords, normalizeIds } = require('../utils/deletionHelpers');
 const { parseValidatedImageDataUrl } = require('../utils/imageData');
 const {
+  formatPhoneNumber,
+  normalizeEmployeeId,
   normalizeFullName,
+  normalizeGender,
   normalizePhone,
 } = require('../utils/staffRecords');
 
 const router = express.Router();
 const SHARE_PRICE = 100;
 
-function isValidMauPhone(phone) {
-  if (typeof phone !== 'string') return false;
-  const normalizedPhone = phone.trim().replace(/[\s().-]/g, '');
-  return /^(?:0|\+?251)[79]\d{8}$/.test(normalizedPhone);
+function getShareUnitPrice() {
+  const shareUnitPrice = getSetting('share_unit_price');
+  if (shareUnitPrice <= 0) {
+    const error = new Error('The share unit price setting must be greater than zero.');
+    error.status = 503;
+    throw error;
+  }
+  return shareUnitPrice;
 }
 
-function findActiveUniversityStaff({ employeeId, fullName, phone }) {
-  if (!employeeId || !fullName || !phone) return null;
+function isValidMauPhone(phone) {
+  return typeof phone === 'string' && normalizePhone(phone) !== null;
+}
+
+function findActiveUniversityStaff({ employeeId, fullName, gender, phone }) {
+  const normalizedEmployeeId = normalizeEmployeeId(employeeId);
+  const normalizedGender = normalizeGender(gender);
+  if (!normalizedEmployeeId || !fullName || !normalizedGender || !phone) return null;
   const staff = db.prepare(`
-    SELECT employee_id, user_id, full_name, phone_number, monthly_salary, status
+    SELECT employee_id, user_id, full_name, gender, phone_number, monthly_salary, status
     FROM university_staff
-    WHERE lower(trim(employee_id)) = lower(trim(?))
+    WHERE lower(trim(employee_id)) = ?
     LIMIT 1
-  `).get(employeeId);
+  `).get(normalizedEmployeeId);
   if (
     !staff ||
     String(staff.status).trim().toLocaleLowerCase() !== 'active' ||
     normalizeFullName(staff.full_name) !== normalizeFullName(fullName) ||
+    normalizeGender(staff.gender) !== normalizedGender ||
     normalizePhone(staff.phone_number) !== normalizePhone(phone)
   ) {
     return null;
@@ -38,23 +53,91 @@ function findActiveUniversityStaff({ employeeId, fullName, phone }) {
   return staff;
 }
 
-function findActiveStaffForApproval(employeeId, fullName) {
+function findActiveStaffForApproval(employeeId, fullName, gender, phone) {
+  const normalizedEmployeeId = normalizeEmployeeId(employeeId);
+  const normalizedGender = normalizeGender(gender);
+  if (!normalizedEmployeeId || !normalizedGender) return null;
   const staff = db.prepare(`
-    SELECT employee_id, full_name, phone_number, monthly_salary, status
+    SELECT employee_id, full_name, gender, phone_number, monthly_salary, status
     FROM university_staff
-    WHERE lower(trim(employee_id)) = lower(trim(?))
+    WHERE lower(trim(employee_id)) = ?
     LIMIT 1
-  `).get(employeeId);
+  `).get(normalizedEmployeeId);
+  if (!staff) return null;
+  const normalizedStaffPhone = normalizePhone(staff.phone_number);
+  const normalizedApplicantPhone = normalizePhone(phone);
   if (
-    !staff ||
     String(staff.status).trim().toLocaleLowerCase() !== 'active' ||
     normalizeFullName(staff.full_name) !== normalizeFullName(fullName) ||
-    !normalizePhone(staff.phone_number) ||
+    normalizeGender(staff.gender) !== normalizedGender ||
+    !normalizedStaffPhone ||
+    normalizedStaffPhone !== normalizedApplicantPhone ||
     !Number.isFinite(Number(staff.monthly_salary))
   ) {
     return null;
   }
   return staff;
+}
+
+function findExistingMembershipOrAccount(employeeId, staffUserId = null) {
+  const normalizedEmployeeId = normalizeEmployeeId(employeeId);
+  if (!normalizedEmployeeId) return null;
+
+  const membership = db.prepare(`
+    SELECT id FROM members WHERE lower(trim(employee_id)) = ? LIMIT 1
+  `).get(normalizedEmployeeId);
+  if (membership) return 'membership';
+
+  const account = staffUserId != null
+    ? db.prepare(`
+      SELECT id FROM users
+      WHERE id = ? OR lower(trim(employee_id)) = ?
+      LIMIT 1
+    `).get(staffUserId, normalizedEmployeeId)
+    : db.prepare(`
+      SELECT id FROM users WHERE lower(trim(employee_id)) = ? LIMIT 1
+    `).get(normalizedEmployeeId);
+  return account ? 'account' : null;
+}
+
+function findUsernameConflict(username) {
+  const normalizedUsername = String(username ?? '').trim().toLocaleLowerCase();
+  if (!normalizedUsername) return null;
+  return db.prepare(`
+    SELECT u.id,
+      EXISTS (
+        SELECT 1 FROM members m
+        WHERE m.user_id = u.id AND m.status = 'pending'
+      ) AS is_pending_application
+    FROM users u
+    WHERE lower(trim(u.username)) = ?
+    LIMIT 1
+  `).get(normalizedUsername);
+}
+
+function getPendingMembershipApplications() {
+  return db.prepare(`
+    SELECT m.*, u.username,
+      s.phone_number AS verified_phone_number,
+      s.monthly_salary AS verified_monthly_salary,
+      s.status AS staff_status
+    FROM members m
+    LEFT JOIN users u ON u.id = m.user_id
+    LEFT JOIN university_staff s
+      ON lower(trim(s.employee_id)) = lower(trim(m.employee_id))
+    WHERE m.status = 'pending'
+    ORDER BY m.joined_at ASC, m.id ASC
+  `).all().map((application) => ({
+    ...application,
+    approval_eligible: Boolean(
+      findActiveStaffForApproval(
+        application.employee_id,
+        application.full_name,
+        application.gender,
+        application.phone
+      )
+    ),
+  }));
 }
 
 function nextMemberCode() {
@@ -73,6 +156,7 @@ function nextMemberCode() {
 router.get('/registration-fee', (req, res) => {
   const registrationFee = getSetting('registration_fee');
   const minimumMonthlySalary = getSetting('min_monthly_salary');
+  const shareUnitPrice = getShareUnitPrice();
   if (!Number.isFinite(registrationFee) || registrationFee < 0) {
     return res.status(500).json({ error: 'The registration fee setting is invalid.' });
   }
@@ -83,28 +167,92 @@ router.get('/registration-fee', (req, res) => {
   res.json({
     registration_fee: registrationFee,
     min_monthly_salary: minimumMonthlySalary,
-    share_unit_price: SHARE_PRICE,
+    share_unit_price: shareUnitPrice,
   });
 });
 
 router.post('/eligibility', (req, res) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const { employee_id: employeeId, full_name: fullName, phone } = body;
+  const {
+    employee_id: employeeId,
+    full_name: fullName,
+    gender,
+    phone_number: phoneNumber,
+    username,
+  } = body;
+  const phone = phoneNumber ?? body.phone;
+  if (typeof employeeId !== 'string' || !employeeId.trim()) {
+    return res.status(400).json({ error: 'Employee ID is required.' });
+  }
+  if (typeof fullName !== 'string' || !fullName.trim()) {
+    return res.status(400).json({ error: 'Full Name is required.' });
+  }
+  if (typeof gender !== 'string' || !normalizeGender(gender)) {
+    return res.status(400).json({ error: 'Select Male or Female for Gender.' });
+  }
+  if (typeof phone !== 'string' || !phone.trim()) {
+    return res.status(400).json({ error: 'Phone Number is required.' });
+  }
+  if (!isValidMauPhone(phone)) {
+    return res.status(400).json({
+      error: 'Phone Number must be a 10-digit Ethiopian mobile number starting with 09 or 07, or use +251 format.',
+    });
+  }
+  if (typeof username !== 'string' || !username.trim()) {
+    return res.status(400).json({ error: 'Username is required.' });
+  }
   if (
-    typeof employeeId !== 'string' ||
-    !employeeId.trim() ||
-    typeof fullName !== 'string' ||
-    !fullName.trim() ||
-    !isValidMauPhone(phone)
+    username.trim().length > 200 ||
+    /[\u0000-\u001f\u007f]/.test(username)
   ) {
-    return res.status(400).json({ error: 'Enter your employee ID, full name, and a valid phone number.' });
+    return res.status(400).json({ error: 'Username must be 200 characters or fewer and cannot contain control characters.' });
   }
   res.set('Cache-Control', 'no-store');
-  const staff = findActiveUniversityStaff({ employeeId, fullName, phone });
+  const normalizedEmployeeId = normalizeEmployeeId(employeeId);
+  const staff = db.prepare(`
+    SELECT employee_id, user_id, full_name, gender, phone_number, monthly_salary, status
+    FROM university_staff
+    WHERE lower(trim(employee_id)) = ?
+    LIMIT 1
+  `).get(normalizedEmployeeId);
   if (!staff) {
     return res.json({
       eligible: false,
-      error: 'Your details are not in the active university staff database. You cannot send this request.',
+      error: 'Employee ID was not found in the university staff database.',
+    });
+  }
+  if (String(staff.status).trim().toLocaleLowerCase() !== 'active') {
+    return res.json({ eligible: false, error: 'The university staff record is not active.' });
+  }
+  if (normalizeFullName(staff.full_name) !== normalizeFullName(fullName)) {
+    return res.json({ eligible: false, error: 'Full Name does not match the university staff record.' });
+  }
+  if (normalizeGender(staff.gender) !== normalizeGender(gender)) {
+    return res.json({ eligible: false, error: 'Gender does not match the university staff record.' });
+  }
+  if (normalizePhone(staff.phone_number) !== normalizePhone(phone)) {
+    return res.json({ eligible: false, error: 'Phone Number does not match the university staff record.' });
+  }
+  const existing = findExistingMembershipOrAccount(employeeId, staff.user_id);
+  if (existing === 'membership') {
+    return res.json({
+      eligible: false,
+      error: 'A membership request or membership record already exists for this employee ID.',
+    });
+  }
+  if (existing === 'account') {
+    return res.json({
+      eligible: false,
+      error: 'A staff account is already linked to this employee ID. Contact the SACCO Admin.',
+    });
+  }
+  const usernameConflict = findUsernameConflict(username);
+  if (usernameConflict) {
+    return res.json({
+      eligible: false,
+      error: usernameConflict.is_pending_application
+        ? 'That username is reserved by a pending membership application. Choose another username.'
+        : 'That username is already taken. Choose another username.',
     });
   }
   return res.json({
@@ -116,7 +264,7 @@ router.post('/eligibility', (req, res) => {
 router.get(
   '/admin-queue',
   authenticateToken,
-  authorizeRoles('admin'),
+  authorizeRoles('chairperson'),
   (req, res) => {
     const applications = db.prepare(`
       SELECT m.id, m.member_code, m.employee_id, m.full_name, m.gender, m.phone,
@@ -133,9 +281,37 @@ router.get(
     return res.json(applications.map((application) => ({
       ...application,
       approval_eligible: Boolean(
-        findActiveStaffForApproval(application.employee_id, application.full_name)
+        findActiveStaffForApproval(
+          application.employee_id,
+          application.full_name,
+          application.gender,
+          application.phone
+        )
       ),
     })));
+  }
+);
+
+router.get(
+  '/chairperson-queue/count',
+  authenticateToken,
+  authorizeRoles('chairperson'),
+  (req, res) => {
+    const count = db.prepare(`
+      SELECT COUNT(*) AS count FROM members WHERE status = 'pending'
+    `).get().count;
+    res.set('Cache-Control', 'no-store');
+    return res.json({ count: Number(count) });
+  }
+);
+
+router.get(
+  '/chairperson-queue',
+  authenticateToken,
+  authorizeRoles('chairperson'),
+  (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    return res.json(getPendingMembershipApplications());
   }
 );
 
@@ -528,9 +704,11 @@ router.post('/apply', (req, res) => {
       error: 'Complete all required staff, gender, interest preference, address, beneficiary, username, and password fields.',
     });
   }
-  if (!['Male', 'Female'].includes(gender)) {
+  const normalizedGender = normalizeGender(gender);
+  if (!normalizedGender) {
     return res.status(400).json({ error: 'Choose Male or Female for gender.' });
   }
+  const applicationGender = normalizedGender === 'male' ? 'Male' : 'Female';
   if (!['conventional', 'interest_free'].includes(interest_preference)) {
     return res.status(400).json({ error: 'Choose Conventional (With Interest) or Interest-Free.' });
   }
@@ -543,7 +721,12 @@ router.post('/apply', (req, res) => {
   if (!isValidMauPhone(phone)) {
     return res.status(400).json({ error: 'Enter a valid Ethiopian mobile phone number, such as 0912345678 or +251912345678.' });
   }
-  const verifiedStaff = findActiveUniversityStaff({ employeeId: employee_id, fullName: full_name, phone });
+  const verifiedStaff = findActiveUniversityStaff({
+    employeeId: employee_id,
+    fullName: full_name,
+    gender,
+    phone,
+  });
   if (!verifiedStaff) {
     return res.status(403).json({
       error: 'Your details are not in the active university staff database. You cannot send this request.',
@@ -616,7 +799,8 @@ router.post('/apply', (req, res) => {
   ) {
     return res.status(400).json({ error: 'Enter a valid positive number of shares.' });
   }
-  const calculatedShareAmount = Number((shareCount * SHARE_PRICE).toFixed(2));
+  const shareUnitPrice = getShareUnitPrice();
+  const calculatedShareAmount = Number((shareCount * shareUnitPrice).toFixed(2));
   const submittedShareAmount = Number(requested_share_amount);
   if (
     !['number', 'string'].includes(typeof requested_share_amount) ||
@@ -627,7 +811,7 @@ router.post('/apply', (req, res) => {
   }
   if (Number(submittedShareAmount.toFixed(2)) !== calculatedShareAmount) {
     return res.status(400).json({
-      error: `Share amount must equal ${SHARE_PRICE} ETB per share.`,
+      error: `Share amount must equal ${shareUnitPrice} ETB per share.`,
     });
   }
   if (
@@ -662,10 +846,11 @@ router.post('/apply', (req, res) => {
   db.exec('BEGIN IMMEDIATE');
   try {
     const cleanUsername = username.trim();
-    const cleanEmployeeId = employee_id.trim();
+    const submittedEmployeeId = employee_id.trim();
     const currentVerifiedStaff = findActiveUniversityStaff({
-      employeeId: cleanEmployeeId,
+      employeeId: submittedEmployeeId,
       fullName: full_name,
+      gender,
       phone,
     });
     if (!currentVerifiedStaff) {
@@ -674,74 +859,59 @@ router.post('/apply', (req, res) => {
         error: 'Your details are not in the active university staff database. You cannot send this request.',
       });
     }
+    const cleanEmployeeId = currentVerifiedStaff.employee_id.trim();
     if (Number(currentVerifiedStaff.monthly_salary) !== salary) {
       db.exec('ROLLBACK');
       return res.status(409).json({
         error: 'Your verified monthly salary changed. Recheck your staff details and submit the request again.',
       });
     }
-    if (db.prepare(`
-      SELECT id FROM members
-      WHERE lower(trim(employee_id)) = lower(trim(?))
-    `).get(cleanEmployeeId)) {
+    const existing = findExistingMembershipOrAccount(
+      cleanEmployeeId,
+      currentVerifiedStaff.user_id
+    );
+    if (existing === 'membership') {
       db.exec('ROLLBACK');
-      return res.status(409).json({ error: 'A membership record already exists for this employee ID.' });
+      return res.status(409).json({
+        error: 'A membership request or membership record already exists for this employee ID.',
+      });
+    }
+    if (existing === 'account') {
+      db.exec('ROLLBACK');
+      return res.status(409).json({
+        error: 'A staff account is already linked to this employee ID. Contact the SACCO Admin.',
+      });
     }
 
-    let userId = null;
-    const linkedUser = currentVerifiedStaff.user_id
-      ? db.prepare('SELECT id, username, role, password_hash FROM users WHERE id = ?')
-        .get(currentVerifiedStaff.user_id)
-      : null;
-    if (linkedUser) {
-      if (linkedUser.username.toLowerCase() !== cleanUsername.toLowerCase()) {
-        db.exec('ROLLBACK');
-        return res.status(403).json({
-          error: 'Use the username assigned to your staff account.',
-        });
-      }
-      if (linkedUser.role !== 'member') {
-        db.exec('ROLLBACK');
-        return res.status(403).json({
-          error: 'Your account is not assigned the Member role. Contact the Admin before submitting your membership request.',
-        });
-      }
-      if (!bcrypt.compareSync(password, linkedUser.password_hash)) {
-        db.exec('ROLLBACK');
-        return res.status(403).json({
-          error: 'The password does not match your staff account. Contact the Admin to reset your password.',
-        });
-      }
-      userId = linkedUser.id;
-      db.prepare(`
-        UPDATE users SET is_active = 0, status = 'Inactive', updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `).run(userId);
-    } else {
-      if (db.prepare('SELECT id FROM users WHERE username = ?').get(cleanUsername)) {
-        db.exec('ROLLBACK');
-        return res.status(409).json({ error: 'Username already exists.' });
-      }
-      const userResult = db.prepare(`
-        INSERT INTO users (
-          username, password_hash, full_name, role, is_active, status, employee_id, gender,
-          phone_number, monthly_salary
-        ) VALUES (?, ?, ?, 'member', 0, 'Inactive', ?, ?, ?, ?)
-      `).run(
-        cleanUsername,
-        bcrypt.hashSync(password, 10),
-        full_name.trim(),
-        cleanEmployeeId,
-        gender,
-        currentVerifiedStaff.phone_number,
-        salary
-      );
-      userId = Number(userResult.lastInsertRowid);
-      db.prepare(`
-        UPDATE university_staff SET user_id = ?
-        WHERE lower(trim(employee_id)) = lower(trim(?))
-      `).run(userId, cleanEmployeeId);
+    const usernameConflict = findUsernameConflict(cleanUsername);
+    if (usernameConflict) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({
+        error: usernameConflict.is_pending_application
+          ? 'That username is reserved by a pending membership application. Choose another username.'
+          : 'That username is already taken. Choose another username.',
+      });
     }
+
+    const userResult = db.prepare(`
+      INSERT INTO users (
+        username, password_hash, full_name, role, is_active, status, employee_id, gender,
+        phone_number, monthly_salary
+      ) VALUES (?, ?, ?, 'member', 0, 'Inactive', ?, ?, ?, ?)
+    `).run(
+      cleanUsername,
+      bcrypt.hashSync(password, 10),
+      full_name.trim(),
+      cleanEmployeeId,
+      applicationGender,
+      formatPhoneNumber(currentVerifiedStaff.phone_number),
+      salary
+    );
+    const userId = Number(userResult.lastInsertRowid);
+    db.prepare(`
+      UPDATE university_staff SET user_id = ?
+      WHERE lower(trim(employee_id)) = ?
+    `).run(userId, normalizeEmployeeId(cleanEmployeeId));
     const memberCode = nextMemberCode();
     db.prepare(`
       INSERT INTO members (
@@ -755,11 +925,11 @@ router.post('/apply', (req, res) => {
       cleanEmployeeId,
       memberCode,
       full_name.trim(),
-      gender,
+      applicationGender,
       interest_preference,
       job_title.trim(),
       department.trim(),
-      currentVerifiedStaff.phone_number.trim(),
+      formatPhoneNumber(currentVerifiedStaff.phone_number),
       zone.trim(),
       woreda.trim(),
       kebele.trim(),
@@ -816,12 +986,13 @@ router.get('/application-status', (req, res) => {
            m.rejection_reason, m.joined_at, u.username
     FROM members m
     LEFT JOIN users u ON u.id = m.user_id
-    WHERE m.employee_id = ? COLLATE NOCASE
+    WHERE lower(trim(m.employee_id)) = ?
+       OR m.phone = ?
        OR m.phone = ?
        OR m.member_code = ? COLLATE NOCASE
     ORDER BY m.id DESC
     LIMIT 1
-  `).get(query, query, query);
+  `).get(normalizeEmployeeId(query), query, formatPhoneNumber(query), query);
   if (!application) return res.status(404).json({ error: 'No membership application was found for that information.' });
   res.json(application);
 });
@@ -849,6 +1020,68 @@ router.get('/:id/warnings', authenticateToken, authorizeRoles('member'), (req, r
 
   res.set('Cache-Control', 'no-store');
   res.json(warnings);
+});
+
+router.get('/:id/exit-preview', authenticateToken, authorizeRoles('chairperson'), (req, res) => {
+  const memberId = Number(req.params.id);
+  if (!Number.isSafeInteger(memberId) || memberId <= 0) {
+    return res.status(400).json({ error: 'A valid member ID is required.' });
+  }
+
+  const member = db.prepare(`
+    SELECT id, member_code, full_name, status, warning_count, registration_fee,
+           regular_saving_balance, non_regular_saving_balance, share_count, share_balance
+    FROM members
+    WHERE id = ?
+  `).get(memberId);
+  if (!member) return res.status(404).json({ error: 'Member not found.' });
+  if (member.status === 'resigned') {
+    return res.status(400).json({ error: 'Member account is already settled and closed.' });
+  }
+
+  const loanDebt = Number(db.prepare(`
+    SELECT COALESCE(SUM(remaining_balance), 0) AS balance
+    FROM loans
+    WHERE member_id = ? AND status IN ('approved', 'disbursed')
+  `).get(memberId).balance || 0);
+  const warnings = db.prepare(`
+    SELECT w.warning_number, w.reason, w.notes, w.issued_at,
+           u.full_name AS issued_by_name
+    FROM warnings w
+    LEFT JOIN users u ON u.id = w.issued_by
+    WHERE w.member_id = ?
+    ORDER BY w.warning_number ASC, w.issued_at ASC, w.id ASC
+  `).all(memberId);
+  const warningCount = Math.max(
+    Number(member.warning_count) || 0,
+    ...warnings.map((warning) => Number(warning.warning_number) || 0)
+  );
+  const regularSavings = Number(member.regular_saving_balance || 0);
+  const nonRegularSavings = Number(member.non_regular_saving_balance || 0);
+  const shareBalance = Number(member.share_balance || 0);
+  const grossCapital = Number((regularSavings + nonRegularSavings + shareBalance).toFixed(2));
+  const netPayout = Number((grossCapital - loanDebt).toFixed(2));
+
+  res.set('Cache-Control', 'no-store');
+  return res.json({
+    member: {
+      id: member.id,
+      member_code: member.member_code,
+      full_name: member.full_name,
+      status: member.status,
+      warning_count: warningCount,
+    },
+    regular_savings: regularSavings,
+    non_regular_savings: nonRegularSavings,
+    share_count: Number(member.share_count || 0),
+    share_balance: shareBalance,
+    active_loan_balance: loanDebt,
+    registration_fee_retained: Number(member.registration_fee || 0),
+    gross_capital: grossCapital,
+    net_payout: netPayout,
+    can_settle: netPayout >= 0,
+    warning_history: warnings,
+  });
 });
 
 router.get('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant', 'finance'), (req, res) => {
@@ -1018,14 +1251,15 @@ router.post(
     ) {
       return res.status(400).json({ error: 'Enter a valid positive number of shares.' });
     }
-    const shareAmount = Number((shareCount * SHARE_PRICE).toFixed(2));
+    const shareUnitPrice = getShareUnitPrice();
+    const shareAmount = Number((shareCount * shareUnitPrice).toFixed(2));
     const submittedShareAmount = Number(requested_share_amount);
     if (
       !['number', 'string'].includes(typeof requested_share_amount) ||
       !Number.isFinite(submittedShareAmount) ||
       Number(submittedShareAmount.toFixed(2)) !== shareAmount
     ) {
-      return res.status(400).json({ error: `Share amount must equal ${SHARE_PRICE} ETB per share.` });
+      return res.status(400).json({ error: `Share amount must equal ${shareUnitPrice} ETB per share.` });
     }
 
     const regFee = getSetting('registration_fee');
@@ -1127,8 +1361,10 @@ router.post(
 
       if (status === 'active') {
         db.prepare(`
-          INSERT INTO financial_ledger (entry_type, category, amount, description, recorded_by, member_id)
-          VALUES ('income', 'registration_fee', ?, ?, ?, ?)
+          INSERT INTO financial_ledger (
+            entry_type, category, amount, description, recorded_by, member_id, affects_treasury
+          )
+          VALUES ('income', 'registration_fee', ?, ?, ?, ?, 1)
         `).run(regFee, `Registration fee for ${memberCode} (${full_name})`, req.user.id, memberId);
       }
 
@@ -1444,7 +1680,7 @@ router.post(
 );
 
 // Approve / update member status
-router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson', 'admin'), (req, res) => {
+router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson'), (req, res) => {
   const memberId = Number(req.params.id);
   const { status, rejection_reason } = req.body || {};
   if (!['active', 'rejected', 'suspended', 'resigned'].includes(status)) {
@@ -1462,13 +1698,8 @@ router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson', 'a
       db.exec('ROLLBACK');
       return res.status(404).json({ error: 'Member not found.' });
     }
-    if (member.status === 'pending' && req.user.role !== 'admin') {
-      db.exec('ROLLBACK');
-      return res.status(403).json({ error: 'Pending membership requests are reviewed through Admin User Management.' });
-    }
-
     const verifiedStaff = status === 'active'
-      ? findActiveStaffForApproval(member.employee_id, member.full_name)
+      ? findActiveStaffForApproval(member.employee_id, member.full_name, member.gender, member.phone)
       : null;
     if (status === 'active' && !verifiedStaff) {
       db.exec('ROLLBACK');
@@ -1496,7 +1727,7 @@ router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson', 'a
         status,
         req.user.id,
         reason,
-        verifiedStaff.phone_number,
+        formatPhoneNumber(verifiedStaff.phone_number),
         Number(verifiedStaff.monthly_salary),
         memberId
       );
@@ -1515,7 +1746,7 @@ router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson', 'a
           monthly_salary = COALESCE(?, monthly_salary)
         WHERE id = ?
       `).run(
-        verifiedStaff?.phone_number || null,
+        verifiedStaff ? formatPhoneNumber(verifiedStaff.phone_number) : null,
         verifiedStaff ? Number(verifiedStaff.monthly_salary) : null,
         member.user_id
       );
@@ -1528,8 +1759,10 @@ router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson', 'a
 
     if (member.status === 'pending' && status === 'active') {
       db.prepare(`
-        INSERT INTO financial_ledger (entry_type, category, amount, description, recorded_by, member_id)
-        VALUES ('income', 'registration_fee', ?, ?, ?, ?)
+        INSERT INTO financial_ledger (
+          entry_type, category, amount, description, recorded_by, member_id, affects_treasury
+        )
+        VALUES ('income', 'registration_fee', ?, ?, ?, ?, 1)
       `).run(
         agreedRegistrationFee,
         `Registration fee for ${member.member_code} (${member.full_name})`,
@@ -1553,51 +1786,100 @@ router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson', 'a
   res.json({ message: `Member status updated to ${status}.` });
 });
 
-// 3-Strike Warning (Accountant or Chairperson)
+// Three strikes dismiss a member; exit settlement remains a separate Chairperson action.
 router.post('/:id/warn', authenticateToken, authorizeRoles('accountant', 'chairperson'), (req, res) => {
   const memberId = Number(req.params.id);
-  const { reason, notes } = req.body;
-  const member = db.prepare('SELECT * FROM members WHERE id = ?').get(memberId);
-  if (!member) return res.status(404).json({ error: 'Member not found.' });
+  if (!Number.isSafeInteger(memberId) || memberId <= 0) {
+    return res.status(400).json({ error: 'A valid member ID is required.' });
+  }
 
-  const maxWarnings = getSetting('max_warnings_before_dismissal');
-  const nextWarning = Math.min(member.warning_count + 1, maxWarnings);
-  const newStatus = nextWarning >= maxWarnings ? 'dismissed' : member.status;
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const { reason, notes } = body;
+  const allowedReasons = ['missed_saving', 'missed_loan_repayment', 'other'];
+  if (!allowedReasons.includes(reason)) {
+    return res.status(400).json({ error: 'Choose a valid warning reason.' });
+  }
+  if (notes != null && typeof notes !== 'string') {
+    return res.status(400).json({ error: 'Warning notes must be text.' });
+  }
+  const cleanNotes = typeof notes === 'string' ? notes.trim() : '';
+  if (
+    cleanNotes.length > 1000 ||
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(cleanNotes)
+  ) {
+    return res.status(400).json({ error: 'Warning notes must be 1,000 characters or fewer and cannot contain control characters.' });
+  }
+  if (reason === 'other' && !cleanNotes) {
+    return res.status(400).json({ error: 'Add a note when the warning reason is Other.' });
+  }
 
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
+    const member = db.prepare('SELECT id, status, warning_count FROM members WHERE id = ?').get(memberId);
+    if (!member) {
+      db.exec('ROLLBACK');
+      return res.status(404).json({ error: 'Member not found.' });
+    }
+    if (member.status !== 'active') {
+      db.exec('ROLLBACK');
+      return res.status(409).json({ error: 'Warnings can only be issued to active members.' });
+    }
+
+    const latestWarning = db.prepare(`
+      SELECT COALESCE(MAX(warning_number), 0) AS warning_count
+      FROM warnings
+      WHERE member_id = ?
+    `).get(memberId);
+    const warningTransition = getMemberWarningTransition(
+      member.warning_count,
+      latestWarning.warning_count
+    );
+    if (!warningTransition) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({
+        error: 'The member has already reached the third warning. Review Exit / Settle to close the account.',
+      });
+    }
+
+    const { warningNumber: nextWarning, status: newStatus } = warningTransition;
     db.prepare(`
       INSERT INTO warnings (member_id, reason, warning_number, notes, issued_by)
       VALUES (?, ?, ?, ?, ?)
-    `).run(memberId, reason || 'missed_saving', nextWarning, notes || null, req.user.id);
-
+    `).run(memberId, reason, nextWarning, cleanNotes || null, req.user.id);
     db.prepare('UPDATE members SET warning_count = ?, status = ? WHERE id = ?').run(
       nextWarning,
       newStatus,
       memberId
     );
+
+    logAudit(
+      req.user.id,
+      'ISSUE_WARNING',
+      'members',
+      memberId,
+      `Warning #${nextWarning}: ${reason}${cleanNotes ? ` — ${cleanNotes}` : ''}`
+    );
     db.exec('COMMIT');
 
-    logAudit(req.user.id, 'ISSUE_WARNING', 'members', memberId, `Warning #${nextWarning}`);
-    res.json({
+    return res.json({
       warning_number: nextWarning,
+      warning_count: nextWarning,
       status: newStatus,
-      message:
-        newStatus === 'dismissed'
-          ? '3rd strike reached. Member has been dismissed.'
-          : `Warning #${nextWarning} issued.`,
+      message: nextWarning === 3
+        ? 'Third warning recorded. The member is dismissed; the Chairperson must review Exit / Settle to close the account and settle balances.'
+        : `Warning #${nextWarning} of 3 issued.`,
     });
   } catch (err) {
     db.exec('ROLLBACK');
-    res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: err.message });
   }
 });
 
-// Member Exit Settlement (Accountant or Chairperson)
+// Membership exit decisions and settlement are reserved for the Chairperson.
 router.post(
   '/:id/settle-exit',
   authenticateToken,
-  authorizeRoles('accountant', 'chairperson'),
+  authorizeRoles('chairperson'),
   (req, res) => {
     const memberId = Number(req.params.id);
     const member = db.prepare('SELECT * FROM members WHERE id = ?').get(memberId);
@@ -1673,7 +1955,6 @@ router.post(
         `).run(member.user_id);
       }
 
-      db.exec('COMMIT');
       logAudit(
         req.user.id,
         'MEMBER_EXIT_SETTLEMENT',
@@ -1681,6 +1962,7 @@ router.post(
         memberId,
         `Gross: ${grossCapital}, Loan deducted: ${activeDebt}, Net payout: ${netPayout}`
       );
+      db.exec('COMMIT');
       res.json({
         message: `Exit settled for ${member.full_name}. Net payout: ${netPayout.toLocaleString()} ETB (Loan deducted: ${activeDebt.toLocaleString()} ETB; ${member.registration_fee} ETB reg. fee retained).`,
         net_payout: netPayout,

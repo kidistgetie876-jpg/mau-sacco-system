@@ -18,7 +18,7 @@ const ALLOWED_ROLES = ['admin', 'chairperson', 'loan_committee', 'accountant', '
 const profilePhotoDirectory = path.join(__dirname, '..', 'uploads', 'profile-photos');
 const profilePhotoUrlPrefix = '/uploads/profile-photos/';
 
-router.post('/profile-photo', authenticateToken, async (req, res) => {
+async function updateProfilePhoto(req, res) {
   const image = parseValidatedImageDataUrl(req.body?.imageData);
   if (!image) {
     return res.status(400).json({
@@ -34,15 +34,23 @@ router.post('/profile-photo', authenticateToken, async (req, res) => {
   await fs.writeFile(imagePath, image.buffer, { flag: 'wx' });
 
   let transactionStarted = false;
+  let updatedUser;
   try {
     db.exec('BEGIN IMMEDIATE');
     transactionStarted = true;
-    const updatedUser = db.prepare('UPDATE users SET profile_photo_url = ? WHERE id = ?')
+    const updated = db.prepare('UPDATE users SET profile_photo_url = ? WHERE id = ?')
       .run(profilePhotoUrl, req.user.id);
-    if (updatedUser.changes !== 1) {
+    if (updated.changes !== 1) {
       const error = new Error('User account not found.');
       error.status = 404;
       throw error;
+    }
+    updatedUser = db.prepare(`
+      SELECT id, username, full_name, email, role, is_active, profile_photo_url
+      FROM users WHERE id = ?
+    `).get(req.user.id);
+    if (!updatedUser) {
+      throw new Error('Updated user profile could not be loaded.');
     }
     logAudit(req.user.id, 'UPDATE_PROFILE_PHOTO', 'users', req.user.id, 'Updated profile photo');
     db.exec('COMMIT');
@@ -79,12 +87,19 @@ router.post('/profile-photo', authenticateToken, async (req, res) => {
     }
   }
 
-  res.json({ profile_photo_url: profilePhotoUrl });
+  res.json({ user: updatedUser, profile_photo_url: updatedUser.profile_photo_url });
+}
+
+router.post(['/profile-photo', '/profile/photo'], authenticateToken, updateProfilePhoto);
+router.patch('/profile/photo', authenticateToken, updateProfilePhoto);
+
+router.get('/profile', authenticateToken, (req, res) => {
+  res.json({ user: req.user });
 });
 
 router.get('/', authenticateToken, authorizeRoles('admin'), (req, res) => {
   const users = db
-    .prepare('SELECT id, username, full_name, email, role, is_active, created_at FROM users ORDER BY id DESC')
+    .prepare('SELECT id, username, full_name, email, role, is_active, profile_photo_url, created_at FROM users ORDER BY id DESC')
     .all();
   res.json(users);
 });
@@ -185,6 +200,132 @@ router.put('/:id/email', authenticateToken, authorizeRoles('admin'), (req, res) 
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
+  }
+});
+
+router.put('/:id', authenticateToken, authorizeRoles('admin'), (req, res) => {
+  const userId = Number(req.params.id);
+  if (!Number.isSafeInteger(userId) || userId < 1) {
+    return res.status(400).json({ error: 'A valid user ID is required.' });
+  }
+
+  const fullName = typeof req.body?.full_name === 'string' ? req.body.full_name.trim() : '';
+  const username = typeof req.body?.username === 'string'
+    ? req.body.username.trim().toLowerCase()
+    : '';
+  const submittedEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const email = submittedEmail || null;
+  const role = req.body?.role;
+  const status = req.body?.status;
+  if (
+    !fullName ||
+    fullName.length > 200 ||
+    /[\u0000-\u001f\u007f]/.test(fullName)
+  ) {
+    return res.status(400).json({ error: 'Full name is required and must be 200 characters or fewer.' });
+  }
+  if (!/^[a-z0-9_.-]{3,32}$/.test(username)) {
+    return res.status(400).json({
+      error: 'Username must be 3–32 characters and contain only letters, numbers, dots, underscores, or hyphens.',
+    });
+  }
+  if (
+    email &&
+    (email.length > 254 || !/^[^\s@]+@(mkau\.edu\.et|gmail\.com)$/i.test(email))
+  ) {
+    return res.status(400).json({
+      error: 'Enter a valid email address ending in @mkau.edu.et or @gmail.com, or leave it blank.',
+    });
+  }
+  if (!ALLOWED_ROLES.includes(role)) {
+    return res.status(400).json({ error: 'Choose a valid user role.' });
+  }
+  if (!['active', 'disabled'].includes(status)) {
+    return res.status(400).json({ error: 'Status must be Active or Disabled.' });
+  }
+
+  const isActive = status === 'active';
+  if (userId === Number(req.user.id) && !isActive) {
+    return res.status(400).json({ error: 'You cannot disable your own admin account.' });
+  }
+  if (userId === Number(req.user.id) && role !== 'admin') {
+    return res.status(400).json({ error: 'You cannot remove your own admin role.' });
+  }
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const targetUser = db.prepare(`
+      SELECT id, username, role, is_active, email
+      FROM users
+      WHERE id = ?
+    `).get(userId);
+    if (!targetUser) {
+      db.exec('ROLLBACK');
+      return res.status(404).json({ error: 'User account not found.' });
+    }
+
+    const duplicateUsername = db.prepare(`
+      SELECT id FROM users WHERE lower(trim(username)) = ? AND id != ?
+    `).get(username, userId);
+    if (duplicateUsername) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({ error: 'That username is already assigned to another user.' });
+    }
+    if (email) {
+      const duplicateEmail = db.prepare(`
+        SELECT id FROM users WHERE lower(trim(email)) = ? AND id != ?
+      `).get(email, userId);
+      if (duplicateEmail) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'That email is already assigned to another user.' });
+      }
+    }
+
+    const leavesActiveAdminRole =
+      targetUser.role === 'admin' &&
+      Number(targetUser.is_active) === 1 &&
+      (role !== 'admin' || !isActive);
+    if (leavesActiveAdminRole) {
+      const activeAdmins = db.prepare(`
+        SELECT COUNT(*) AS count FROM users WHERE role = 'admin' AND is_active = 1
+      `).get().count;
+      if (Number(activeAdmins) <= 1) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'The last active admin account must remain active with the Admin role.' });
+      }
+    }
+
+    db.prepare(`
+      UPDATE users
+      SET full_name = ?, username = ?, email = ?, role = ?, is_active = ?,
+          status = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(fullName, username, email, role, isActive ? 1 : 0, isActive ? 'Active' : 'Inactive', userId);
+    db.prepare(`
+      UPDATE university_staff SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?
+    `).run(isActive ? 'Active' : 'Inactive', userId);
+    if (email !== (targetUser.email || null)) {
+      db.prepare('DELETE FROM password_reset_codes WHERE user_id = ?').run(userId);
+    }
+    logAudit(req.user.id, 'UPDATE_USER_ACCOUNT', 'users', userId, `Updated account details for ${username}.`);
+    const updatedUser = db.prepare(`
+      SELECT id, username, full_name, email, role, is_active, profile_photo_url, created_at
+      FROM users WHERE id = ?
+    `).get(userId);
+    db.exec('COMMIT');
+    return res.json({ message: 'User account updated successfully.', user: updatedUser });
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch (rollbackError) {
+      return res.status(500).json({
+        error: `User account update failed and database rollback could not complete: ${rollbackError.message}`,
+      });
+    }
+    if (/UNIQUE constraint failed: users\.(username|email)/i.test(error.message)) {
+      return res.status(409).json({ error: 'Username or email is already assigned to another user.' });
+    }
+    return res.status(500).json({ error: `User account could not be updated: ${error.message}` });
   }
 });
 
@@ -376,11 +517,92 @@ router.delete('/:id', authenticateToken, authorizeRoles('admin'), (req, res) => 
   const ids = normalizeIds([req.params.id]);
   if (!ids) return res.status(400).json({ error: 'A valid user ID is required.' });
 
+  let transactionStarted = false;
   try {
-    deleteUsersTransaction(ids, req.user.id);
+    const [userId] = ids;
+    db.exec('BEGIN IMMEDIATE');
+    transactionStarted = true;
+    const targetUser = db.prepare(`
+      SELECT id, username, role, is_active FROM users WHERE id = ?
+    `).get(userId);
+    if (!targetUser) {
+      db.exec('ROLLBACK');
+      transactionStarted = false;
+      return res.status(404).json({ error: 'User account not found.' });
+    }
+    if (userId === Number(req.user.id)) {
+      db.exec('ROLLBACK');
+      transactionStarted = false;
+      return res.status(400).json({ error: 'You cannot delete your own account.' });
+    }
+    if (targetUser.username === 'admin') {
+      db.exec('ROLLBACK');
+      transactionStarted = false;
+      return res.status(400).json({ error: 'The bootstrap admin account cannot be deleted. Disable another account instead.' });
+    }
+    if (targetUser.role === 'admin' && Number(targetUser.is_active) === 1) {
+      const activeAdmins = db.prepare(`
+        SELECT COUNT(*) AS count FROM users WHERE role = 'admin' AND is_active = 1
+      `).get().count;
+      if (Number(activeAdmins) <= 1) {
+        db.exec('ROLLBACK');
+        transactionStarted = false;
+        return res.status(409).json({ error: 'The last active admin account cannot be deleted.' });
+      }
+    }
+    const linkedMember = db.prepare('SELECT id FROM members WHERE user_id = ? LIMIT 1').get(userId);
+    if (linkedMember) {
+      db.exec('ROLLBACK');
+      transactionStarted = false;
+      return res.status(409).json({
+        error: 'This account is linked to a SACCO member record and cannot be permanently deleted without removing member history. Disable it instead.',
+      });
+    }
+    const hasAuditHistory = db.prepare(`
+      SELECT 1 AS exists_flag
+      FROM audit_logs
+      WHERE user_id = ?
+      UNION ALL
+      SELECT 1 AS exists_flag
+      FROM system_logs
+      WHERE user_id = ?
+      LIMIT 1
+    `).get(userId, userId);
+    if (hasAuditHistory) {
+      db.exec('ROLLBACK');
+      transactionStarted = false;
+      return res.status(409).json({
+        error: 'This account has audit or system history that must remain attributable and cannot be permanently deleted. Disable it instead.',
+      });
+    }
+
+    db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+    insertAuditLog(
+      req.user.id,
+      'DELETE_USER',
+      'users',
+      userId,
+      `Deleted user account: ${targetUser.username}`
+    );
+    db.exec('COMMIT');
+    transactionStarted = false;
     res.json({ message: 'User deleted successfully.', deleted: ids.length });
   } catch (error) {
-    res.status(error.status || 500).json({ error: error.message });
+    if (transactionStarted) {
+      try {
+        db.exec('ROLLBACK');
+      } catch (rollbackError) {
+        return res.status(500).json({
+          error: `User deletion failed and database rollback could not complete: ${rollbackError.message}`,
+        });
+      }
+    }
+    const hasForeignKeyError = /FOREIGN KEY constraint failed/i.test(error.message);
+    res.status(hasForeignKeyError ? 409 : error.status || 500).json({
+      error: hasForeignKeyError
+        ? 'This account is still referenced by SACCO records and cannot be permanently deleted. Disable it instead.'
+        : error.message,
+    });
   }
 });
 

@@ -6,6 +6,7 @@ const {
   formatExcelDate,
   normalizeEmployeeId,
   normalizeFullName,
+  normalizeGender,
   normalizePhone,
   validateStaffRecord,
 } = require('../utils/staffRecords');
@@ -36,9 +37,29 @@ test('staff records normalize contact, gender, name, and salary values', () => {
   assert.equal(result.record.phone_number, '0912345678');
   assert.equal(result.record.monthly_salary, 12500.5);
   assert.equal(normalizePhone('+251 912 345 678'), normalizePhone('0912345678'));
+  assert.equal(normalizePhone('251912345678'), normalizePhone('0912345678'));
+  assert.equal(normalizePhone('0987654321'), '0987654321');
+  assert.equal(normalizePhone('0901234567'), '0901234567');
+  assert.equal(normalizePhone('0712345678'), '0712345678');
+  assert.equal(normalizePhone('+251-98-765-4321'), '0987654321');
+  assert.equal(normalizePhone('251 90 123 4567'), '0901234567');
+  assert.equal(normalizePhone('(251) 98.765/4321'), '0987654321');
+  assert.equal(normalizePhone('1234567890'), null);
   assert.equal(normalizeEmployeeId(' EMP-001 '), 'emp-001');
   assert.equal(normalizeFullName('Aster Kebede'), normalizeFullName('  ASTER   KEBEDE '));
   assert.equal(normalizeFullName('Aster Kebede'), normalizeFullName('ASTER KEBEDE'));
+  assert.equal(normalizeGender(' m '), 'male');
+  assert.equal(normalizeGender('FEMALE'), 'female');
+  assert.equal(normalizeGender('unknown'), null);
+});
+
+test('staff records accept abbreviated gender values and store canonical values', () => {
+  const male = validateStaffRecord({ ...validStaffRecord, gender: ' M ' });
+  const female = validateStaffRecord({ ...validStaffRecord, gender: 'f' });
+  assert.deepEqual(male.errors, []);
+  assert.deepEqual(female.errors, []);
+  assert.equal(male.record.gender, 'Male');
+  assert.equal(female.record.gender, 'Female');
 });
 
 test('staff records default status to Active when uploads omit the column', () => {

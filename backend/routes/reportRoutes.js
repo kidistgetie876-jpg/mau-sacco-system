@@ -26,10 +26,22 @@ function getTreasurySummary() {
     FROM financial_ledger
     WHERE affects_treasury = 1
   `).get();
+  const establishmentCapitalEntries = db.prepare(`
+    SELECT id, entry_date, amount, bank_reference, description, category
+    FROM financial_ledger
+    WHERE entry_type = 'income'
+      AND category = 'Establishment / Seed Capital'
+      AND affects_treasury = 1
+    ORDER BY entry_date DESC, id DESC
+  `).all();
   return {
     total_income: Number(totals.total_income),
     total_expense: Number(totals.total_expense),
     net_balance: Number((totals.total_income - totals.total_expense).toFixed(2)),
+    establishment_capital_total: Number(
+      establishmentCapitalEntries.reduce((sum, entry) => sum + Number(entry.amount), 0).toFixed(2)
+    ),
+    establishment_capital_entries: establishmentCapitalEntries,
   };
 }
 
@@ -51,6 +63,80 @@ router.get(
     res.json(getTreasurySummary());
   }
 );
+
+router.post('/ledger/establishment-capital', authenticateToken, authorizeRoles('finance'), (req, res) => {
+  const { amount, entry_date, bank_reference, description } = req.body;
+  const numericAmount = Number(amount);
+  const roundedAmount = Number(numericAmount.toFixed(2));
+  const parsedDate = parseDateOnly(entry_date);
+  const normalizedReference = typeof bank_reference === 'string' ? bank_reference.trim() : '';
+  const normalizedDescription = typeof description === 'string' ? description.trim() : '';
+
+  if (
+    !Number.isFinite(numericAmount) ||
+    numericAmount <= 0 ||
+    roundedAmount <= 0 ||
+    !parsedDate ||
+    !normalizedReference ||
+    !normalizedDescription
+  ) {
+    return res.status(400).json({
+      error: 'A positive amount, valid entry date, reference/voucher number, and source note are required.',
+    });
+  }
+
+  const officialBankAccount = db.prepare(`
+    SELECT
+      (SELECT setting_value FROM system_settings WHERE setting_key = 'official_bank_name') AS bank_name,
+      (SELECT setting_value FROM system_settings WHERE setting_key = 'official_bank_account_number') AS account_number,
+      (SELECT setting_value FROM system_settings WHERE setting_key = 'official_bank_account_name') AS account_name
+  `).get();
+  if (
+    !officialBankAccount ||
+    !officialBankAccount.bank_name?.trim() ||
+    !officialBankAccount.account_number?.trim() ||
+    !officialBankAccount.account_name?.trim()
+  ) {
+    return res.status(503).json({ error: 'The official SACCO deposit account is not fully configured.' });
+  }
+  const ledgerDescription = `${normalizedDescription}; Official deposit destination: ${officialBankAccount.account_name} / ${officialBankAccount.bank_name} / Account ${officialBankAccount.account_number}`;
+
+  db.exec('BEGIN');
+  try {
+    const result = db.prepare(`
+      INSERT INTO financial_ledger (
+        entry_type, category, amount, description, bank_reference,
+        affects_treasury, member_id, recorded_by, entry_date
+      )
+      VALUES ('income', 'Establishment / Seed Capital', ?, ?, ?, 1, NULL, ?, ?)
+    `).run(
+      roundedAmount,
+      ledgerDescription,
+      normalizedReference,
+      req.user.id,
+      parsedDate.toISOString().slice(0, 10)
+    );
+
+    const newId = Number(result.lastInsertRowid);
+    logAudit(
+      req.user.id,
+      'ESTABLISHMENT_CAPITAL_ENTRY',
+      'financial_ledger',
+      newId,
+      `${roundedAmount} ETB; reference ${normalizedReference}`
+    );
+    const treasurySummary = getTreasurySummary();
+    db.exec('COMMIT');
+    res.status(201).json({
+      id: newId,
+      message: 'Establishment / seed capital recorded in the cooperative treasury.',
+      treasury_summary: treasurySummary,
+    });
+  } catch (err) {
+    db.exec('ROLLBACK');
+    res.status(500).json({ error: err.message });
+  }
+});
 
 router.post('/ledger', authenticateToken, authorizeRoles('accountant'), (req, res) => {
   const { entry_type, category, amount, description, bank_reference } = req.body;

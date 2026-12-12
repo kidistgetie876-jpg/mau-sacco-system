@@ -44,7 +44,7 @@ export default function DashboardPage({
   adminStats,
   financialDashboard,
   reportSummary,
-  settings,
+  settings = [],
   onNavigate,
   onRefresh,
   onNotify,
@@ -55,10 +55,6 @@ export default function DashboardPage({
   const [pendingPayrollBatches, setPendingPayrollBatches] = useState([]);
   const [treasurySummary, setTreasurySummary] = useState(null);
   const [treasuryError, setTreasuryError] = useState('');
-  const [financePayrollBatches, setFinancePayrollBatches] = useState([]);
-  const [financePayrollError, setFinancePayrollError] = useState('');
-  const [financeReceipt, setFinanceReceipt] = useState(null);
-  const [financeReceiptLoading, setFinanceReceiptLoading] = useState(false);
   const [lastReceipt, setLastReceipt] = useState(null);
   const [reviewingApproval, setReviewingApproval] = useState('');
   const [approvalQueueLoading, setApprovalQueueLoading] = useState(true);
@@ -71,6 +67,17 @@ export default function DashboardPage({
   const [warningsRetry, setWarningsRetry] = useState(0);
   const isChairperson = user.role === 'chairperson';
   const canReviewApprovals = isChairperson || user.role === 'accountant';
+  const officialBankDetails = [
+    ['Bank', settings.find((setting) => setting.setting_key === 'official_bank_name')?.setting_value],
+    ['Account Number', settings.find((setting) => setting.setting_key === 'official_bank_account_number')?.setting_value],
+    ['Account Name', settings.find((setting) => setting.setting_key === 'official_bank_account_name')?.setting_value],
+  ];
+  const officialBankDetailsConfigured = officialBankDetails.every(
+    ([, value]) => Boolean(typeof value === 'string' && value.trim())
+  );
+  const officialBankDetailsSummary = officialBankDetailsConfigured
+    ? officialBankDetails.map(([label, value]) => `${t(label)}: ${value}`).join(' · ')
+    : t('Official deposit account details are not configured.');
 
   useEffect(() => {
     if (!['chairperson', 'accountant', 'auditor', 'finance'].includes(user.role)) {
@@ -94,38 +101,6 @@ export default function DashboardPage({
 
     void loadTreasurySummary();
     const intervalId = window.setInterval(loadTreasurySummary, 30000);
-    return () => {
-      active = false;
-      window.clearInterval(intervalId);
-    };
-  }, [user.role]);
-
-  useEffect(() => {
-    if (user.role !== 'finance') return undefined;
-
-    let active = true;
-    const loadPayrollReceipts = async () => {
-      try {
-        const response = await api.get('/payroll');
-        if (active) {
-          setFinancePayrollBatches(
-            (Array.isArray(response.data) ? response.data : [])
-              .filter((batch) => (
-                batch.status === 'reconciled_receipt_issued' && batch.official_receipt_no
-              ))
-              .slice(0, 5)
-          );
-          setFinancePayrollError('');
-        }
-      } catch (error) {
-        if (active) {
-          setFinancePayrollError(error.response?.data?.error || 'Could not load official payroll receipts.');
-        }
-      }
-    };
-
-    void loadPayrollReceipts();
-    const intervalId = window.setInterval(loadPayrollReceipts, 30000);
     return () => {
       active = false;
       window.clearInterval(intervalId);
@@ -218,25 +193,6 @@ export default function DashboardPage({
     navigate(user.role === 'accountant'
       ? '/accountant/bank-slip-verification'
       : '/payroll');
-  };
-
-  const handleViewFinancePayrollReceipt = async (batch) => {
-    if (financeReceiptLoading) return;
-    setFinanceReceiptLoading(true);
-    try {
-      const response = await api.get(`/payroll/${batch.batch_id}/receipts`);
-      if (!response.data.official_receipt) {
-        throw new Error('The official receipt is not available for this payroll batch.');
-      }
-      setFinanceReceipt({
-        batch,
-        voucher: response.data.official_receipt,
-      });
-    } catch (error) {
-      onNotify('error', error.response?.data?.error || error.message || 'Could not load the official payroll receipt.');
-    } finally {
-      setFinanceReceiptLoading(false);
-    }
   };
 
   const handleApprovalReview = async (item, decision) => {
@@ -427,8 +383,53 @@ export default function DashboardPage({
               <p className="mt-1 text-xs text-slate-500">
                 {t('Income')} {Number(treasurySummary?.total_income ?? reportSummary.ledger.total_income).toLocaleString()} · {t('Expense')} {Number(treasurySummary?.total_expense ?? reportSummary.ledger.total_expense).toLocaleString()}
               </p>
+              <span className="mt-2 block break-words text-xs font-medium text-slate-600">
+                {officialBankDetailsSummary}
+              </span>
             </ClickableSummaryCard>
           </div>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="font-bold text-slate-900">{t('Establishment / Seed Capital in Treasury')}</h2>
+              <span className="text-sm font-semibold text-blue-900">
+                {Number(treasurySummary?.establishment_capital_total ?? reportSummary.ledger.establishment_capital_total ?? 0).toLocaleString()} ETB
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-600">
+                  <tr>
+                    <th className="px-3 py-2">{t('Date')}</th>
+                    <th className="px-3 py-2">{t('Amount (ETB)')}</th>
+                    <th className="px-3 py-2">{t('Reference / Voucher Number')}</th>
+                    <th className="px-3 py-2">{t('Source Note')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {(treasurySummary?.establishment_capital_entries
+                    ?? reportSummary.ledger.establishment_capital_entries
+                    ?? []).map((entry) => (
+                    <tr key={entry.id}>
+                      <td className="px-3 py-2">{String(entry.entry_date || '').slice(0, 10) || '—'}</td>
+                      <td className="px-3 py-2 font-semibold">{Number(entry.amount).toLocaleString()}</td>
+                      <td className="px-3 py-2 font-mono text-xs">{entry.bank_reference || '—'}</td>
+                      <td className="px-3 py-2 text-slate-600">{entry.description || '—'}</td>
+                    </tr>
+                  ))}
+                  {(treasurySummary?.establishment_capital_entries
+                    ?? reportSummary.ledger.establishment_capital_entries
+                    ?? []).length === 0 && (
+                    <tr>
+                      <td colSpan="4" className="px-3 py-4 text-center text-slate-400">
+                        {t('No establishment capital entries recorded.')}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
 
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-wrap gap-3 items-center justify-between">
             <span className="text-sm font-semibold text-slate-700">{t('Chairperson Oversight & Reports')}</span>
@@ -737,95 +738,16 @@ export default function DashboardPage({
             <h3 className="mt-1 text-2xl font-bold text-blue-900">
               {Number(treasurySummary.net_balance).toLocaleString()} ETB
             </h3>
+            <span className="mt-2 block break-words text-xs font-medium text-slate-600">
+              {officialBankDetailsSummary}
+            </span>
           </ClickableSummaryCard>
-        </div>
-      )}
-
-      {user.role === 'finance' && (
-        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="font-bold text-slate-900">{t('Official Monthly Payroll Receipts')}</h2>
-              <p className="mt-1 text-sm text-slate-600">
-                Accountant-reconciled deposit vouchers available to view, print, or save as PDF.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => navigate('/payroll')}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              {t('Monthly Payroll History')}
-            </button>
-          </div>
-          {financePayrollError && (
-            <p role="status" className="mt-3 text-sm text-amber-800">{financePayrollError}</p>
-          )}
-          {financePayrollBatches.length === 0 ? (
-            <p className="mt-4 text-sm text-slate-500">No Accountant-issued payroll receipts are available yet.</p>
-          ) : (
-            <div className="mt-4 divide-y divide-slate-100">
-              {financePayrollBatches.map((batch) => (
-                <div key={batch.batch_id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                  <div>
-                    <p className="font-semibold text-slate-900">{batch.payroll_period} · Receipt {batch.official_receipt_no}</p>
-                    <p className="text-sm text-slate-600">{Number(batch.grand_total).toLocaleString()} ETB · CBE Ref {batch.deposit_reference}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleViewFinancePayrollReceipt(batch)}
-                    disabled={financeReceiptLoading}
-                    className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-                  >
-                    {financeReceiptLoading ? t('Loading…') : `${t('View')} / ${t('Download')} ${t('Official Receipt')}`}
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {financeReceipt && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Official payroll receipt"
-          className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/70 p-4"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setFinanceReceipt(null);
-          }}
-        >
-          <div className="mx-auto my-6 w-full max-w-3xl">
-            <div className="mb-3 flex justify-end print:hidden">
-              <button
-                type="button"
-                onClick={() => setFinanceReceipt(null)}
-                className="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-700"
-              >
-                {t('Close')}
-              </button>
-            </div>
-            <OfficialReceipt
-              kind="voucher"
-              settings={settings}
-              receipt={{
-                number: financeReceipt.voucher.voucher_no,
-                issuedAt: financeReceipt.voucher.issued_at,
-                memberName: 'MAU SACCO Finance Department',
-                memberId: financeReceipt.batch.payroll_period,
-                counterpartyLabel: 'Received From',
-                counterpartyIdLabel: 'Payroll Period',
-                acknowledgementLabel: 'Finance Depositor Acknowledgement',
-                category: financeReceipt.voucher.category,
-                amount: financeReceipt.voucher.amount,
-                reference: financeReceipt.voucher.bank_reference,
-                description: financeReceipt.voucher.description,
-                accountantName: financeReceipt.voucher.issued_by_name || 'MAU SACCO Accountant',
-                voucherType: financeReceipt.voucher.voucher_type,
-              }}
-            />
-          </div>
+          <ClickableSummaryCard onClick={() => navigate('/opening-capital')}>
+            <p className="text-xs font-medium uppercase text-slate-500">{t('Establishment / Seed Capital')}</p>
+            <h3 className="mt-1 text-2xl font-bold text-sky-700">
+              {Number(treasurySummary.establishment_capital_total || 0).toLocaleString()} ETB
+            </h3>
+          </ClickableSummaryCard>
         </div>
       )}
 
