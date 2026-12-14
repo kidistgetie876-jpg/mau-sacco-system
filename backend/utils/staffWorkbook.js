@@ -1,6 +1,7 @@
 const XLSX = require('xlsx');
 const {
   STAFF_COLUMNS,
+  STAFF_FIELD_ALIASES,
   formatExcelDate,
 } = require('./staffRecords');
 
@@ -21,7 +22,7 @@ function decodeStaffWorkbookBuffer(fileName, buffer) {
 
   let workbook;
   try {
-    workbook = XLSX.read(buffer, { type: 'buffer', cellDates: false });
+    workbook = XLSX.read(buffer, { type: 'buffer', cellDates: false, codepage: 65001 });
   } catch {
     const error = new Error('The uploaded file could not be read as a valid Excel or CSV file.');
     error.status = 400;
@@ -50,7 +51,12 @@ function decodeStaffWorkbookBuffer(fileName, buffer) {
   const headers = rows[0].map((header) =>
     String(header ?? '').replace(/^\uFEFF/, '').trim().toLocaleLowerCase()
   );
-  const missingColumns = STAFF_COLUMNS.filter((column) => !headers.includes(column));
+  const headerIndexes = new Map(headers.map((header, index) => [header, index]));
+  const columnIndexes = new Map(STAFF_COLUMNS.map((column) => {
+    const aliases = STAFF_FIELD_ALIASES[column] || [column];
+    return [column, aliases.map((alias) => headerIndexes.get(alias)).find((index) => index != null)];
+  }));
+  const missingColumns = STAFF_COLUMNS.filter((column) => columnIndexes.get(column) == null);
   if (missingColumns.length) {
     const error = new Error(`Missing required columns: ${missingColumns.join(', ')}.`);
     error.status = 400;
@@ -61,11 +67,13 @@ function decodeStaffWorkbookBuffer(fileName, buffer) {
   return rows.slice(1).map((cells, index) => {
     const record = {};
     for (const column of STAFF_COLUMNS) {
-      const cellValue = cells[headers.indexOf(column)];
+      const cellValue = cells[columnIndexes.get(column)];
       record[column] = column === 'joining_date'
         ? formatExcelDate(cellValue, date1904)
         : cellValue;
     }
+    record.field_of_study = record.department;
+    record.staff_type = record.job_title;
     return { rowNumber: index + 2, record };
   }).filter(({ record }) => STAFF_COLUMNS.some((column) => String(record[column] ?? '').trim()));
 }

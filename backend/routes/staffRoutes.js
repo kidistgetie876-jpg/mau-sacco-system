@@ -1,6 +1,4 @@
 const express = require('express');
-const bcrypt = require('bcryptjs');
-const { randomBytes } = require('crypto');
 const multer = require('multer');
 const { db } = require('../database/db');
 const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/auth');
@@ -31,7 +29,7 @@ const parseStaffFile = (req, res, next) => {
 router.get('/', authenticateToken, authorizeRoles('admin'), (req, res) => {
   const staff = db.prepare(`
     SELECT s.id, s.employee_id, s.full_name, s.gender, s.phone_number,
-      s.field_of_study, s.qualification_level, s.staff_type, s.status,
+      s.field_of_study, s.qualification_level, s.staff_type, s.job_title, s.department, s.status,
       s.nationality, s.joining_date, s.monthly_salary,
       u.id AS account_user_id, u.username, u.email, u.role,
       u.is_active AS account_is_active
@@ -69,115 +67,55 @@ router.post('/:id/account', authenticateToken, authorizeRoles('admin'), (req, re
         LIMIT 1
       `).get(staff.employee_id);
 
-    let account;
-    let credentials = null;
-    if (existingAccount) {
-      db.prepare(`
-        UPDATE users SET role = ?, full_name = ?, employee_id = ?, gender = ?,
-          phone_number = ?, field_of_study = ?, qualification_level = ?,
-          staff_type = ?, nationality = ?, joining_date = ?, monthly_salary = ?,
-          updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `).run(
-        role,
-        staff.full_name,
-        staff.employee_id,
-        staff.gender,
-        staff.phone_number,
-        staff.field_of_study,
-        staff.qualification_level,
-        staff.staff_type,
-        staff.nationality,
-        staff.joining_date,
-        staff.monthly_salary,
-        existingAccount.id
-      );
-      db.prepare('UPDATE university_staff SET user_id = ? WHERE id = ?')
-        .run(existingAccount.id, staff.id);
-      account = {
-        id: existingAccount.id,
-        username: existingAccount.username,
-        email: existingAccount.email,
-        employee_id: staff.employee_id,
-        role,
-        is_active: existingAccount.is_active,
-      };
-    } else {
-      let usernameBase = normalizeEmployeeId(staff.employee_id)
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '')
-        .slice(0, 48);
-      if (!usernameBase) usernameBase = 'staff';
-      usernameBase = `staff-${usernameBase}`;
-      const findUsername = db.prepare(`
-        SELECT id FROM users WHERE lower(trim(username)) = lower(trim(?))
-      `);
-      let username = usernameBase;
-      let suffix = 2;
-      while (findUsername.get(username)) {
-        username = `${usernameBase.slice(0, 63 - String(suffix).length)}-${suffix}`;
-        suffix += 1;
-      }
-
-      const email = '';
-      const password = randomBytes(16).toString('hex');
-      const accountActive = staff.status.trim().toLowerCase() === 'active';
-      const result = db.prepare(`
-        INSERT INTO users (
-          username, password_hash, full_name, email, employee_id, gender, phone_number,
-          field_of_study, qualification_level, staff_type, nationality, joining_date,
-          monthly_salary, status, role, is_active
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        username,
-        bcrypt.hashSync(password, 10),
-        staff.full_name,
-        email,
-        staff.employee_id,
-        staff.gender,
-        staff.phone_number,
-        staff.field_of_study,
-        staff.qualification_level,
-        staff.staff_type,
-        staff.nationality,
-        staff.joining_date,
-        staff.monthly_salary,
-        accountActive ? 'Active' : 'Inactive',
-        role,
-        accountActive ? 1 : 0
-      );
-      const userId = Number(result.lastInsertRowid);
-      db.prepare('UPDATE university_staff SET user_id = ? WHERE id = ?').run(userId, staff.id);
-      account = {
-        id: userId,
-        username,
-        email,
-        employee_id: staff.employee_id,
-        role,
-        is_active: accountActive ? 1 : 0,
-      };
-      credentials = {
-        employee_id: staff.employee_id,
-        full_name: staff.full_name,
-        user_id: userId,
-        username,
-        email,
-        password,
-      };
+    if (!existingAccount) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({
+        error: 'Staff accounts are created only after Chairperson approval of a membership application.',
+      });
     }
+
+    db.prepare(`
+      UPDATE users SET role = ?, full_name = ?, employee_id = ?, gender = ?,
+        phone_number = ?, field_of_study = ?, qualification_level = ?,
+        staff_type = ?, nationality = ?, joining_date = ?, monthly_salary = ?,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(
+      role,
+      staff.full_name,
+      staff.employee_id,
+      staff.gender,
+      staff.phone_number,
+      staff.department || staff.field_of_study,
+      staff.qualification_level,
+      staff.job_title || staff.staff_type,
+      staff.nationality,
+      staff.joining_date,
+      staff.monthly_salary,
+      existingAccount.id
+    );
+    db.prepare('UPDATE university_staff SET user_id = ? WHERE id = ?')
+      .run(existingAccount.id, staff.id);
+    const account = {
+      id: existingAccount.id,
+      username: existingAccount.username,
+      email: existingAccount.email,
+      employee_id: staff.employee_id,
+      role,
+      is_active: existingAccount.is_active,
+    };
 
     logAudit(
       req.user.id,
-      existingAccount ? 'ASSIGN_STAFF_ACCOUNT_ROLE' : 'CREATE_STAFF_ACCOUNT',
+      'ASSIGN_STAFF_ACCOUNT_ROLE',
       'university_staff',
       staff.id,
       `Assigned ${role} role to university staff account ${account.id}`
     );
     db.exec('COMMIT');
     return res.json({
-      message: existingAccount ? 'Staff account role updated.' : 'Staff account created.',
+      message: 'Staff account role updated.',
       account,
-      credentials,
     });
   } catch (error) {
     try {
@@ -240,8 +178,9 @@ router.post(
       const insertStaff = db.prepare(`
         INSERT INTO university_staff (
           employee_id, full_name, gender, phone_number, field_of_study,
-          qualification_level, staff_type, status, nationality, joining_date, monthly_salary
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          qualification_level, staff_type, job_title, department, status,
+          nationality, joining_date, monthly_salary
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const { rowNumber, record: staff } of validRows) {
         const existing = findStaff.get(staff.employee_id);
@@ -259,9 +198,11 @@ router.post(
           staff.full_name,
           staff.gender,
           staff.phone_number,
-          staff.field_of_study,
+          staff.department,
           staff.qualification_level,
-          staff.staff_type,
+          staff.job_title || staff.staff_type,
+          staff.job_title,
+          staff.department,
           staff.status,
           staff.nationality,
           staff.joining_date,

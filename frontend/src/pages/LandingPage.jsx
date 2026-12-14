@@ -218,9 +218,23 @@ function ApplicationField({ label, amharic, children, className = '' }) {
   );
 }
 const hasControlCharacters = (value) => Array.from(value).some((character) => {
-  const characterCode = character.charCodeAt(0);
-  return characterCode < 32 || characterCode === 127;
+  const codePoint = character.codePointAt(0);
+  return (codePoint <= 8) || codePoint === 11 || codePoint === 12 ||
+    (codePoint >= 14 && codePoint <= 31) || (codePoint >= 127 && codePoint <= 159);
 });
+const applicationTextFieldLabels = [
+  ['full_name', 'Full Name'],
+  ['job_title', 'Job Title / Position'],
+  ['department', 'Department'],
+  ['zone', 'Zone'],
+  ['woreda', 'Woreda'],
+  ['kebele', 'Kebele'],
+  ['house_no', 'House No.'],
+  ['phone', 'Phone Number'],
+  ['username', 'Username'],
+  ['beneficiary_name', 'Beneficiary Name'],
+  ['beneficiary_relation', 'Beneficiary Relation'],
+];
 const fallbackImage = `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(`
   <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800">
     <defs>
@@ -621,8 +635,27 @@ export default function LandingPage({ accessControls }) {
         setApplicationError('The current registration fee has not loaded. Close and reopen the application before continuing.');
         return;
       }
-      if (applicationForm.employee_id.length > 64 || hasControlCharacters(applicationForm.employee_id)) {
-        setApplicationError('Employee ID must be 64 characters or fewer and cannot contain control characters.');
+      const employeeIdLength = Array.from(applicationForm.employee_id.trim()).length;
+      if (employeeIdLength > 64) {
+        setApplicationError('Employee ID must be 64 characters or fewer.');
+        return;
+      }
+      if (hasControlCharacters(applicationForm.employee_id)) {
+        setApplicationError('Employee ID cannot contain control characters.');
+        return;
+      }
+      const invalidTextField = applicationTextFieldLabels.find(([field]) => {
+        const value = applicationForm[field];
+        return Array.from(value).length > 200 || hasControlCharacters(value);
+      });
+      if (invalidTextField) {
+        const [field, label] = invalidTextField;
+        const value = applicationForm[field];
+        setApplicationError(
+          Array.from(value).length > 200
+            ? `${label} must be 200 characters or fewer.`
+            : `${label} cannot contain control characters.`
+        );
         return;
       }
       if (!applicationFormRef.current?.reportValidity()) return;
@@ -649,24 +682,15 @@ export default function LandingPage({ accessControls }) {
           gender: applicationForm.gender,
           phone_number: applicationForm.phone,
           username: applicationForm.username,
+          monthly_salary: applicationMonthlySalary,
+          job_title: applicationForm.job_title,
+          department: applicationForm.department,
         });
         if (verificationAttempt !== staffVerificationAttemptRef.current) return;
         if (!eligibilityResponse.data?.eligible) {
           setApplicationError(
             eligibilityResponse.data?.error ||
               'Your details are not in the active university staff database. You cannot send this request.'
-          );
-          return;
-        }
-        const verifiedSalary = Number(eligibilityResponse.data.monthly_salary);
-        if (!Number.isFinite(verifiedSalary) || verifiedSalary < 0) {
-          setApplicationError('The verified university staff salary could not be read. Please contact the SACCO Admin.');
-          return;
-        }
-        if (Number(applicationMonthlySalary.toFixed(2)) !== Number(verifiedSalary.toFixed(2))) {
-          setApplicationForm((form) => ({ ...form, monthly_salary: String(verifiedSalary) }));
-          setApplicationError(
-            `Your salary was checked against the staff database and updated to ${verifiedSalary} ETB. Review your saving commitment, then select Next again.`
           );
           return;
         }
@@ -727,6 +751,9 @@ export default function LandingPage({ accessControls }) {
         gender: applicationForm.gender,
         phone_number: applicationForm.phone,
         username: applicationForm.username,
+        monthly_salary: applicationMonthlySalary,
+        job_title: applicationForm.job_title,
+        department: applicationForm.department,
       });
       if (!eligibilityResponse.data?.eligible) {
         setApplicationError(
@@ -736,15 +763,9 @@ export default function LandingPage({ accessControls }) {
         return;
       }
       const latestVerifiedSalary = Number(eligibilityResponse.data.monthly_salary);
-      if (
-        !Number.isFinite(latestVerifiedSalary) ||
-        Number(applicationMonthlySalary.toFixed(2)) !== Number(latestVerifiedSalary.toFixed(2))
-      ) {
-        if (Number.isFinite(latestVerifiedSalary)) {
-          setApplicationForm((form) => ({ ...form, monthly_salary: String(latestVerifiedSalary) }));
-        }
+      if (!Number.isFinite(latestVerifiedSalary) || applicationMonthlySalary !== latestVerifiedSalary) {
         setApplicationError(
-          'Your verified salary changed after you completed the form. Review the updated salary and saving commitment, then send the request again.'
+          'Monthly Salary no longer matches the official staff record. Review the staff details before sending the request again.'
         );
         return;
       }

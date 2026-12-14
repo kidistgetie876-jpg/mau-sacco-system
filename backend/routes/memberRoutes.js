@@ -6,8 +6,10 @@ const { getSetting } = require('../utils/settingsHelper');
 const { getMemberWarningTransition } = require('../utils/memberWarnings');
 const { deleteMemberRecords, normalizeIds } = require('../utils/deletionHelpers');
 const { parseValidatedImageDataUrl } = require('../utils/imageData');
+const { validateTextField, validateTextFields } = require('../utils/textValidation');
 const {
   formatPhoneNumber,
+  getStaffRecordMismatches,
   normalizeEmployeeId,
   normalizeFullName,
   normalizeGender,
@@ -31,34 +33,40 @@ function isValidMauPhone(phone) {
   return typeof phone === 'string' && normalizePhone(phone) !== null;
 }
 
-function findActiveUniversityStaff({ employeeId, fullName, gender, phone }) {
+function findActiveUniversityStaff({ employeeId }) {
   const normalizedEmployeeId = normalizeEmployeeId(employeeId);
-  const normalizedGender = normalizeGender(gender);
-  if (!normalizedEmployeeId || !fullName || !normalizedGender || !phone) return null;
+  if (!normalizedEmployeeId) return null;
   const staff = db.prepare(`
-    SELECT employee_id, user_id, full_name, gender, phone_number, monthly_salary, status
+    SELECT employee_id, user_id, full_name, gender, phone_number, monthly_salary,
+      job_title, department, field_of_study, staff_type, status
     FROM university_staff
     WHERE lower(trim(employee_id)) = ?
     LIMIT 1
   `).get(normalizedEmployeeId);
   if (
     !staff ||
-    String(staff.status).trim().toLocaleLowerCase() !== 'active' ||
-    normalizeFullName(staff.full_name) !== normalizeFullName(fullName) ||
-    normalizeGender(staff.gender) !== normalizedGender ||
-    normalizePhone(staff.phone_number) !== normalizePhone(phone)
+    String(staff.status).trim().toLocaleLowerCase() !== 'active'
   ) {
     return null;
   }
   return staff;
 }
 
-function findActiveStaffForApproval(employeeId, fullName, gender, phone) {
+function findActiveStaffForApproval(
+  employeeId,
+  fullName,
+  gender,
+  phone,
+  monthlySalary,
+  jobTitle,
+  department
+) {
   const normalizedEmployeeId = normalizeEmployeeId(employeeId);
   const normalizedGender = normalizeGender(gender);
   if (!normalizedEmployeeId || !normalizedGender) return null;
   const staff = db.prepare(`
-    SELECT employee_id, full_name, gender, phone_number, monthly_salary, status
+    SELECT employee_id, user_id, full_name, gender, phone_number, monthly_salary,
+      job_title, department, field_of_study, staff_type, status
     FROM university_staff
     WHERE lower(trim(employee_id)) = ?
     LIMIT 1
@@ -72,7 +80,8 @@ function findActiveStaffForApproval(employeeId, fullName, gender, phone) {
     normalizeGender(staff.gender) !== normalizedGender ||
     !normalizedStaffPhone ||
     normalizedStaffPhone !== normalizedApplicantPhone ||
-    !Number.isFinite(Number(staff.monthly_salary))
+    !Number.isFinite(Number(staff.monthly_salary)) ||
+    getStaffRecordMismatches(staff, { fullName, monthlySalary, jobTitle, department }).length > 0
   ) {
     return null;
   }
@@ -103,7 +112,7 @@ function findExistingMembershipOrAccount(employeeId, staffUserId = null) {
 function findUsernameConflict(username) {
   const normalizedUsername = String(username ?? '').trim().toLocaleLowerCase();
   if (!normalizedUsername) return null;
-  return db.prepare(`
+  const existingUser = db.prepare(`
     SELECT u.id,
       EXISTS (
         SELECT 1 FROM members m
@@ -113,11 +122,18 @@ function findUsernameConflict(username) {
     WHERE lower(trim(u.username)) = ?
     LIMIT 1
   `).get(normalizedUsername);
+  if (existingUser) return existingUser;
+  const pendingApplication = db.prepare(`
+    SELECT 1 FROM members
+    WHERE status = 'pending' AND lower(trim(application_username)) = ?
+    LIMIT 1
+  `).get(normalizedUsername);
+  return pendingApplication ? { id: null, is_pending_application: 1 } : null;
 }
 
 function getPendingMembershipApplications() {
   return db.prepare(`
-    SELECT m.*, u.username,
+    SELECT m.*, COALESCE(u.username, m.application_username) AS username,
       s.phone_number AS verified_phone_number,
       s.monthly_salary AS verified_monthly_salary,
       s.status AS staff_status
@@ -127,17 +143,25 @@ function getPendingMembershipApplications() {
       ON lower(trim(s.employee_id)) = lower(trim(m.employee_id))
     WHERE m.status = 'pending'
     ORDER BY m.joined_at ASC, m.id ASC
-  `).all().map((application) => ({
-    ...application,
-    approval_eligible: Boolean(
-      findActiveStaffForApproval(
-        application.employee_id,
-        application.full_name,
-        application.gender,
-        application.phone
-      )
-    ),
-  }));
+  `).all().map((row) => {
+    const application = { ...row };
+    delete application.application_password_hash;
+    delete application.application_username;
+    return {
+      ...application,
+      approval_eligible: Boolean(
+        findActiveStaffForApproval(
+          application.employee_id,
+          application.full_name,
+          application.gender,
+          application.phone,
+          application.monthly_salary,
+          application.job_title,
+          application.department
+        )
+      ),
+    };
+  });
 }
 
 function nextMemberCode() {
@@ -179,6 +203,9 @@ router.post('/eligibility', (req, res) => {
     gender,
     phone_number: phoneNumber,
     username,
+    monthly_salary: monthlySalary,
+    job_title: jobTitle,
+    department,
   } = body;
   const phone = phoneNumber ?? body.phone;
   if (typeof employeeId !== 'string' || !employeeId.trim()) {
@@ -207,10 +234,25 @@ router.post('/eligibility', (req, res) => {
   ) {
     return res.status(400).json({ error: 'Username must be 200 characters or fewer and cannot contain control characters.' });
   }
+  if (
+    !['number', 'string'].includes(typeof monthlySalary) ||
+    String(monthlySalary).trim() === '' ||
+    !Number.isFinite(Number(monthlySalary)) ||
+    Number(monthlySalary) < 0
+  ) {
+    return res.status(400).json({ error: 'Enter a valid Monthly Salary.' });
+  }
+  if (typeof jobTitle !== 'string' || !jobTitle.trim()) {
+    return res.status(400).json({ error: 'Job Title / Position is required.' });
+  }
+  if (typeof department !== 'string' || !department.trim()) {
+    return res.status(400).json({ error: 'Department is required.' });
+  }
   res.set('Cache-Control', 'no-store');
   const normalizedEmployeeId = normalizeEmployeeId(employeeId);
   const staff = db.prepare(`
-    SELECT employee_id, user_id, full_name, gender, phone_number, monthly_salary, status
+    SELECT employee_id, user_id, full_name, gender, phone_number, monthly_salary,
+      job_title, department, field_of_study, staff_type, status
     FROM university_staff
     WHERE lower(trim(employee_id)) = ?
     LIMIT 1
@@ -224,14 +266,24 @@ router.post('/eligibility', (req, res) => {
   if (String(staff.status).trim().toLocaleLowerCase() !== 'active') {
     return res.json({ eligible: false, error: 'The university staff record is not active.' });
   }
-  if (normalizeFullName(staff.full_name) !== normalizeFullName(fullName)) {
-    return res.json({ eligible: false, error: 'Full Name does not match the university staff record.' });
-  }
   if (normalizeGender(staff.gender) !== normalizeGender(gender)) {
     return res.json({ eligible: false, error: 'Gender does not match the university staff record.' });
   }
   if (normalizePhone(staff.phone_number) !== normalizePhone(phone)) {
     return res.json({ eligible: false, error: 'Phone Number does not match the university staff record.' });
+  }
+  const mismatchedFields = getStaffRecordMismatches(staff, {
+    fullName,
+    monthlySalary,
+    jobTitle,
+    department,
+  });
+  if (mismatchedFields.length) {
+    return res.json({
+      eligible: false,
+      error: `The following fields do not match the official staff record: ${mismatchedFields.join(', ')}.`,
+      mismatched_fields: mismatchedFields,
+    });
   }
   const existing = findExistingMembershipOrAccount(employeeId, staff.user_id);
   if (existing === 'membership') {
@@ -285,7 +337,10 @@ router.get(
           application.employee_id,
           application.full_name,
           application.gender,
-          application.phone
+          application.phone,
+          application.submitted_monthly_salary,
+          application.job_title,
+          application.department
         )
       ),
     })));
@@ -712,12 +767,22 @@ router.post('/apply', (req, res) => {
   if (!['conventional', 'interest_free'].includes(interest_preference)) {
     return res.status(400).json({ error: 'Choose Conventional (With Interest) or Interest-Free.' });
   }
-  if (employee_id.trim().length > 64 || /[\u0000-\u001f\u007f]/.test(employee_id)) {
-    return res.status(400).json({ error: 'Employee ID must be 64 characters or fewer and cannot contain control characters.' });
-  }
-  if (requiredValues.some((value) => value.length > 200 || /[\u0000-\u001f\u007f]/.test(value))) {
-    return res.status(400).json({ error: 'Application text fields must be 200 characters or fewer and cannot contain control characters.' });
-  }
+  const employeeIdError = validateTextField(employee_id.trim(), 'Employee ID', 64);
+  if (employeeIdError) return res.status(400).json({ error: employeeIdError });
+  const applicationTextError = validateTextFields([
+    ['Full Name', full_name],
+    ['Job Title / Position', job_title],
+    ['Department', department],
+    ['Zone', zone],
+    ['Woreda', woreda],
+    ['Kebele', kebele],
+    ['House No.', house_no],
+    ['Phone Number', phone],
+    ['Username', username],
+    ['Beneficiary Name', beneficiary_name],
+    ['Beneficiary Relation', beneficiary_relation],
+  ]);
+  if (applicationTextError) return res.status(400).json({ error: applicationTextError });
   if (!isValidMauPhone(phone)) {
     return res.status(400).json({ error: 'Enter a valid Ethiopian mobile phone number, such as 0912345678 or +251912345678.' });
   }
@@ -728,8 +793,15 @@ router.post('/apply', (req, res) => {
     phone,
   });
   if (!verifiedStaff) {
+    const staffRecord = db.prepare(`
+      SELECT status FROM university_staff
+      WHERE lower(trim(employee_id)) = ?
+      LIMIT 1
+    `).get(normalizeEmployeeId(employee_id));
     return res.status(403).json({
-      error: 'Your details are not in the active university staff database. You cannot send this request.',
+      error: staffRecord
+        ? 'This Employee ID does not have an active official university staff record.'
+        : 'Employee ID was not found in the official University Staff Database.',
     });
   }
 
@@ -751,15 +823,24 @@ router.post('/apply', (req, res) => {
       error: 'Enter a valid non-negative monthly salary.',
     });
   }
+  const mismatchedFields = getStaffRecordMismatches(verifiedStaff, {
+    fullName: full_name,
+    gender,
+    phone,
+    monthlySalary: submittedSalary,
+    jobTitle: job_title,
+    department,
+  });
+  if (mismatchedFields.length) {
+    return res.status(409).json({
+      error: `The following fields do not match the official staff record: ${mismatchedFields.join(', ')}.`,
+      mismatched_fields: mismatchedFields,
+    });
+  }
   const salary = Number(verifiedStaff.monthly_salary);
   if (salary < minSalary) {
     return res.status(400).json({
       error: `Verified monthly salary must be at least ${minSalary} ETB.`,
-    });
-  }
-  if (Number(submittedSalary.toFixed(2)) !== Number(salary.toFixed(2))) {
-    return res.status(409).json({
-      error: `Monthly salary must match the verified university staff record (${salary} ETB).`,
     });
   }
   let monthlyRegularSaving;
@@ -855,15 +936,31 @@ router.post('/apply', (req, res) => {
     });
     if (!currentVerifiedStaff) {
       db.exec('ROLLBACK');
+      const currentStaffRecord = db.prepare(`
+        SELECT status FROM university_staff
+        WHERE lower(trim(employee_id)) = ?
+        LIMIT 1
+      `).get(normalizeEmployeeId(submittedEmployeeId));
       return res.status(403).json({
-        error: 'Your details are not in the active university staff database. You cannot send this request.',
+        error: currentStaffRecord
+          ? 'This Employee ID no longer has an active official university staff record.'
+          : 'Employee ID was not found in the official University Staff Database.',
       });
     }
     const cleanEmployeeId = currentVerifiedStaff.employee_id.trim();
-    if (Number(currentVerifiedStaff.monthly_salary) !== salary) {
+    const changedOfficialFields = getStaffRecordMismatches(currentVerifiedStaff, {
+      fullName: full_name,
+      gender,
+      phone,
+      monthlySalary: submittedSalary,
+      jobTitle: job_title,
+      department,
+    });
+    if (changedOfficialFields.length) {
       db.exec('ROLLBACK');
       return res.status(409).json({
-        error: 'Your verified monthly salary changed. Recheck your staff details and submit the request again.',
+        error: `The following fields no longer match the official staff record: ${changedOfficialFields.join(', ')}. Review your staff details and submit again.`,
+        mismatched_fields: changedOfficialFields,
       });
     }
     const existing = findExistingMembershipOrAccount(
@@ -893,35 +990,16 @@ router.post('/apply', (req, res) => {
       });
     }
 
-    const userResult = db.prepare(`
-      INSERT INTO users (
-        username, password_hash, full_name, role, is_active, status, employee_id, gender,
-        phone_number, monthly_salary
-      ) VALUES (?, ?, ?, 'member', 0, 'Inactive', ?, ?, ?, ?)
-    `).run(
-      cleanUsername,
-      bcrypt.hashSync(password, 10),
-      full_name.trim(),
-      cleanEmployeeId,
-      applicationGender,
-      formatPhoneNumber(currentVerifiedStaff.phone_number),
-      salary
-    );
-    const userId = Number(userResult.lastInsertRowid);
-    db.prepare(`
-      UPDATE university_staff SET user_id = ?
-      WHERE lower(trim(employee_id)) = ?
-    `).run(userId, normalizeEmployeeId(cleanEmployeeId));
     const memberCode = nextMemberCode();
     db.prepare(`
       INSERT INTO members (
-        user_id, employee_id, member_code, full_name, gender, interest_preference, job_title, department,
+        employee_id, member_code, full_name, gender, interest_preference, job_title, department,
         phone, zone, woreda, kebele, house_no, monthly_salary, monthly_regular_saving,
         monthly_saving_percentage, registration_fee, requested_share_count, requested_share_amount,
-        beneficiary_name, beneficiary_relation, status, id_card_photo, back_id_photo, selfie_photo
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+        beneficiary_name, beneficiary_relation, status, id_card_photo, back_id_photo, selfie_photo,
+        application_username, application_password_hash
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
     `).run(
-      userId,
       cleanEmployeeId,
       memberCode,
       full_name.trim(),
@@ -944,12 +1022,14 @@ router.post('/apply', (req, res) => {
       beneficiary_relation.trim(),
       id_card_photo,
       back_id_photo,
-      selfie_photo
+      selfie_photo,
+      cleanUsername,
+      bcrypt.hashSync(password, 10)
     );
 
     db.exec('COMMIT');
     res.status(201).json({
-      message: 'Your MAU SACCO membership application was submitted successfully.',
+      message: 'Your MAU SACCO membership application was submitted successfully. Your user account will be created after Chairperson approval.',
       member_code: memberCode,
       employee_id: cleanEmployeeId,
       status: 'pending',
@@ -983,7 +1063,7 @@ router.get('/application-status', (req, res) => {
 
   const application = db.prepare(`
     SELECT m.member_code, m.full_name, m.employee_id, m.department, m.status,
-           m.rejection_reason, m.joined_at, u.username
+           m.rejection_reason, m.joined_at, COALESCE(u.username, m.application_username) AS username
     FROM members m
     LEFT JOIN users u ON u.id = m.user_id
     WHERE lower(trim(m.employee_id)) = ?
@@ -1089,14 +1169,18 @@ router.get('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
   if (!Number.isSafeInteger(memberId) || memberId <= 0) {
     return res.status(400).json({ error: 'A valid member ID is required.' });
   }
-  const member = db.prepare(`
+  const memberRecord = db.prepare(`
     SELECT m.*, u.username
     FROM members m
     LEFT JOIN users u ON u.id = m.user_id
     WHERE m.id = ?
   `).get(memberId);
-  if (!member) return res.status(404).json({ error: 'Member not found.' });
-  res.json(member);
+  if (!memberRecord) return res.status(404).json({ error: 'Member not found.' });
+  const member = { ...memberRecord };
+  delete member.application_password_hash;
+  const applicationUsername = member.application_username;
+  delete member.application_username;
+  res.json({ ...member, username: member.username || applicationUsername || null });
 });
 
 // List members
@@ -1182,12 +1266,22 @@ router.post(
     ) {
       return res.status(400).json({ error: 'Complete all required staff, address, account, and beneficiary fields.' });
     }
-    if (employee_id.trim().length > 64 || /[\u0000-\u001f\u007f]/.test(employee_id)) {
-      return res.status(400).json({ error: 'Employee ID must be 64 characters or fewer and cannot contain control characters.' });
-    }
-    if (requiredTextFields.some((value) => value.length > 200 || /[\u0000-\u001f\u007f]/.test(value))) {
-      return res.status(400).json({ error: 'Application text fields must be 200 characters or fewer and cannot contain control characters.' });
-    }
+    const employeeIdError = validateTextField(employee_id.trim(), 'Employee ID', 64);
+    if (employeeIdError) return res.status(400).json({ error: employeeIdError });
+    const applicationTextError = validateTextFields([
+      ['Full Name', full_name],
+      ['Job Title / Position', job_title],
+      ['Department', department],
+      ['Zone', zone],
+      ['Woreda', woreda],
+      ['Kebele', kebele],
+      ['House No.', house_no],
+      ['Phone Number', phone],
+      ['Username', username],
+      ['Beneficiary Name', beneficiary_name],
+      ['Beneficiary Relation', beneficiary_relation],
+    ]);
+    if (applicationTextError) return res.status(400).json({ error: applicationTextError });
     if (!isValidMauPhone(phone)) {
       return res.status(400).json({ error: 'Enter a valid Ethiopian mobile phone number.' });
     }
@@ -1213,6 +1307,33 @@ router.post(
       salary > 1000000000
     ) {
       return res.status(400).json({ error: `Monthly salary must be at least ${minSalary} ETB.` });
+    }
+    const verifiedStaff = findActiveUniversityStaff({ employeeId: employee_id });
+    if (!verifiedStaff) {
+      const staffRecord = db.prepare(`
+        SELECT status FROM university_staff
+        WHERE lower(trim(employee_id)) = ?
+        LIMIT 1
+      `).get(normalizeEmployeeId(employee_id));
+      return res.status(403).json({
+        error: staffRecord
+          ? 'This Employee ID does not have an active official university staff record.'
+          : 'Employee ID was not found in the official University Staff Database.',
+      });
+    }
+    const mismatchedFields = getStaffRecordMismatches(verifiedStaff, {
+      fullName: full_name,
+      gender,
+      phone,
+      monthlySalary: salary,
+      jobTitle: job_title,
+      department,
+    });
+    if (mismatchedFields.length) {
+      return res.status(409).json({
+        error: `The following fields do not match the official staff record: ${mismatchedFields.join(', ')}.`,
+        mismatched_fields: mismatchedFields,
+      });
     }
     let monthlyRegularSaving;
     let monthlySavingPercentage = null;
@@ -1283,10 +1404,41 @@ router.post(
 
     db.exec('BEGIN IMMEDIATE');
     try {
+      const currentVerifiedStaff = findActiveUniversityStaff({ employeeId: employee_id });
+      if (!currentVerifiedStaff) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({
+          error: 'The official University Staff Database record could not be re-verified. Refresh staff details and try again.',
+        });
+      }
+      const changedOfficialFields = getStaffRecordMismatches(currentVerifiedStaff, {
+        fullName: full_name,
+        gender,
+        phone,
+        monthlySalary: salary,
+        jobTitle: job_title,
+        department,
+      });
+      if (changedOfficialFields.length) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({
+          error: `The following fields no longer match the official staff record: ${changedOfficialFields.join(', ')}. Review staff details and submit again.`,
+          mismatched_fields: changedOfficialFields,
+        });
+      }
       const existingUser = db.prepare('SELECT id FROM users WHERE username = ?').get(username.trim());
       if (existingUser) {
         db.exec('ROLLBACK');
         return res.status(409).json({ error: 'Username already exists.' });
+      }
+      const reservedUsername = db.prepare(`
+        SELECT id FROM members
+        WHERE status = 'pending' AND lower(trim(application_username)) = lower(trim(?))
+        LIMIT 1
+      `).get(username.trim());
+      if (reservedUsername) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'That username is reserved by a pending membership application.' });
       }
 
       const memberCode = nextMemberCode();
@@ -1308,28 +1460,24 @@ router.post(
         return res.status(400).json({ error: 'Start date must be a valid YYYY-MM-DD date.' });
       }
 
-      const hash = bcrypt.hashSync(password, 10);
-      const userRes = db
-        .prepare(`
+      const passwordHash = bcrypt.hashSync(password, 10);
+      let userId = null;
+      if (status === 'active') {
+        const userRes = db.prepare(`
           INSERT INTO users (username, password_hash, full_name, role, is_active, status)
           VALUES (?, ?, ?, 'member', ?, ?)
-        `)
-         .run(
-           username.trim(),
-           hash,
-           full_name.trim(),
-           status === 'active' ? 1 : 0,
-           status === 'active' ? 'Active' : 'Inactive'
-         );
-      const userId = Number(userRes.lastInsertRowid);
+        `).run(username.trim(), passwordHash, full_name.trim(), 1, 'Active');
+        userId = Number(userRes.lastInsertRowid);
+      }
 
       const memRes = db.prepare(`
         INSERT INTO members (
           user_id, employee_id, member_code, full_name, gender, interest_preference, job_title, department,
           phone, zone, woreda, kebele, house_no, monthly_salary, monthly_regular_saving,
           monthly_saving_percentage, registration_fee, requested_share_count, requested_share_amount,
-          beneficiary_name, beneficiary_relation, status, approved_by, joined_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          beneficiary_name, beneficiary_relation, status, approved_by, joined_at,
+          application_username, application_password_hash
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         userId,
         employee_id.trim(),
@@ -1354,7 +1502,9 @@ router.post(
         beneficiary_relation.trim(),
         status,
         status === 'active' ? req.user.id : null,
-        validStartDate ? `${validStartDate}T00:00:00.000Z` : new Date().toISOString()
+        validStartDate ? `${validStartDate}T00:00:00.000Z` : new Date().toISOString(),
+        status === 'pending' ? username.trim() : null,
+        status === 'pending' ? passwordHash : null
       );
 
       const memberId = Number(memRes.lastInsertRowid);
@@ -1699,12 +1849,30 @@ router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson'), (
       return res.status(404).json({ error: 'Member not found.' });
     }
     const verifiedStaff = status === 'active'
-      ? findActiveStaffForApproval(member.employee_id, member.full_name, member.gender, member.phone)
+      ? findActiveStaffForApproval(
+        member.employee_id,
+        member.full_name,
+        member.gender,
+        member.phone,
+        member.monthly_salary,
+        member.job_title,
+        member.department
+      )
       : null;
     if (status === 'active' && !verifiedStaff) {
       db.exec('ROLLBACK');
       return res.status(409).json({
         error: 'This request cannot be approved because the applicant is not an active match in the university staff database.',
+      });
+    }
+    if (
+      status === 'active' &&
+      verifiedStaff.user_id != null &&
+      Number(verifiedStaff.user_id) !== Number(member.user_id)
+    ) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({
+        error: 'This university staff record is already linked to another user account.',
       });
     }
 
@@ -1718,10 +1886,49 @@ router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson'), (
     }
 
     const reason = status === 'rejected' ? rejection_reason?.trim() || null : null;
+    let approvedUserId = member.user_id;
+    if (status === 'active' && !approvedUserId) {
+      if (!member.application_username || !member.application_password_hash) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({
+          error: 'This application has no pending credentials from which to create an approved user account.',
+        });
+      }
+      const usernameConflict = db.prepare(`
+        SELECT id FROM users WHERE lower(trim(username)) = lower(trim(?)) LIMIT 1
+      `).get(member.application_username);
+      if (usernameConflict) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({
+          error: 'The requested username is no longer available. Reject the application and ask the applicant to submit a new one.',
+        });
+      }
+      const userResult = db.prepare(`
+        INSERT INTO users (
+          username, password_hash, full_name, role, is_active, status, employee_id, gender,
+          phone_number, monthly_salary
+        ) VALUES (?, ?, ?, 'member', 1, 'Active', ?, ?, ?, ?)
+      `).run(
+        member.application_username,
+        member.application_password_hash,
+        member.full_name,
+        member.employee_id,
+        member.gender,
+        formatPhoneNumber(verifiedStaff.phone_number),
+        Number(verifiedStaff.monthly_salary)
+      );
+      approvedUserId = Number(userResult.lastInsertRowid);
+      db.prepare(`
+        UPDATE university_staff SET user_id = ?
+        WHERE lower(trim(employee_id)) = ? AND user_id IS NULL
+      `).run(approvedUserId, normalizeEmployeeId(member.employee_id));
+    }
+
     if (verifiedStaff) {
       db.prepare(`
         UPDATE members
-        SET status = ?, approved_by = ?, rejection_reason = ?, phone = ?, monthly_salary = ?
+        SET status = ?, approved_by = ?, rejection_reason = ?, phone = ?, monthly_salary = ?,
+            user_id = ?, application_username = NULL, application_password_hash = NULL
         WHERE id = ?
       `).run(
         status,
@@ -1729,17 +1936,19 @@ router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson'), (
         reason,
         formatPhoneNumber(verifiedStaff.phone_number),
         Number(verifiedStaff.monthly_salary),
+        approvedUserId,
         memberId
       );
     } else {
       db.prepare(`
         UPDATE members
-        SET status = ?, approved_by = ?, rejection_reason = ?
+        SET status = ?, approved_by = ?, rejection_reason = ?,
+            application_password_hash = CASE WHEN ? = 'rejected' THEN NULL ELSE application_password_hash END
         WHERE id = ?
-      `).run(status, req.user.id, reason, memberId);
+      `).run(status, req.user.id, reason, status, memberId);
     }
 
-    if (member.user_id && status === 'active') {
+    if (approvedUserId && status === 'active') {
       db.prepare(`
         UPDATE users SET is_active = 1, status = 'Active', updated_at = CURRENT_TIMESTAMP,
           phone_number = COALESCE(?, phone_number),
@@ -1748,7 +1957,7 @@ router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson'), (
       `).run(
         verifiedStaff ? formatPhoneNumber(verifiedStaff.phone_number) : null,
         verifiedStaff ? Number(verifiedStaff.monthly_salary) : null,
-        member.user_id
+        approvedUserId
       );
     } else if (member.user_id && status === 'rejected') {
       db.prepare(`

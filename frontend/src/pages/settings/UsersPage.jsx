@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ChevronDown,
   Copy,
-  Download,
   KeyRound,
   Pencil,
   Save,
@@ -28,82 +27,6 @@ function generateTemporaryPassword() {
   return Array.from(crypto.getRandomValues(new Uint8Array(24)))
     .map((value) => value.toString(16).padStart(2, '0'))
     .join('');
-}
-
-function downloadStaffCredentials(credentials) {
-  const escapeCell = (value) => {
-    const text = String(value ?? '');
-    const safeText = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
-    return `"${safeText.replace(/"/g, '""')}"`;
-  };
-  const rows = [
-    ['employee_id', 'full_name', 'user_id', 'username', 'email', 'initial_password'],
-    ...credentials.map((credential) => [
-      credential.employee_id,
-      credential.full_name,
-      credential.user_id,
-      credential.username,
-      credential.email,
-      credential.password,
-    ]),
-  ];
-  const csv = rows.map((row) => row.map(escapeCell).join(',')).join('\r\n');
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'university-staff-account-credentials.csv';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
-
-function StaffCredentials({ credentials }) {
-  return (
-    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-bold text-amber-900">
-          Initial credentials — passwords shown only when accounts are created
-        </p>
-        <button
-          type="button"
-          onClick={() => downloadStaffCredentials(credentials)}
-          className="inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
-        >
-          <Download size={14} /> Download credentials CSV
-        </button>
-      </div>
-      <p className="mt-1 text-xs text-amber-800">
-        Distribute these credentials securely. Passwords cannot be retrieved after leaving this page.
-      </p>
-      <div className="mt-3 overflow-x-auto rounded border border-amber-100 bg-white">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-amber-50 text-amber-900">
-            <tr>
-              <th className="px-2 py-2">Employee ID</th>
-              <th className="px-2 py-2">Name</th>
-              <th className="px-2 py-2">User ID</th>
-              <th className="px-2 py-2">Username</th>
-              <th className="px-2 py-2">Email</th>
-              <th className="px-2 py-2">Initial password</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-amber-100">
-            {credentials.map((credential) => (
-              <tr key={credential.user_id}>
-                <td className="px-2 py-2">{credential.employee_id}</td>
-                <td className="px-2 py-2">{credential.full_name}</td>
-                <td className="px-2 py-2">{credential.user_id}</td>
-                <td className="px-2 py-2 font-mono">{credential.username}</td>
-                <td className="px-2 py-2">{credential.email}</td>
-                <td className="px-2 py-2 font-mono">{credential.password}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
 }
 
 export default function UsersPage({
@@ -140,7 +63,6 @@ export default function UsersPage({
   const [universityStaffSearch, setUniversityStaffSearch] = useState('');
   const [staffRoleDrafts, setStaffRoleDrafts] = useState({});
   const [assigningStaffId, setAssigningStaffId] = useState(null);
-  const [staffCredentials, setStaffCredentials] = useState([]);
   const [nextEmployeeIdPreview, setNextEmployeeIdPreview] = useState('');
   const [employeeIdPreviewError, setEmployeeIdPreviewError] = useState('');
   const [newUser, setNewUser] = useState({
@@ -201,7 +123,6 @@ export default function UsersPage({
   const toggleUniversityStaff = async () => {
     const opening = !universityStaffOpen;
     setUniversityStaffOpen(opening);
-    setStaffCredentials([]);
     if (opening) await refreshUniversityStaff();
   };
 
@@ -211,16 +132,10 @@ export default function UsersPage({
       const response = await api.post(`/staff/${staffRecord.id}/account`, {
         role: staffRoleDrafts[staffRecord.id] || 'member',
       });
-      if (response.data.credentials) {
-        setStaffCredentials((credentials) => [
-          ...credentials.filter((credential) => credential.user_id !== response.data.credentials.user_id),
-          response.data.credentials,
-        ]);
-      }
       onNotify('success', response.data.message);
       await Promise.all([refreshUniversityStaff(), onRefresh?.()]);
     } catch (error) {
-      onNotify('error', error.response?.data?.error || 'Could not assign a role or create the staff account.');
+      onNotify('error', error.response?.data?.error || 'Could not assign a role to the staff account.');
     } finally {
       setAssigningStaffId(null);
     }
@@ -456,9 +371,9 @@ export default function UsersPage({
       staffRecord.employee_id,
       staffRecord.full_name,
       staffRecord.phone_number,
-      staffRecord.field_of_study,
+      staffRecord.department,
       staffRecord.qualification_level,
-      staffRecord.staff_type,
+      staffRecord.job_title,
       staffRecord.nationality,
     ].some((value) => String(value ?? '').toLowerCase().includes(normalizedStaffSearch)))
     : universityStaff;
@@ -496,9 +411,11 @@ export default function UsersPage({
         <h3 className="mb-1 text-lg font-bold text-slate-800">University Staff Database</h3>
         <p className="mb-4 text-sm text-slate-600">
           Upload staff records in Excel (.xlsx or .xls) or CSV format. Required headers:
-          {' '}employee_id, full_name, gender, phone_number, field_of_study, qualification_level,
-          {' '}staff_type, nationality, joining_date, monthly_salary. Staff account credentials are
-          generated when you assign a role from the staff list.
+          {' '}employee_id, full_name, gender, phone_number, department (or field_of_study),
+          {' '}qualification_level, job_title (or position, staff_type, የሥራ ድርሻ / መደብ),
+          {' '}nationality, joining_date, monthly_salary (or salary). Staff accounts are created
+          after Chairperson approval of the membership application; use the staff list to update
+          roles on existing accounts.
         </p>
         <StaffDatabaseUpload
           onNotify={onNotify}
@@ -528,15 +445,12 @@ export default function UsersPage({
                 {universityStaffError}
               </p>
             )}
-            {staffCredentials.length > 0 && (
-              <StaffCredentials credentials={staffCredentials} />
-            )}
             <div className="flex flex-wrap items-center gap-2">
               <input
                 type="search"
                 value={universityStaffSearch}
                 onChange={(event) => setUniversityStaffSearch(event.target.value)}
-                placeholder="Search staff by ID, name, phone, field of study, or type..."
+                placeholder="Search staff by ID, name, phone, department, or job title..."
                 aria-label="Search university staff"
                 className="w-full max-w-xl rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
               />
@@ -558,15 +472,15 @@ export default function UsersPage({
                     <th className="px-3 py-3">Full Name</th>
                     <th className="px-3 py-3">Gender</th>
                     <th className="px-3 py-3">Phone Number</th>
-                    <th className="px-3 py-3">Field of Study</th>
+                    <th className="px-3 py-3">Department</th>
                     <th className="px-3 py-3">Qualification</th>
-                    <th className="px-3 py-3">Staff Type</th>
+                    <th className="px-3 py-3">Job Title / Position</th>
                     <th className="px-3 py-3">Nationality</th>
                     <th className="px-3 py-3">Joining Date</th>
                     <th className="px-3 py-3">Monthly Salary</th>
                     <th className="px-3 py-3">Staff Status</th>
                     <th className="px-3 py-3">Account</th>
-                    <th className="px-3 py-3">Assign Role</th>
+                    <th className="px-3 py-3">Account Role</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 bg-white">
@@ -582,9 +496,9 @@ export default function UsersPage({
                       <td className="px-3 py-3 font-medium">{staffRecord.full_name}</td>
                       <td className="px-3 py-3">{staffRecord.gender}</td>
                       <td className="px-3 py-3">{staffRecord.phone_number}</td>
-                      <td className="px-3 py-3">{staffRecord.field_of_study}</td>
+                      <td className="px-3 py-3">{staffRecord.department || staffRecord.field_of_study}</td>
                       <td className="px-3 py-3">{staffRecord.qualification_level}</td>
-                      <td className="px-3 py-3">{staffRecord.staff_type}</td>
+                      <td className="px-3 py-3">{staffRecord.job_title || staffRecord.staff_type}</td>
                       <td className="px-3 py-3">{staffRecord.nationality}</td>
                       <td className="px-3 py-3">{staffRecord.joining_date}</td>
                       <td className="px-3 py-3 whitespace-nowrap">{Number(staffRecord.monthly_salary).toLocaleString()} ETB</td>
@@ -595,31 +509,33 @@ export default function UsersPage({
                           : 'Not assigned'}
                       </td>
                       <td className="px-3 py-3">
-                        <div className="flex items-center gap-2">
-                          <select
-                            value={staffRoleDrafts[staffRecord.id] || 'member'}
-                            onChange={(event) => setStaffRoleDrafts((drafts) => ({
-                              ...drafts,
-                              [staffRecord.id]: event.target.value,
-                            }))}
-                            className="rounded border border-slate-300 bg-white px-2 py-1.5"
-                            aria-label={`Assign role to ${staffRecord.full_name}`}
-                          >
-                            {ROLES.map((role) => (
-                              <option key={role.value} value={role.value}>{role.label}</option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() => handleAssignStaffRole(staffRecord)}
-                            disabled={assigningStaffId === staffRecord.id}
-                            className="rounded bg-blue-900 px-3 py-1.5 font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
-                          >
-                            {assigningStaffId === staffRecord.id
-                              ? 'Saving…'
-                              : staffRecord.account_user_id ? 'Update Role' : 'Create Account'}
-                          </button>
-                        </div>
+                        {staffRecord.account_user_id ? (
+                          <div className="flex items-center gap-2">
+                            <select
+                              value={staffRoleDrafts[staffRecord.id] || 'member'}
+                              onChange={(event) => setStaffRoleDrafts((drafts) => ({
+                                ...drafts,
+                                [staffRecord.id]: event.target.value,
+                              }))}
+                              className="rounded border border-slate-300 bg-white px-2 py-1.5"
+                              aria-label={`Assign role to ${staffRecord.full_name}`}
+                            >
+                              {ROLES.map((role) => (
+                                <option key={role.value} value={role.value}>{role.label}</option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => handleAssignStaffRole(staffRecord)}
+                              disabled={assigningStaffId === staffRecord.id}
+                              className="rounded bg-blue-900 px-3 py-1.5 font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                            >
+                              {assigningStaffId === staffRecord.id ? 'Saving…' : 'Update Role'}
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-slate-500">Created after Chairperson approval</span>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -680,12 +596,15 @@ export default function UsersPage({
                 onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
               >
-                {ROLES.map((r) => (
+                {ROLES.filter((r) => r.value !== 'member').map((r) => (
                   <option key={r.value} value={r.value}>
                     {t(r.label)}
                   </option>
                 ))}
               </select>
+              <p className="mt-1 text-xs text-slate-500">
+                Member accounts are created automatically after Chairperson approval of a membership application.
+              </p>
             </div>
           </div>
           <button

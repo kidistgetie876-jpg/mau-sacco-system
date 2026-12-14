@@ -145,6 +145,8 @@ function initializeDatabase() {
       field_of_study TEXT NOT NULL,
       qualification_level TEXT NOT NULL,
       staff_type TEXT NOT NULL,
+      job_title TEXT,
+      department TEXT,
       status TEXT NOT NULL,
       nationality TEXT NOT NULL,
       joining_date TEXT NOT NULL,
@@ -208,6 +210,8 @@ function initializeDatabase() {
         status IN ('pending', 'active', 'rejected', 'suspended', 'dismissed', 'resigned')
       ),
       rejection_reason TEXT,
+      application_username TEXT,
+      application_password_hash TEXT,
       approved_by INTEGER,
       joined_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       terminated_at DATETIME,
@@ -1239,6 +1243,21 @@ function initializeDatabase() {
   if (!universityStaffColumns.has('user_id')) {
     db.exec('ALTER TABLE university_staff ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;');
   }
+  for (const [column, definition] of [
+    ['job_title', 'TEXT'],
+    ['department', 'TEXT'],
+  ]) {
+    if (!universityStaffColumns.has(column)) {
+      db.exec(`ALTER TABLE university_staff ADD COLUMN ${column} ${definition};`);
+    }
+  }
+  db.exec(`
+    UPDATE university_staff SET
+      job_title = COALESCE(NULLIF(trim(job_title), ''), staff_type),
+      department = COALESCE(NULLIF(trim(department), ''), field_of_study)
+    WHERE job_title IS NULL OR trim(job_title) = ''
+       OR department IS NULL OR trim(department) = '';
+  `);
   db.exec(`
     UPDATE users SET status = CASE WHEN is_active = 1 THEN 'Active' ELSE 'Inactive' END;
     UPDATE users SET updated_at = COALESCE(updated_at, created_at, CURRENT_TIMESTAMP);
@@ -2010,6 +2029,8 @@ function initializeDatabase() {
       ['monthly_saving_percentage', 'REAL CHECK (monthly_saving_percentage IS NULL OR (monthly_saving_percentage > 0 AND monthly_saving_percentage <= 100))'],
       ['requested_share_count', 'INTEGER NOT NULL DEFAULT 0 CHECK (requested_share_count >= 0)'],
       ['requested_share_amount', 'REAL NOT NULL DEFAULT 0 CHECK (requested_share_amount >= 0)'],
+      ['application_username', 'TEXT'],
+      ['application_password_hash', 'TEXT'],
     ]) {
       if (memberColumns.has(column)) continue;
       try {
@@ -2024,6 +2045,11 @@ function initializeDatabase() {
     db.prepare('PRAGMA table_info(members)').all().map((column) => column.name)
   );
   for (const column of ['zone', 'woreda', 'kebele', 'house_no']) {
+    if (!migratedMemberColumns.has(column)) {
+      db.exec(`ALTER TABLE members ADD COLUMN ${column} TEXT;`);
+    }
+  }
+  for (const column of ['application_username', 'application_password_hash']) {
     if (!migratedMemberColumns.has(column)) {
       db.exec(`ALTER TABLE members ADD COLUMN ${column} TEXT;`);
     }

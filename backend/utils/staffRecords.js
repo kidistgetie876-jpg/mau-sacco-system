@@ -3,13 +3,19 @@ const STAFF_COLUMNS = [
   'full_name',
   'gender',
   'phone_number',
-  'field_of_study',
+  'department',
   'qualification_level',
-  'staff_type',
+  'job_title',
   'nationality',
   'joining_date',
   'monthly_salary',
 ];
+
+const STAFF_FIELD_ALIASES = {
+  department: ['department', 'field_of_study'],
+  job_title: ['job_title', 'position', 'staff_type', 'የሥራ ድርሻ / መደብ'],
+  monthly_salary: ['monthly_salary', 'salary'],
+};
 
 function normalizeEmployeeId(value) {
   return String(value ?? '').trim().toLocaleLowerCase();
@@ -21,6 +27,40 @@ function normalizeFullName(value) {
     .trim()
     .replace(/\s+/g, ' ')
     .toLowerCase();
+}
+
+function getStaffRecordMismatches(staff, {
+  fullName,
+  gender,
+  phone,
+  monthlySalary,
+  jobTitle,
+  department,
+}) {
+  const normalizeText = (value) => String(value ?? '').normalize('NFKC').trim().toLocaleLowerCase();
+  const mismatches = [];
+  if (normalizeFullName(staff.full_name) !== normalizeFullName(fullName)) {
+    mismatches.push('Full Name');
+  }
+  if (gender != null && normalizeGender(staff.gender) !== normalizeGender(gender)) {
+    mismatches.push('Gender');
+  }
+  if (phone != null && normalizePhone(staff.phone_number) !== normalizePhone(phone)) {
+    mismatches.push('Phone Number');
+  }
+  if (
+    !Number.isFinite(Number(monthlySalary)) ||
+    Number(monthlySalary) !== Number(staff.monthly_salary)
+  ) {
+    mismatches.push('Monthly Salary');
+  }
+  if (normalizeText(jobTitle) !== normalizeText(staff.job_title || staff.staff_type)) {
+    mismatches.push('Job Title / Position');
+  }
+  if (normalizeText(department) !== normalizeText(staff.department || staff.field_of_study)) {
+    mismatches.push('Department');
+  }
+  return mismatches;
 }
 
 function normalizeGender(value) {
@@ -76,7 +116,11 @@ function validateStaffRecord(record) {
   const errors = [];
   const normalized = {};
   for (const column of STAFF_COLUMNS) {
-    const value = String(record[column] ?? '').trim();
+    const value = String(
+      STAFF_FIELD_ALIASES[column]?.map((alias) => record[alias]).find((candidate) =>
+        candidate != null && String(candidate).trim()
+      ) ?? record[column] ?? ''
+    ).trim();
     if (!value) {
       errors.push(`${column} is required.`);
     } else if (value.length > 200 || /[\u0000-\u001f\u007f]/.test(value)) {
@@ -84,6 +128,8 @@ function validateStaffRecord(record) {
     }
     normalized[column] = value;
   }
+  normalized.field_of_study = normalized.department;
+  normalized.staff_type = normalized.job_title;
   normalized.status = String(record.status ?? 'Active').trim() || 'Active';
 
   if (normalized.employee_id.length > 64) {
@@ -129,8 +175,10 @@ function validateStaffRecord(record) {
 
 module.exports = {
   STAFF_COLUMNS,
+  STAFF_FIELD_ALIASES,
   formatExcelDate,
   formatPhoneNumber,
+  getStaffRecordMismatches,
   normalizeEmployeeId,
   normalizeFullName,
   normalizeGender,

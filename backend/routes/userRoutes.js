@@ -430,6 +430,11 @@ router.post('/', authenticateToken, authorizeRoles('admin'), (req, res) => {
   ) {
     return res.status(400).json({ error: 'Valid full name, username, password, and role are required.' });
   }
+  if (role === 'member') {
+    return res.status(409).json({
+      error: 'Member accounts are created only after Chairperson approval of a membership application.',
+    });
+  }
   const cleanUsername = username.trim();
   const cleanFullName = full_name.trim();
   const submittedEmployeeId = body.employee_id ?? body.employeeId;
@@ -453,6 +458,17 @@ router.post('/', authenticateToken, authorizeRoles('admin'), (req, res) => {
     if (existing) {
       db.exec('ROLLBACK');
       return res.status(409).json({ error: 'Username already exists.' });
+    }
+    const pendingApplicationUsername = db.prepare(`
+      SELECT id FROM members
+      WHERE status = 'pending' AND lower(trim(application_username)) = lower(trim(?))
+      LIMIT 1
+    `).get(cleanUsername);
+    if (pendingApplicationUsername) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({
+        error: 'This username is reserved by a pending membership application. The account will be created after Chairperson approval.',
+      });
     }
 
     const employeeId = cleanEmployeeId || nextEmployeeId();

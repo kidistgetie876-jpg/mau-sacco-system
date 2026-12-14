@@ -235,6 +235,23 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
     };
     setSubmitting(true);
     try {
+      const eligibility = await api.post('/members/eligibility', {
+        employee_id: registrationPayload.employee_id,
+        full_name: registrationPayload.full_name,
+        gender: registrationPayload.gender,
+        phone_number: registrationPayload.phone,
+        username: registrationPayload.username,
+        monthly_salary: registrationPayload.monthly_salary,
+        job_title: registrationPayload.job_title,
+        department: registrationPayload.department,
+      });
+      if (!eligibility.data?.eligible) {
+        onNotify(
+          'error',
+          eligibility.data?.error || 'The membership details do not match the official staff record.'
+        );
+        return;
+      }
       const res = await api.post('/members', registrationPayload);
       onNotify('success', `Member ${res.data.member_code} registered (${res.data.status}).`);
       setForm(initialForm);
