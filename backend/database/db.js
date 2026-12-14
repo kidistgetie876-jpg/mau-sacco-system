@@ -16,6 +16,74 @@ if (fs.existsSync(pendingRestorePath)) {
 
 const db = new DatabaseSync(dbPath);
 
+const PAYROLL_APPROVAL_BATCHES_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS payroll_approval_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    payroll_period TEXT NOT NULL,
+    effective_date TEXT,
+    deduction_type TEXT CHECK (
+      deduction_type IS NULL OR deduction_type IN ('share', 'saving', 'both', 'loan_repayment')
+    ),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+    member_count INTEGER NOT NULL DEFAULT 0,
+    total_amount REAL NOT NULL DEFAULT 0,
+    requested_by INTEGER,
+    reviewed_by INTEGER,
+    bank_reference TEXT,
+    verified_amount REAL,
+    workflow_stage TEXT NOT NULL DEFAULT 'submitted' CHECK (
+      workflow_stage IN ('authorized', 'submitted', 'approved', 'rejected')
+    ),
+    receipt_status TEXT,
+    deposit_reference TEXT,
+    deposit_date TEXT,
+    deposit_proof_type TEXT,
+    submitted_by INTEGER,
+    submitted_at DATETIME,
+    finance_posted_at DATETIME,
+    finance_ledger_entry_id INTEGER REFERENCES financial_ledger(id) ON DELETE SET NULL,
+    rejection_reason TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    reviewed_at DATETIME,
+    FOREIGN KEY (requested_by) REFERENCES users(id) ON DELETE SET NULL,
+    FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL
+  );
+`;
+
+function getArchiveDateSql(periodExpression, transactionDateExpressions, fallbackDate = 'CURRENT_TIMESTAMP') {
+  const periodValue = `trim(COALESCE((${periodExpression}), ''))`;
+  const slashPosition = `instr(${periodValue}, '/')`;
+  const monthName = `lower(trim(substr(${periodValue}, 1, ${slashPosition} - 1)))`;
+  const yearText = `trim(substr(${periodValue}, ${slashPosition} + 1))`;
+  const monthNumber = `CASE ${monthName}
+    WHEN 'january' THEN 1 WHEN 'february' THEN 2 WHEN 'march' THEN 3
+    WHEN 'april' THEN 4 WHEN 'may' THEN 5 WHEN 'june' THEN 6
+    WHEN 'july' THEN 7 WHEN 'august' THEN 8 WHEN 'september' THEN 9
+    WHEN 'october' THEN 10 WHEN 'november' THEN 11 WHEN 'december' THEN 12
+  END`;
+  const validPeriod = `(
+    ${slashPosition} > 0
+    AND (${monthNumber}) IS NOT NULL
+    AND ${yearText} GLOB '[0-9][0-9][0-9][0-9]'
+    AND CAST(${yearText} AS INTEGER) BETWEEN 1 AND 9999
+  )`;
+  const transactionDate = `COALESCE(
+    ${transactionDateExpressions.map((expression) => `NULLIF(trim(${expression}), '')`).join(', ')},
+    ${fallbackDate}
+  )`;
+
+  return {
+    year: `CASE WHEN ${validPeriod}
+      THEN CAST(${yearText} AS INTEGER)
+      ELSE CAST(strftime('%Y', ${transactionDate}) AS INTEGER)
+    END`,
+    month: `CASE WHEN ${validPeriod}
+      THEN ${monthNumber}
+      ELSE CAST(strftime('%m', ${transactionDate}) AS INTEGER)
+    END`,
+  };
+}
+
 db.exec('PRAGMA busy_timeout = 5000;');
 const journalMode = db.prepare('PRAGMA journal_mode = WAL').get()?.journal_mode;
 if (typeof journalMode !== 'string' || journalMode.toLowerCase() !== 'wal') {
@@ -248,6 +316,9 @@ function initializeDatabase() {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       last_run_at DATETIME,
       credited_at DATETIME,
+      interest_start_date TEXT,
+      interest_end_date TEXT,
+      interest_credited_date TEXT,
       FOREIGN KEY (recorded_by) REFERENCES users(id)
     );
 
@@ -290,6 +361,9 @@ function initializeDatabase() {
       opened_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
       opened_at DATETIME,
       reason TEXT,
+      interest_start_date TEXT,
+      interest_end_date TEXT,
+      interest_credited_date TEXT,
       closed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
       closed_at DATETIME
     );
@@ -361,37 +435,7 @@ function initializeDatabase() {
       FOREIGN KEY (recorded_by) REFERENCES users(id)
     );
 
-    CREATE TABLE IF NOT EXISTS payroll_approval_batches (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      payroll_period TEXT NOT NULL,
-      effective_date TEXT,
-      deduction_type TEXT CHECK (
-        deduction_type IS NULL OR deduction_type IN ('share', 'saving', 'both')
-      ),
-      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
-      member_count INTEGER NOT NULL DEFAULT 0,
-      total_amount REAL NOT NULL DEFAULT 0,
-      requested_by INTEGER,
-      reviewed_by INTEGER,
-      bank_reference TEXT,
-      verified_amount REAL,
-      workflow_stage TEXT NOT NULL DEFAULT 'submitted' CHECK (
-        workflow_stage IN ('authorized', 'submitted', 'approved', 'rejected')
-      ),
-      receipt_status TEXT,
-      deposit_reference TEXT,
-      deposit_date TEXT,
-      deposit_proof_type TEXT,
-      submitted_by INTEGER,
-      submitted_at DATETIME,
-      finance_posted_at DATETIME,
-      finance_ledger_entry_id INTEGER REFERENCES financial_ledger(id) ON DELETE SET NULL,
-      rejection_reason TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      reviewed_at DATETIME,
-      FOREIGN KEY (requested_by) REFERENCES users(id) ON DELETE SET NULL,
-      FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL
-    );
+    ${PAYROLL_APPROVAL_BATCHES_TABLE_SQL}
 
     CREATE INDEX IF NOT EXISTS idx_payroll_approval_batches_status
       ON payroll_approval_batches(status, created_at);
@@ -657,6 +701,47 @@ function initializeDatabase() {
         AND status IN ('verified', 'vouchered')
         AND bank_reference IS NOT NULL;
 
+    CREATE TABLE IF NOT EXISTS non_regular_saving_deposits (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id INTEGER NOT NULL,
+      amount REAL NOT NULL CHECK (amount > 0),
+      effective_deposit_date TEXT NOT NULL,
+      bank_reference TEXT NOT NULL,
+      notes TEXT,
+      attachment_filename TEXT NOT NULL,
+      attachment_original_name TEXT NOT NULL,
+      attachment_mime_type TEXT NOT NULL,
+      attachment_size INTEGER NOT NULL,
+      system_reference TEXT UNIQUE,
+      status TEXT NOT NULL DEFAULT 'pending_accountant' CHECK (
+        status IN ('pending_accountant', 'pending_finance', 'finance_verified', 'returned', 'approved')
+      ),
+      finance_verified_amount REAL,
+      finance_bank_reference TEXT,
+      finance_notes TEXT,
+      finance_verified_by INTEGER,
+      finance_verified_at DATETIME,
+      decision_reason TEXT,
+      passbook_transaction_id INTEGER UNIQUE,
+      ledger_entry_id INTEGER UNIQUE,
+      voucher_id INTEGER UNIQUE,
+      submitted_by INTEGER,
+      submitted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      approved_by INTEGER,
+      approved_at DATETIME,
+      FOREIGN KEY (member_id) REFERENCES members(id),
+      FOREIGN KEY (finance_verified_by) REFERENCES users(id),
+      FOREIGN KEY (passbook_transaction_id) REFERENCES passbook_transactions(id),
+      FOREIGN KEY (ledger_entry_id) REFERENCES financial_ledger(id),
+      FOREIGN KEY (voucher_id) REFERENCES financial_vouchers(id),
+      FOREIGN KEY (submitted_by) REFERENCES users(id),
+      FOREIGN KEY (approved_by) REFERENCES users(id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_non_regular_deposits_status_date
+      ON non_regular_saving_deposits(status, submitted_at, id);
+    CREATE INDEX IF NOT EXISTS idx_non_regular_deposits_member_date
+      ON non_regular_saving_deposits(member_id, submitted_at, id);
+
     -- 11. Configurable System Settings
     CREATE TABLE IF NOT EXISTS system_settings (
       setting_key TEXT PRIMARY KEY,
@@ -838,6 +923,92 @@ function initializeDatabase() {
       FOREIGN KEY (created_by) REFERENCES users(id),
       FOREIGN KEY (resolved_by) REFERENCES users(id)
     );
+  `);
+
+  const nonRegularDepositDefinition = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'non_regular_saving_deposits'"
+  ).get();
+  if (!nonRegularDepositDefinition?.sql) {
+    throw new Error('Unable to load the Non-Regular Saving deposit schema for migration.');
+  }
+  const nonRegularDepositColumns = new Set(
+    db.prepare('PRAGMA table_info(non_regular_saving_deposits)').all().map((column) => column.name)
+  );
+  if (
+    !nonRegularDepositDefinition.sql.includes("'pending_accountant'") ||
+    !nonRegularDepositColumns.has('system_reference')
+  ) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(`
+        CREATE TABLE non_regular_saving_deposits_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          member_id INTEGER NOT NULL,
+          amount REAL NOT NULL CHECK (amount > 0),
+          effective_deposit_date TEXT NOT NULL,
+          bank_reference TEXT NOT NULL,
+          notes TEXT,
+          attachment_filename TEXT NOT NULL,
+          attachment_original_name TEXT NOT NULL,
+          attachment_mime_type TEXT NOT NULL,
+          attachment_size INTEGER NOT NULL,
+          system_reference TEXT UNIQUE,
+          status TEXT NOT NULL DEFAULT 'pending_accountant' CHECK (
+            status IN ('pending_accountant', 'pending_finance', 'finance_verified', 'returned', 'approved')
+          ),
+          finance_verified_amount REAL,
+          finance_bank_reference TEXT,
+          finance_notes TEXT,
+          finance_verified_by INTEGER,
+          finance_verified_at DATETIME,
+          decision_reason TEXT,
+          passbook_transaction_id INTEGER UNIQUE,
+          ledger_entry_id INTEGER UNIQUE,
+          voucher_id INTEGER UNIQUE,
+          submitted_by INTEGER,
+          submitted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          approved_by INTEGER,
+          approved_at DATETIME,
+          FOREIGN KEY (member_id) REFERENCES members(id),
+          FOREIGN KEY (finance_verified_by) REFERENCES users(id),
+          FOREIGN KEY (passbook_transaction_id) REFERENCES passbook_transactions(id),
+          FOREIGN KEY (ledger_entry_id) REFERENCES financial_ledger(id),
+          FOREIGN KEY (voucher_id) REFERENCES financial_vouchers(id),
+          FOREIGN KEY (submitted_by) REFERENCES users(id),
+          FOREIGN KEY (approved_by) REFERENCES users(id)
+        );
+        INSERT INTO non_regular_saving_deposits_new (
+          id, member_id, amount, effective_deposit_date, bank_reference, notes,
+          attachment_filename, attachment_original_name, attachment_mime_type,
+          attachment_size, status, finance_verified_amount, finance_bank_reference,
+          finance_notes, finance_verified_by, finance_verified_at, decision_reason,
+          passbook_transaction_id, ledger_entry_id, voucher_id, submitted_by,
+          submitted_at, approved_by, approved_at
+        )
+        SELECT
+          id, member_id, amount, effective_deposit_date, bank_reference, notes,
+          attachment_filename, attachment_original_name, attachment_mime_type,
+          attachment_size,
+          CASE WHEN status IN ('pending_finance', 'finance_verified') THEN 'pending_accountant' ELSE status END,
+          finance_verified_amount, finance_bank_reference, finance_notes,
+          finance_verified_by, finance_verified_at, decision_reason,
+          passbook_transaction_id, ledger_entry_id, voucher_id, submitted_by,
+          submitted_at, approved_by, approved_at
+        FROM non_regular_saving_deposits;
+        DROP TABLE non_regular_saving_deposits;
+        ALTER TABLE non_regular_saving_deposits_new RENAME TO non_regular_saving_deposits;
+      `);
+      db.exec('COMMIT;');
+    } catch (error) {
+      db.exec('ROLLBACK;');
+      throw error;
+    }
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_non_regular_deposits_status_date
+      ON non_regular_saving_deposits(status, submitted_at, id);
+    CREATE INDEX IF NOT EXISTS idx_non_regular_deposits_member_date
+      ON non_regular_saving_deposits(member_id, submitted_at, id);
   `);
 
   const memberCodeSources = db.prepare(`
@@ -1141,6 +1312,62 @@ function initializeDatabase() {
   const payrollBatchColumns = new Set(
     db.prepare('PRAGMA table_info(payroll_approval_batches)').all().map((column) => column.name)
   );
+  const payrollBatchDefinition = db.prepare(`
+    SELECT sql FROM sqlite_master
+    WHERE type = 'table' AND name = 'payroll_approval_batches'
+  `).get();
+  const oldDeductionTypeConstraint = "deduction_type IN ('share', 'saving', 'both')";
+  if (payrollBatchDefinition?.sql?.includes(oldDeductionTypeConstraint)) {
+    const payrollBatchColumnsToCopy = db.prepare('PRAGMA table_info(payroll_approval_batches)')
+      .all()
+      .map((column) => `"${column.name.replace(/"/g, '""')}"`)
+      .join(', ');
+    const payrollBatchObjects = db.prepare(`
+      SELECT sql FROM sqlite_master
+      WHERE tbl_name = 'payroll_approval_batches'
+        AND type IN ('index', 'trigger') AND sql IS NOT NULL
+    `).all();
+    const payrollBatchDependentTriggers = db.prepare(`
+      SELECT name, sql FROM sqlite_master
+      WHERE type = 'trigger'
+        AND tbl_name != 'payroll_approval_batches'
+        AND lower(sql) LIKE '%payroll_approval_batches%'
+        AND sql IS NOT NULL
+    `).all();
+    const newTableSql = payrollBatchDefinition.sql
+      .replace(
+        /^CREATE TABLE payroll_approval_batches\b/i,
+        'CREATE TABLE payroll_approval_batches_new'
+      )
+      .replace(
+        oldDeductionTypeConstraint,
+        "deduction_type IN ('share', 'saving', 'both', 'loan_repayment')"
+      );
+
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      db.exec(newTableSql);
+      for (const trigger of payrollBatchDependentTriggers) {
+        const triggerName = trigger.name.replace(/"/g, '""');
+        db.exec(`DROP TRIGGER IF EXISTS "${triggerName}";`);
+      }
+      db.exec(`
+        INSERT INTO payroll_approval_batches_new (${payrollBatchColumnsToCopy})
+        SELECT ${payrollBatchColumnsToCopy} FROM payroll_approval_batches;
+        DROP TABLE payroll_approval_batches;
+        ALTER TABLE payroll_approval_batches_new RENAME TO payroll_approval_batches;
+      `);
+      for (const object of payrollBatchObjects) db.exec(object.sql);
+      for (const trigger of payrollBatchDependentTriggers) db.exec(trigger.sql);
+      db.exec('COMMIT;');
+    } catch (error) {
+      db.exec('ROLLBACK;');
+      throw error;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
   const treasuryLedgerColumns = new Set(
     db.prepare('PRAGMA table_info(financial_ledger)').all().map((column) => column.name)
   );
@@ -1153,7 +1380,7 @@ function initializeDatabase() {
 
   for (const [column, definition] of [
     ['effective_date', 'TEXT'],
-    ['deduction_type', "TEXT CHECK (deduction_type IS NULL OR deduction_type IN ('share', 'saving', 'both'))"],
+    ['deduction_type', "TEXT CHECK (deduction_type IS NULL OR deduction_type IN ('share', 'saving', 'both', 'loan_repayment'))"],
     ['bank_reference', 'TEXT'],
     ['verified_amount', 'REAL'],
     ['workflow_stage', "TEXT NOT NULL DEFAULT 'submitted' CHECK (workflow_stage IN ('authorized', 'submitted', 'approved', 'rejected'))"],
@@ -1232,6 +1459,89 @@ function initializeDatabase() {
       ON financial_vouchers(payroll_batch_id, id);
   `);
 
+  db.exec(PAYROLL_APPROVAL_BATCHES_TABLE_SQL);
+
+  const receiptBatchPeriod = `
+    (SELECT batch.payroll_period
+    FROM payroll_approval_batches batch
+    WHERE batch.id = NEW.payroll_batch_id)
+  `;
+  const receiptArchiveDate = getArchiveDateSql(receiptBatchPeriod, [
+    '(SELECT batch.effective_date FROM payroll_approval_batches batch WHERE batch.id = NEW.payroll_batch_id)',
+    '(SELECT batch.deposit_date FROM payroll_approval_batches batch WHERE batch.id = NEW.payroll_batch_id)',
+    'NEW.issued_at',
+  ]);
+  const verifiedBankSlipPeriod = `
+    CASE WHEN NEW.month_name IS NOT NULL AND NEW.budget_year IS NOT NULL
+      THEN NEW.month_name || '/' || NEW.budget_year
+      ELSE NULL
+    END
+  `;
+  const verifiedBankSlipArchiveDate = getArchiveDateSql(verifiedBankSlipPeriod, [
+    'NEW.deposit_date',
+    'NEW.verified_at',
+    'NEW.created_at',
+  ]);
+  const payrollProofArchiveDate = getArchiveDateSql('NEW.payroll_period', [
+    'NEW.effective_date',
+    'NEW.deposit_date',
+    'NEW.finance_posted_at',
+    'NEW.submitted_at',
+    'NEW.created_at',
+  ]);
+  const backfillReceiptArchiveDate = getArchiveDateSql('b.payroll_period', [
+    'b.effective_date',
+    'b.deposit_date',
+    'v.issued_at',
+  ]);
+  const backfillBankSlipPeriod = `
+    CASE WHEN s.month_name IS NOT NULL AND s.budget_year IS NOT NULL
+      THEN s.month_name || '/' || s.budget_year
+      ELSE NULL
+    END
+  `;
+  const backfillBankSlipArchiveDate = getArchiveDateSql(backfillBankSlipPeriod, [
+    's.deposit_date',
+    's.verified_at',
+    's.created_at',
+  ]);
+  const backfillPayrollProofArchiveDate = getArchiveDateSql('b.payroll_period', [
+    'b.effective_date',
+    'b.deposit_date',
+    'b.finance_posted_at',
+    'b.submitted_at',
+    'b.created_at',
+  ]);
+  const storedSlipPeriod = `
+    COALESCE(
+      NULLIF(trim(s.payroll_period), ''),
+      (SELECT CASE WHEN source.month_name IS NOT NULL AND source.budget_year IS NOT NULL
+        THEN source.month_name || '/' || source.budget_year END
+        FROM bank_slips source
+        WHERE s.source_type = 'verified_bank_slip' AND source.id = s.source_id),
+      (SELECT batch.payroll_period
+        FROM payroll_approval_batches batch WHERE batch.id = s.payroll_batch_id)
+    )
+  `;
+  const storedSlipArchiveDate = getArchiveDateSql(storedSlipPeriod, [
+    '(SELECT batch.effective_date FROM payroll_approval_batches batch WHERE batch.id = s.payroll_batch_id)',
+    's.deposit_date',
+    '(SELECT batch.deposit_date FROM payroll_approval_batches batch WHERE batch.id = s.payroll_batch_id)',
+    '(SELECT source.deposit_date FROM bank_slips source WHERE s.source_type = \'verified_bank_slip\' AND source.id = s.source_id)',
+    's.verified_at',
+    's.issued_at',
+    '(SELECT source.verified_at FROM bank_slips source WHERE s.source_type = \'verified_bank_slip\' AND source.id = s.source_id)',
+    '(SELECT source.created_at FROM bank_slips source WHERE s.source_type = \'verified_bank_slip\' AND source.id = s.source_id)',
+    's.created_at',
+  ], "printf('%04d-%02d-01', s.archive_year, s.archive_month)");
+
+  db.exec(`
+    DROP TRIGGER IF EXISTS archive_issued_receipt;
+    DROP TRIGGER IF EXISTS archive_verified_bank_deposit_slip_insert;
+    DROP TRIGGER IF EXISTS archive_verified_bank_deposit_slip_update;
+    DROP TRIGGER IF EXISTS archive_payroll_deposit_proof;
+  `);
+
   db.exec(`
     CREATE TRIGGER IF NOT EXISTS archive_issued_receipt
     AFTER INSERT ON financial_vouchers
@@ -1252,11 +1562,10 @@ function initializeDatabase() {
         ),
         NEW.voucher_no, NEW.voucher_type, NEW.category, NEW.amount,
         NEW.description, NEW.bank_reference, 'issued',
-        (SELECT payroll_period FROM payroll_approval_batches WHERE id = NEW.payroll_batch_id),
+        ${receiptBatchPeriod},
         (SELECT full_name FROM users WHERE id = NEW.issued_by),
         NEW.issued_at, NEW.issued_at,
-        CAST(strftime('%Y', COALESCE(NEW.issued_at, CURRENT_TIMESTAMP)) AS INTEGER),
-        CAST(strftime('%m', COALESCE(NEW.issued_at, CURRENT_TIMESTAMP)) AS INTEGER),
+        ${receiptArchiveDate.year}, ${receiptArchiveDate.month},
         (SELECT setting_value FROM system_settings WHERE setting_key = 'official_bank_name'),
         (SELECT setting_value FROM system_settings WHERE setting_key = 'official_bank_account_name'),
         (SELECT setting_value FROM system_settings WHERE setting_key = 'official_bank_account_number')
@@ -1298,12 +1607,11 @@ function initializeDatabase() {
           THEN NEW.month_name || '/' || NEW.budget_year
           ELSE NULL
         END,
-        date(COALESCE(NEW.verified_at, NEW.created_at)),
+        date(COALESCE(NEW.deposit_date, NEW.verified_at, NEW.created_at)),
         NEW.bank_document_filename, NEW.bank_document_original_name,
         NEW.bank_document_mime_type, verifier.full_name,
         NEW.created_at, COALESCE(NEW.verified_at, NEW.created_at), NEW.verified_at,
-        CAST(strftime('%Y', COALESCE(NEW.verified_at, NEW.created_at, CURRENT_TIMESTAMP)) AS INTEGER),
-        CAST(strftime('%m', COALESCE(NEW.verified_at, NEW.created_at, CURRENT_TIMESTAMP)) AS INTEGER)
+        ${verifiedBankSlipArchiveDate.year}, ${verifiedBankSlipArchiveDate.month}
       FROM members m
       LEFT JOIN users verifier ON verifier.id = NEW.verified_by
       WHERE m.id = NEW.member_id;
@@ -1344,12 +1652,11 @@ function initializeDatabase() {
           THEN NEW.month_name || '/' || NEW.budget_year
           ELSE NULL
         END,
-        date(COALESCE(NEW.verified_at, NEW.created_at)),
+        date(COALESCE(NEW.deposit_date, NEW.verified_at, NEW.created_at)),
         NEW.bank_document_filename, NEW.bank_document_original_name,
         NEW.bank_document_mime_type, verifier.full_name,
         NEW.created_at, COALESCE(NEW.verified_at, NEW.created_at), NEW.verified_at,
-        CAST(strftime('%Y', COALESCE(NEW.verified_at, NEW.created_at, CURRENT_TIMESTAMP)) AS INTEGER),
-        CAST(strftime('%m', COALESCE(NEW.verified_at, NEW.created_at, CURRENT_TIMESTAMP)) AS INTEGER)
+        ${verifiedBankSlipArchiveDate.year}, ${verifiedBankSlipArchiveDate.month}
       FROM members m
       LEFT JOIN users verifier ON verifier.id = NEW.verified_by
       WHERE m.id = NEW.member_id;
@@ -1378,8 +1685,7 @@ function initializeDatabase() {
         (SELECT setting_value FROM system_settings WHERE setting_key = 'official_bank_account_number'),
         (SELECT full_name FROM users WHERE id = NEW.submitted_by),
         NEW.created_at, COALESCE(NEW.finance_posted_at, NEW.submitted_at, CURRENT_TIMESTAMP),
-        CAST(strftime('%Y', COALESCE(NEW.finance_posted_at, NEW.submitted_at, CURRENT_TIMESTAMP)) AS INTEGER),
-        CAST(strftime('%m', COALESCE(NEW.finance_posted_at, NEW.submitted_at, CURRENT_TIMESTAMP)) AS INTEGER)
+        ${payrollProofArchiveDate.year}, ${payrollProofArchiveDate.month}
       );
     END;
 
@@ -1396,8 +1702,7 @@ function initializeDatabase() {
       v.voucher_no, v.voucher_type, v.category, v.amount, v.description,
       v.bank_reference, 'issued', b.payroll_period, issuer.full_name,
       v.issued_at, v.issued_at,
-      CAST(strftime('%Y', COALESCE(v.issued_at, CURRENT_TIMESTAMP)) AS INTEGER),
-      CAST(strftime('%m', COALESCE(v.issued_at, CURRENT_TIMESTAMP)) AS INTEGER),
+      ${backfillReceiptArchiveDate.year}, ${backfillReceiptArchiveDate.month},
       (SELECT setting_value FROM system_settings WHERE setting_key = 'official_bank_name'),
       (SELECT setting_value FROM system_settings WHERE setting_key = 'official_bank_account_name'),
       (SELECT setting_value FROM system_settings WHERE setting_key = 'official_bank_account_number')
@@ -1435,12 +1740,11 @@ function initializeDatabase() {
       s.status,
       CASE WHEN s.month_name IS NOT NULL AND s.budget_year IS NOT NULL
         THEN s.month_name || '/' || s.budget_year ELSE NULL END,
-      date(COALESCE(s.verified_at, s.created_at)),
+      date(COALESCE(s.deposit_date, s.verified_at, s.created_at)),
       s.bank_document_filename, s.bank_document_original_name,
       s.bank_document_mime_type, verifier.full_name,
       s.created_at, COALESCE(s.verified_at, s.created_at), s.verified_at,
-      CAST(strftime('%Y', COALESCE(s.verified_at, s.created_at, CURRENT_TIMESTAMP)) AS INTEGER),
-      CAST(strftime('%m', COALESCE(s.verified_at, s.created_at, CURRENT_TIMESTAMP)) AS INTEGER)
+      ${backfillBankSlipArchiveDate.year}, ${backfillBankSlipArchiveDate.month}
     FROM bank_slips s
     LEFT JOIN members m ON m.id = s.member_id
     LEFT JOIN users verifier ON verifier.id = s.verified_by
@@ -1465,13 +1769,17 @@ function initializeDatabase() {
       (SELECT setting_value FROM system_settings WHERE setting_key = 'official_bank_account_number'),
       submitter.full_name, b.created_at,
       COALESCE(b.finance_posted_at, b.submitted_at, CURRENT_TIMESTAMP),
-      CAST(strftime('%Y', COALESCE(b.finance_posted_at, b.submitted_at, CURRENT_TIMESTAMP)) AS INTEGER),
-      CAST(strftime('%m', COALESCE(b.finance_posted_at, b.submitted_at, CURRENT_TIMESTAMP)) AS INTEGER)
+      ${backfillPayrollProofArchiveDate.year}, ${backfillPayrollProofArchiveDate.month}
     FROM payroll_approval_batches b
     LEFT JOIN users submitter ON submitter.id = b.submitted_by
     WHERE b.receipt_status = 'submitted_awaiting_receipt'
       AND b.deposit_proof_type = 'system_generated';
   `);
+  db.prepare(`
+    UPDATE stored_slips AS s
+    SET archive_year = ${storedSlipArchiveDate.year},
+        archive_month = ${storedSlipArchiveDate.month}
+  `).run();
 
   const monthlyWindowsDefinition = db
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'monthly_windows'")
@@ -1733,6 +2041,19 @@ function initializeDatabase() {
   for (const column of ['last_run_at', 'credited_at']) {
     if (!savingInterestRunColumns.has(column)) {
       db.exec(`ALTER TABLE saving_interest_runs ADD COLUMN ${column} DATETIME;`);
+    }
+  }
+  for (const column of ['interest_start_date', 'interest_end_date', 'interest_credited_date']) {
+    if (!savingInterestRunColumns.has(column)) {
+      db.exec(`ALTER TABLE saving_interest_runs ADD COLUMN ${column} TEXT;`);
+    }
+  }
+  const workflowAuthorizationColumns = new Set(
+    db.prepare('PRAGMA table_info(workflow_authorizations)').all().map((column) => column.name)
+  );
+  for (const column of ['interest_start_date', 'interest_end_date', 'interest_credited_date']) {
+    if (!workflowAuthorizationColumns.has(column)) {
+      db.exec(`ALTER TABLE workflow_authorizations ADD COLUMN ${column} TEXT;`);
     }
   }
   db.exec(`

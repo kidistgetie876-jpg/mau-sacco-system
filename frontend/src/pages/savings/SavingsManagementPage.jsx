@@ -6,6 +6,9 @@ import OfficialBankAccount from '../../components/OfficialBankAccount';
 import OfficialReceipt from '../../components/OfficialReceipt';
 import MemberSearchSelect from '../../components/MemberSearchSelect';
 import { CALENDAR_MONTHS, getCurrentCalendarPeriod } from '../../utils/calendar';
+import {
+  subscribeToSavingInterestPeriodChanges,
+} from '../../utils/savingInterestPeriods';
 import { useLanguage } from '../../i18n/useLanguage';
 
 export default function SavingsManagementPage({ user, memberProfile, membersList, settings = [], onRefresh, onNotify }) {
@@ -21,11 +24,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
   const minimumMonthlySaving = minimumMonthlySavingValue == null || String(minimumMonthlySavingValue).trim() === ''
     ? Number.NaN
     : Number(minimumMonthlySavingValue);
-  const withdrawalThresholdValue =
-    settings.find((s) => s.setting_key === 'withdrawal_saving_limit_threshold')?.setting_value;
-  const withdrawalThreshold = withdrawalThresholdValue == null || String(withdrawalThresholdValue).trim() === ''
-    ? Number.NaN
-    : Number(withdrawalThresholdValue);
   const regularSavingEnabled =
     Number(settings.find((s) => s.setting_key === 'enable_regular_saving')?.setting_value ?? 1) === 1;
   const nonRegularSavingEnabled =
@@ -48,10 +46,19 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
   );
   const [interestRunSubmitting, setInterestRunSubmitting] = useState(false);
   const [lastInterestRun, setLastInterestRun] = useState(null);
-  const [interestEndDate, setInterestEndDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [interestPreview, setInterestPreview] = useState(null);
   const [interestPreviewLoading, setInterestPreviewLoading] = useState(false);
   const activeInterestPeriod = interestPeriodQueue?.active_period_details;
+  const activeInterestStartDate = activeInterestPeriod?.interest_start_date ||
+    activeInterestPeriod?.authorized_start_date ||
+    activeInterestPeriod?.start_date ||
+    '—';
+  const activeInterestEndDate = activeInterestPeriod?.interest_end_date ||
+    activeInterestPeriod?.end_date ||
+    '—';
+  const activeInterestCreditedDate = activeInterestPeriod?.interest_credited_date ||
+    activeInterestPeriod?.credited_date ||
+    '—';
   const isPeriodResponseOutdated = Boolean(
     interestPeriodQueue && (
       interestPeriodQueue.period_source !== 'workflow_authorizations' ||
@@ -101,7 +108,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
     () => Number(memberProfile?.requested_share_count ?? 0)
   );
   const canManageSavingPlan = ['accountant', 'member'].includes(user.role);
-  const canUpdateMonthlySavingPlan = isMember;
   const regularSavingWindow = monthlyWindows.find((month) =>
     month.month_name === targetPeriod.month_name &&
     Number(month.budget_year) === Number(targetPeriod.budget_year)
@@ -116,15 +122,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
   const [withdrawalReason, setWithdrawalReason] = useState('');
   const [withdrawalDate, setWithdrawalDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [withdrawalSubmitting, setWithdrawalSubmitting] = useState(false);
-  const [nonRegularTransactionMemberId, setNonRegularTransactionMemberId] = useState(null);
-  const [nonRegularTransaction, setNonRegularTransaction] = useState({
-    tx_type: 'deposit',
-    amount: '',
-    payment_method: 'payroll_deduction',
-    reference_no: '',
-    remarks: '',
-  });
-  const [nonRegularTransactionSubmitting, setNonRegularTransactionSubmitting] = useState(false);
   const [sharePurchaseSubmitting, setSharePurchaseSubmitting] = useState(false);
   const [lastReceipt, setLastReceipt] = useState(null);
   const requestedShareQuantity = isMember
@@ -139,9 +136,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
   const selectedSavingTypeEnabled =
     savingPlanType === 'regular_saving' ? regularSavingEnabled : nonRegularSavingEnabled;
   const showSavingPlanFields = !isMember || savingPlanType === 'regular_saving';
-  const showNonRegularTransactionForm =
-    savingPlanType === 'non_regular_saving' &&
-    nonRegularTransactionMemberId === selectedMemberId;
 
   useEffect(() => {
     if (lastReceipt) {
@@ -204,20 +198,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
         onNotify('error', error.response?.data?.error || t('Unable to load withdrawal requests.'));
       });
   }, [isMember, onNotify, t]);
-  const availableSavingsBalance = Number((
-    Number(selectedMemberData?.regular_saving_balance ?? 0) +
-    Number(selectedMemberData?.non_regular_saving_balance ?? 0)
-  ).toFixed(2));
-  const requestedNonRegularAmount = Number(nonRegularTransaction.amount);
-  const nonRegularWithdrawalExceedsBalance =
-    nonRegularTransaction.tx_type === 'withdrawal' &&
-    nonRegularTransaction.amount !== '' &&
-    Number.isFinite(requestedNonRegularAmount) &&
-    requestedNonRegularAmount > availableSavingsBalance;
-  const nonRegularWithdrawalBelowThreshold =
-    nonRegularTransaction.tx_type === 'withdrawal' &&
-    (!Number.isFinite(withdrawalThreshold) || availableSavingsBalance < withdrawalThreshold);
-
   const loadPassbook = async (id) => {
     if (!id) return;
     try {
@@ -277,102 +257,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
       onNotify('error', err.response?.data?.error || 'Share bank slip creation failed.');
     } finally {
       setSharePurchaseSubmitting(false);
-    }
-  };
-
-  const handleNonRegularTransaction = async (event) => {
-    event.preventDefault();
-    if (!selectedMemberId || !selectedMemberIsActive || savingsLockedForMember) return;
-
-    if (isMember && nonRegularTransaction.tx_type === 'deposit') {
-      setNonRegularTransactionSubmitting(true);
-      try {
-        const response = await api.post('/savings/bank-slips', {
-          account_type: 'non_regular_saving',
-        });
-        onNotify(
-          'success',
-          `System bank reference ${response.data.slip.system_reference} created. Submit it from Bank Slips after making the transfer.`
-        );
-        await onRefresh();
-      } catch (error) {
-        onNotify('error', error.response?.data?.error || 'Bank slip creation failed.');
-      } finally {
-        setNonRegularTransactionSubmitting(false);
-      }
-      return;
-    }
-
-    if (!Number.isFinite(requestedNonRegularAmount) || requestedNonRegularAmount <= 0) {
-      onNotify('error', 'Enter a transaction amount greater than zero.');
-      return;
-    }
-    if (nonRegularWithdrawalExceedsBalance) {
-      onNotify('error', `Insufficient savings balance. Available balance: ${availableSavingsBalance.toLocaleString()} ETB.`);
-      return;
-    }
-    if (nonRegularWithdrawalBelowThreshold) {
-      onNotify(
-        'error',
-        Number.isFinite(withdrawalThreshold)
-          ? `Combined savings must be at least ${withdrawalThreshold.toLocaleString()} ETB before a withdrawal.`
-          : 'The withdrawal threshold setting is missing. Contact the system administrator.'
-      );
-      return;
-    }
-
-    setNonRegularTransactionSubmitting(true);
-    if (user.role === 'accountant' && nonRegularTransaction.tx_type === 'deposit') {
-      setLastReceipt(null);
-    }
-    try {
-      const paymentMethod = isMember ? 'bank_transfer' : nonRegularTransaction.payment_method;
-      const endpoint = isMember
-        ? nonRegularTransaction.tx_type === 'withdrawal'
-          ? '/transactions/withdrawal'
-          : '/transactions/deposit'
-        : '/savings/transaction';
-      const response = await api.post(endpoint, {
-        ...nonRegularTransaction,
-        account_type: 'non_regular_saving',
-        amount: requestedNonRegularAmount,
-        payment_method: paymentMethod,
-        payroll_period:
-          !isMember &&
-          nonRegularTransaction.tx_type === 'deposit' &&
-          paymentMethod === 'payroll_deduction'
-            ? `${targetPeriod.month_name}/${targetPeriod.budget_year}`
-            : '',
-        month_name: targetPeriod.month_name,
-        budget_year: Number(targetPeriod.budget_year),
-        member_id: Number(selectedMemberId),
-      });
-      const receiptReady = nonRegularTransaction.tx_type !== 'deposit' ||
-        response.data.status === 'pending' ||
-        recordDepositReceipt(
-          response.data,
-          'non_regular_saving',
-          nonRegularTransaction.reference_no
-        );
-      onNotify(
-        receiptReady ? 'success' : 'error',
-        receiptReady
-          ? response.data.status === 'pending'
-            ? response.data.message
-            : response.data.message || 'Non-Regular saving transaction recorded.'
-          : t('Deposit was recorded, but the official receipt number was not returned.')
-      );
-      setNonRegularTransaction((current) => ({
-        ...current,
-        amount: '',
-        reference_no: '',
-        remarks: '',
-      }));
-      await Promise.all([loadPassbook(selectedMemberId), onRefresh()]);
-    } catch (error) {
-      onNotify('error', error.response?.data?.error || 'Non-Regular saving transaction failed.');
-    } finally {
-      setNonRegularTransactionSubmitting(false);
     }
   };
 
@@ -467,10 +351,12 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
     refreshInterestPeriods();
     const intervalId = window.setInterval(refreshInterestPeriods, 60000);
     window.addEventListener('focus', refreshInterestPeriods);
+    const unsubscribe = subscribeToSavingInterestPeriodChanges(refreshInterestPeriods);
     return () => {
       active = false;
       window.clearInterval(intervalId);
       window.removeEventListener('focus', refreshInterestPeriods);
+      unsubscribe();
     };
   }, [canRunInterest, regularSavingEnabled, interestRunSubmitting, onNotify]);
 
@@ -481,10 +367,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
     }
     let active = true;
     setInterestPreviewLoading(true);
-    api.get('/savings/monthly-interest-preview', {
-      params: { end_date: interestEndDate },
-      cache: 'no-store',
-    }).then((response) => {
+    api.get('/savings/monthly-interest-preview', { cache: 'no-store' }).then((response) => {
       if (active) setInterestPreview(response.data);
     }).catch((error) => {
       if (active) {
@@ -495,7 +378,15 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
       if (active) setInterestPreviewLoading(false);
     });
     return () => { active = false; };
-  }, [canRunInterest, regularSavingEnabled, interestPeriodQueue?.active_period, interestEndDate, onNotify]);
+  }, [
+    canRunInterest,
+    regularSavingEnabled,
+    interestPeriodQueue?.active_period,
+    activeInterestPeriod?.interest_start_date,
+    activeInterestPeriod?.interest_end_date,
+    activeInterestPeriod?.interest_credited_date,
+    onNotify,
+  ]);
 
   useEffect(() => {
     if (selectedMemberData?.monthly_regular_saving != null) {
@@ -635,10 +526,10 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
     try {
       const res = await api.post('/savings/run-monthly-interest', {
         payroll_period: interestPeriodQueue.active_period,
-        end_date: interestEndDate,
       });
       setLastInterestRun(res.data);
-      const periodCreditedDate = String(res.data.credited_at || '').slice(0, 10);
+      const periodCreditedDate = res.data.interest_credited_date ||
+        String(res.data.credited_at || '').slice(0, 10);
       const runDate = res.data.effective_date || 'unknown';
       const dateSummary = res.data.members_credited > 0
         ? `Credited on ${periodCreditedDate || runDate}.`
@@ -696,40 +587,43 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
               </p>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3 py-3 text-sm sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 py-3 text-sm sm:grid-cols-3 xl:grid-cols-7">
             <p><span className="text-slate-500">{t('Members credited')}</span><br /><strong>{lastInterestRun.members_credited}</strong></p>
+            <p><span className="text-slate-500">{t('Members eligible')}</span><br /><strong>{lastInterestRun.members_eligible ?? lastInterestRun.members_credited}</strong></p>
             <p><span className="text-slate-500">{t('Members skipped')}</span><br /><strong>{lastInterestRun.members_skipped}</strong></p>
             <p><span className="text-slate-500">{t('Total interest credited')}</span><br /><strong>{Number(lastInterestRun.total_interest_etb ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</strong></p>
-            <p><span className="text-slate-500">{t('Accrual through')}</span><br /><strong>{lastInterestRun.accrual_end_date}</strong></p>
+            <p><span className="text-slate-500">{t('Authorized Start Date')}</span><br /><strong>{lastInterestRun.interest_start_date}</strong></p>
+            <p><span className="text-slate-500">{t('End Date')}</span><br /><strong>{lastInterestRun.interest_end_date}</strong></p>
+            <p><span className="text-slate-500">{t('Interest Credited Date')}</span><br /><strong>{lastInterestRun.interest_credited_date}</strong></p>
           </div>
-          {lastInterestRun.credited_member_details?.length ? (
+          {(lastInterestRun.eligible_member_details || lastInterestRun.credited_member_details || []).length ? (
             <div className="overflow-x-auto border-t border-slate-200">
-              <table className="w-full min-w-[780px] text-left text-xs">
+              <table className="w-full min-w-[820px] text-left text-xs">
                 <thead className="text-[11px] uppercase text-slate-500">
                   <tr>
                     <th className="py-2 pr-3">{t('Member')}</th>
                     <th className="py-2 pr-3">{t('Start Date')}</th>
-                    <th className="py-2 pr-3">{t('Anchor Date')}</th>
                     <th className="py-2 pr-3">{t('End Date')}</th>
                     <th className="py-2 pr-3 text-right">{t('Days')}</th>
                     <th className="py-2 pr-3 text-right">{t('Balance before')}</th>
                     <th className="py-2 pr-3 text-right">{t('Interest credited')}</th>
                     <th className="py-2 text-right">{t('Balance after')}</th>
+                    <th className="py-2 text-right">{t('Status')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {lastInterestRun.credited_member_details.map((member) => (
+                  {(lastInterestRun.eligible_member_details || lastInterestRun.credited_member_details || []).map((member) => (
                     <tr key={member.member_code}>
                       <td className="py-2 pr-3 font-medium text-slate-800">
                         {member.full_name} <span className="text-slate-500">({member.member_code})</span>
                       </td>
-                      <td className="py-2 pr-3">{member.start_date || '—'}</td>
-                      <td className="py-2 pr-3">{member.anchor_date || member.accrual_start_date || '—'}</td>
-                      <td className="py-2 pr-3">{member.end_date || lastInterestRun.accrual_end_date || '—'}</td>
+                      <td className="py-2 pr-3">{member.start_date || lastInterestRun.interest_start_date || '—'}</td>
+                      <td className="py-2 pr-3">{member.end_date || lastInterestRun.interest_end_date || '—'}</td>
                       <td className="py-2 pr-3 text-right">{member.eligible_days}</td>
                       <td className="py-2 pr-3 text-right">{Number(member.balance_before_etb).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                       <td className="py-2 pr-3 text-right font-semibold text-emerald-800">{Number(member.interest_etb).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                       <td className="py-2 text-right">{Number(member.balance_after_etb).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                      <td className="py-2 text-right">{member.credited === false ? t('Not credited (rounded to zero)') : t('Credited')}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -807,9 +701,21 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
             className="min-w-[260px]"
             onChange={(memberId) => {
               setSelectedMemberId(memberId);
-              setNonRegularTransactionMemberId(null);
             }}
           />
+
+          {user.role === 'chairperson' && (
+            <p className="w-full text-sm text-slate-600">
+              {t('Manage monthly saving INTEREST periods in')}{' '}
+              <Link
+                to="/saving-monthly-management"
+                className="font-semibold text-violet-800 underline hover:text-violet-950"
+              >
+                {t('Saving Monthly Management')}
+              </Link>
+              .
+            </p>
+          )}
 
           {canRunInterest && regularSavingEnabled && (
             <div className="w-full rounded-lg border border-sky-200 bg-sky-50 p-3 sm:max-w-2xl">
@@ -839,15 +745,13 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                   <br />{t('Reason')}: {activeInterestPeriod.reason || t('No reason recorded')}
                 </p>
               )}
-              <label className="mb-3 block text-xs font-semibold text-slate-700">
-                {t('Interest End Date')}
-                <input
-                  type="date"
-                  value={interestEndDate}
-                  onChange={(event) => setInterestEndDate(event.target.value)}
-                  className="mt-1 block w-full max-w-[12rem] rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-                />
-              </label>
+              {activeInterestPeriod && (
+                <div className="mb-3 grid gap-2 rounded border border-sky-100 bg-white p-2 text-xs sm:grid-cols-3">
+                  <p><span className="text-slate-500">{t('Start Date')}</span><br /><strong>{activeInterestStartDate}</strong></p>
+                  <p><span className="text-slate-500">{t('End Date')}</span><br /><strong>{activeInterestEndDate}</strong></p>
+                  <p><span className="text-slate-500">{t('Credited Date')}</span><br /><strong>{activeInterestCreditedDate}</strong></p>
+                </div>
+              )}
               {interestPeriodQueue?.active_period_processed && (
                 <p className="mb-2 text-xs font-semibold text-amber-800">
                   {t('Interest has already been processed for this period.')}
@@ -870,6 +774,9 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                       >
                         <div>
                           <span className="font-semibold">{period.purpose || 'INTEREST'} · {period.month_name} {period.budget_year}</span>
+                          <p className="font-normal">
+                            {t('Start Date')}: {period.interest_start_date || period.authorized_start_date || period.start_date || '—'} · {t('End Date')}: {period.interest_end_date || period.end_date || '—'} · {t('Credited Date')}: {period.interest_credited_date || period.credited_date || '—'}
+                          </p>
                           {period.reason && <p className="mt-0.5 max-w-[14rem] truncate font-normal">{period.reason}</p>}
                         </div>
                         <span>
@@ -890,32 +797,43 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
               </div>
               <p className="mb-3 rounded-md border border-sky-100 bg-white px-3 py-2 text-sm text-slate-700">
                 {t('Active saving interest rate')}: <strong>{interestPreview?.annual_rate_percent ?? savingRate}% p.a.</strong>
-                {' · '}{t('Calculated as (Saving × rate × days) / 360.')}
+                {' · '}{t('Calculated per member as (Saving × rate × eligible days) / 360.')}
               </p>
+              {!interestPreviewLoading && interestPreview && (
+                <p className="mb-2 text-xs font-semibold text-sky-900">
+                  {t('Eligible members (at least 30 elapsed days): {{count}}', {
+                    count: interestPreview.eligible_member_count ?? interestPreview.members.length,
+                  })}
+                </p>
+              )}
               {interestPreviewLoading ? (
                 <p className="mb-3 text-xs text-slate-500">{t('Calculating interest preview...')}</p>
               ) : interestPreview?.members?.length ? (
-                <div className="mb-3 max-h-52 overflow-auto rounded-md border border-sky-100 bg-white">
-                  <table className="w-full min-w-[780px] text-left text-xs">
-                    <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase text-slate-600">
+                <div className="mb-3 max-h-52 overflow-x-auto overflow-y-auto overscroll-x-contain rounded-md border border-sky-100 bg-white">
+                  <table className="w-full min-w-[900px] table-auto text-left text-xs">
+                    <thead className="sticky top-0 z-10 bg-slate-50 text-[10px] uppercase text-slate-600">
                       <tr>
-                        <th className="px-2 py-2">Member</th>
-                        <th className="px-2 py-2">Start Date</th>
-                        <th className="px-2 py-2">Anchor Date</th>
-                        <th className="px-2 py-2">End Date</th>
-                        <th className="px-2 py-2 text-right">Days</th>
-                        <th className="px-2 py-2 text-right">Interest</th>
+                        <th className="min-w-[220px] whitespace-nowrap px-3 py-2">Member</th>
+                        <th className="min-w-[145px] whitespace-nowrap px-3 py-2 text-right">Saving (ETB)</th>
+                        <th className="min-w-[115px] whitespace-nowrap px-3 py-2">Start Date</th>
+                        <th className="min-w-[115px] whitespace-nowrap px-3 py-2">End Date</th>
+                        <th className="min-w-[80px] whitespace-nowrap px-3 py-2 text-right">Days</th>
+                        <th className="min-w-[155px] whitespace-nowrap px-3 py-2 text-right">Interest (ETB)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {interestPreview.members.map((member) => (
                         <tr key={member.member_code}>
-                          <td className="px-2 py-2 font-medium">{member.full_name}</td>
-                          <td className="px-2 py-2">{member.start_date}</td>
-                          <td className="px-2 py-2">{member.anchor_date}</td>
-                          <td className="px-2 py-2">{member.end_date}</td>
-                          <td className="px-2 py-2 text-right">{member.eligible_days}</td>
-                          <td className="px-2 py-2 text-right font-semibold">{Number(member.interest_etb).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</td>
+                          <td className="whitespace-nowrap px-3 py-2 font-medium" title={member.full_name}>
+                            {member.full_name} <span className="text-slate-500">({member.member_code})</span>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2 text-right">
+                            {Number(member.saving_amount_etb ?? member.balance_before_etb).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2">{member.start_date}</td>
+                          <td className="whitespace-nowrap px-3 py-2">{member.end_date}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-right">{member.eligible_days}</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-right font-semibold">{Number(member.interest_etb).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</td>
                         </tr>
                       ))}
                     </tbody>
@@ -946,18 +864,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
               </p>
             </div>
           )}
-        </div>
-      )}
-
-      {canUpdateMonthlySavingPlan &&
-        selectedMemberId &&
-        !regularSavingWindowOpen &&
-        savingPlanType === 'regular_saving' && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-900">
-          {monthlyWindowsLoading
-            ? `Checking the regular saving window for ${targetPeriod.month_name}/${targetPeriod.budget_year}...`
-            : `The regular saving window for ${targetPeriod.month_name}/${targetPeriod.budget_year} is currently closed.`}
-          {!monthlyWindowsLoading && ' Regular saving plan changes are locked until the window opens.'}
         </div>
       )}
 
@@ -1160,7 +1066,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
         </div>
       )}
 
-      {canUpdateMonthlySavingPlan && selectedMemberId && selectedMemberIsActive && (
+      {canManageSavingPlan && !isMember && selectedMemberId && selectedMemberIsActive && (
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
             <h3 className="text-lg font-bold text-slate-800 mb-3">
               {isMember && savingPlanType === 'non_regular_saving'
@@ -1177,9 +1083,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                 onChange={(e) => {
                   const savingType = e.target.value;
                   setSavingPlanType(savingType);
-                  setNonRegularTransactionMemberId(
-                    savingType === 'non_regular_saving' ? selectedMemberId : null
-                  );
                 }}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
               >
@@ -1345,165 +1248,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                 </form>
               </>
             )}
-          </div>
-        )}
-
-      {canManageSavingPlan &&
-        selectedMemberId &&
-        selectedMemberIsActive &&
-        nonRegularSavingEnabled &&
-        showNonRegularTransactionForm && (
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-            <h3 className="text-lg font-bold text-slate-800 mb-2">{t('Deposit / Withdraw Non-Regular Savings')}</h3>
-            {isMember && (
-              <p className="mb-4 text-sm text-slate-600">
-                {nonRegularTransaction.tx_type === 'deposit'
-                  ? t('Create a system bank slip without entering an amount or bank reference. The Accountant will record verified values from the CBE statement.')
-                  : t('Withdrawal amounts are requests only. A receipt is generated from the amount actually disbursed by the Accountant.')}
-              </p>
-            )}
-            <form onSubmit={handleNonRegularTransaction}>
-              <fieldset
-                disabled={savingsLockedForMember || nonRegularTransactionSubmitting}
-                className="flex flex-col lg:flex-row lg:flex-wrap lg:items-end gap-3"
-              >
-                <div className="w-full sm:max-w-xs">
-                  <label htmlFor="non-regular-transaction-type" className="block text-xs font-semibold text-slate-600 mb-1">
-                    {t('Transaction type')}
-                  </label>
-                  <select
-                    id="non-regular-transaction-type"
-                    value={nonRegularTransaction.tx_type}
-                    onChange={(event) =>
-                      setNonRegularTransaction((current) => ({
-                        ...current,
-                        tx_type: event.target.value,
-                      }))
-                    }
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                  >
-                    <option value="deposit">{t('Deposit')}</option>
-                    <option value="withdrawal">{t('Withdrawal')}</option>
-                  </select>
-                </div>
-                {(!isMember || nonRegularTransaction.tx_type === 'withdrawal') && (
-                  <div className="w-full sm:max-w-xs">
-                    <label htmlFor="non-regular-transaction-amount" className="block text-xs font-semibold text-slate-600 mb-1">
-                      {t('Requested amount (ETB)')}
-                    </label>
-                    <input
-                      id="non-regular-transaction-amount"
-                      type="number"
-                      step="0.01"
-                      required
-                      value={nonRegularTransaction.amount}
-                      onChange={(event) =>
-                        setNonRegularTransaction((current) => ({
-                          ...current,
-                          amount: event.target.value,
-                        }))
-                      }
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    />
-                    {nonRegularWithdrawalExceedsBalance && (
-                      <p role="alert" className="mt-1 text-xs font-medium text-red-700">
-                        {t('Available savings balance: {{amount}} ETB.', { amount: availableSavingsBalance.toLocaleString() })}
-                      </p>
-                    )}
-                    {nonRegularWithdrawalBelowThreshold && (
-                      <p role="alert" className="mt-1 text-xs font-medium text-amber-700">
-                        {Number.isFinite(withdrawalThreshold)
-                          ? `Combined savings must be at least ${withdrawalThreshold.toLocaleString()} ETB before a withdrawal.`
-                          : 'Withdrawal threshold is not configured.'}
-                      </p>
-                    )}
-                  </div>
-                )}
-                {isMember ? (
-                  <div className="w-full sm:max-w-xs">
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Payment method')}</label>
-                    <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
-                      {t('Bank Transfer')}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="w-full sm:max-w-xs">
-                    <label htmlFor="non-regular-payment-method" className="block text-xs font-semibold text-slate-600 mb-1">
-                      {t('Payment method')}
-                    </label>
-                    <select
-                      id="non-regular-payment-method"
-                      value={nonRegularTransaction.payment_method}
-                      onChange={(event) =>
-                        setNonRegularTransaction((current) => ({
-                          ...current,
-                          payment_method: event.target.value,
-                        }))
-                      }
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                    >
-                      <option value="payroll_deduction">{t('Payroll Deduction')}</option>
-                      <option value="bank_transfer">{t('Bank Transfer (CBE)')}</option>
-                    </select>
-                  </div>
-                )}
-                {!isMember && (
-                  <div className="w-full sm:max-w-xs">
-                    <label htmlFor="non-regular-transaction-reference" className="block text-xs font-semibold text-slate-600 mb-1">
-                      {nonRegularTransaction.tx_type === 'withdrawal'
-                        ? t('Payout Reference (if available)')
-                        : t('Bank Slip / Payroll Reference')}
-                    </label>
-                    <input
-                      id="non-regular-transaction-reference"
-                      maxLength="200"
-                      value={nonRegularTransaction.reference_no}
-                      onChange={(event) =>
-                        setNonRegularTransaction((current) => ({
-                          ...current,
-                          reference_no: event.target.value,
-                        }))
-                      }
-                      placeholder={t('Optional reference number')}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  </div>
-                )}
-                {(!isMember || nonRegularTransaction.tx_type === 'withdrawal') && (
-                  <div className="w-full sm:max-w-xs">
-                    <label htmlFor="non-regular-transaction-remarks" className="block text-xs font-semibold text-slate-600 mb-1">
-                      {t('Remarks')}
-                    </label>
-                    <input
-                      id="non-regular-transaction-remarks"
-                      value={nonRegularTransaction.remarks}
-                      onChange={(event) =>
-                        setNonRegularTransaction((current) => ({
-                          ...current,
-                          remarks: event.target.value,
-                        }))
-                      }
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  </div>
-                )}
-                <button
-                  type="submit"
-                  disabled={
-                    savingsLockedForMember ||
-                    nonRegularTransactionSubmitting ||
-                    nonRegularWithdrawalExceedsBalance
-                  }
-                  className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {nonRegularTransactionSubmitting
-                    ? t('Submitting…')
-                    : isMember && nonRegularTransaction.tx_type === 'deposit'
-                      ? t('Create System Bank Slip')
-                      : t('Submit Transaction')}
-                </button>
-              </fieldset>
-            </form>
           </div>
         )}
 

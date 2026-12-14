@@ -2,6 +2,7 @@ import { Building2, Printer } from 'lucide-react';
 import OfficialBankAccount from './OfficialBankAccount';
 import { amountInWords } from '../utils/amountInWords';
 import { useLanguage } from '../i18n/useLanguage';
+import { formatPayrollDeductionType } from '../utils/payrollLabels';
 
 const formatEtb = (value) => Number(value || 0).toLocaleString('en-ET', {
   minimumFractionDigits: 2,
@@ -11,6 +12,20 @@ const formatEtb = (value) => Number(value || 0).toLocaleString('en-ET', {
 export default function PayrollDepositProof({ batch, settings = [] }) {
   const { t } = useLanguage();
   if (!batch) return null;
+
+  const depositAmount = Number(batch.total_amount ?? batch.grand_total);
+  const depositAmountCents = Math.round(depositAmount * 100);
+  if (
+    !Number.isFinite(depositAmount)
+    || depositAmount < 0
+    || !Number.isSafeInteger(depositAmountCents)
+  ) {
+    return (
+      <p role="alert" className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
+        {t('The payroll deposit amount is missing or invalid. Refresh payroll history before viewing this proof.')}
+      </p>
+    );
+  }
 
   const printProof = () => {
     const cleanup = () => {
@@ -29,13 +44,15 @@ export default function PayrollDepositProof({ batch, settings = [] }) {
   return (
     <section
       className="receipt-print-root mx-auto w-full max-w-3xl overflow-hidden rounded-xl border border-blue-200 bg-white shadow-sm"
-      aria-label={t('System-generated payroll bank deposit proof')}
+      aria-label={t('FINANCE BANK DEPOSIT PROOF (Submitted by Finance)')}
     >
       <header className="flex items-center gap-4 bg-blue-950 px-5 py-5 text-white sm:px-8">
         <Building2 size={30} aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <h2 className="text-xl font-bold">MAU SACCO · Finance</h2>
-          <p className="text-sm">{t('Monthly Payroll Bank Deposit Proof')}</p>
+          <p className="mt-1 inline-flex rounded-full border border-blue-200/50 bg-blue-800 px-3 py-1 text-xs font-extrabold tracking-wide">
+            {t('FINANCE BANK DEPOSIT PROOF (Submitted by Finance)')}
+          </p>
         </div>
         <button
           type="button"
@@ -56,7 +73,11 @@ export default function PayrollDepositProof({ batch, settings = [] }) {
             <dd className="mt-1 font-bold text-slate-900">{batch.payroll_period}</dd>
           </div>
           <div>
-            <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('CBE transaction / receipt ID')}</dt>
+            <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Deduction Type')}</dt>
+            <dd className="mt-1 font-bold text-slate-900">{formatPayrollDeductionType(batch.deduction_type)}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Bank Reference')}</dt>
             <dd className="mt-1 break-all font-bold text-slate-900">{batch.deposit_reference}</dd>
           </div>
           <div>
@@ -69,7 +90,9 @@ export default function PayrollDepositProof({ batch, settings = [] }) {
           </div>
           <div>
             <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Submitted by')}</dt>
-            <dd className="mt-1 font-semibold text-slate-900">{batch.submitted_by_name || 'Finance'}</dd>
+            <dd className="mt-1 font-semibold text-slate-900">
+              Finance — {batch.submitted_by_name || '—'}
+            </dd>
           </div>
           <div>
             <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Members')}</dt>
@@ -77,8 +100,8 @@ export default function PayrollDepositProof({ batch, settings = [] }) {
           </div>
           <div className="sm:col-span-2">
             <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Deposited amount')}</dt>
-            <dd className="mt-1 text-2xl font-extrabold text-blue-950">{formatEtb(batch.total_amount)} ETB</dd>
-            <dd className="mt-1 text-sm capitalize text-slate-700">{amountInWords(Number(batch.total_amount))}</dd>
+            <dd className="mt-1 text-2xl font-extrabold text-blue-950">{formatEtb(depositAmount)} ETB</dd>
+            <dd className="mt-1 text-sm capitalize text-slate-700">{amountInWords(depositAmount)}</dd>
           </div>
         </dl>
         <OfficialBankAccount settings={settings} />

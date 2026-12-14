@@ -4,6 +4,9 @@ import api from '../../api/client';
 import MemberSearchSelect from '../../components/MemberSearchSelect';
 import OfficialBankAccount from '../../components/OfficialBankAccount';
 import OfficialReceipt from '../../components/OfficialReceipt';
+import PayrollDepositProof from '../../components/PayrollDepositProof';
+import ReportsPage from './ReportsPage';
+import { formatPayrollDeductionType } from '../../utils/payrollLabels';
 import { useLanguage } from '../../i18n/useLanguage';
 
 const toFiniteNumber = (value) => {
@@ -51,6 +54,8 @@ export default function LedgerAuditPage({
   onNotify,
   view = 'ledger',
   onNavigate,
+  reportSummary,
+  loansList = [],
 }) {
   const { t } = useLanguage();
   const isLedgerView = view === 'ledger';
@@ -887,11 +892,13 @@ export default function LedgerAuditPage({
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 text-slate-600 uppercase text-xs">
                 <tr>
-                  <th className="px-3 py-2">Voucher No.</th>
-                  <th className="px-3 py-2">Voucher Type</th>
+                  <th className="px-3 py-2">Document No.</th>
+                  <th className="px-3 py-2">Document Type</th>
                   <th className="px-3 py-2">Category</th>
-                  <th className="px-3 py-2">Member</th>
+                  <th className="px-3 py-2">Member / Period</th>
+                  <th className="px-3 py-2">Deduction Type</th>
                   <th className="px-3 py-2">Amount (ETB)</th>
+                  <th className="px-3 py-2">Submitted / Verified By</th>
                   <th className="px-3 py-2">Date</th>
                   <th className="px-3 py-2">Action</th>
                 </tr>
@@ -900,13 +907,39 @@ export default function LedgerAuditPage({
                 {vouchers.map((voucher) => (
                   <tr key={voucher.id}>
                     <td className="px-3 py-2 font-semibold">{voucher.voucher_no}</td>
-                    <td className="px-3 py-2">{voucher.voucher_type === 'receipt' ? 'የገንዘብ መቀበያ ደረሰኝ' : 'የወጪ ማስመስከሪያ ደረሰኝ'}</td>
+                    <td className="px-3 py-2">
+                      <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold ${
+                        voucher.document_kind === 'finance_bank_deposit_proof'
+                          ? 'bg-blue-100 text-blue-900 ring-1 ring-inset ring-blue-300'
+                          : voucher.voucher_type === 'payment'
+                            ? 'bg-rose-100 text-rose-900 ring-1 ring-inset ring-rose-300'
+                            : 'bg-emerald-100 text-emerald-900 ring-1 ring-inset ring-emerald-300'
+                      }`}>
+                        {voucher.document_kind === 'finance_bank_deposit_proof'
+                          ? 'Bank Deposit Proof (Finance)'
+                          : voucher.voucher_type === 'payment'
+                            ? 'Payment Voucher (Accountant)'
+                            : 'Official Receipt (Accountant)'}
+                      </span>
+                    </td>
                     <td className="px-3 py-2">{voucher.category}</td>
                     <td className="px-3 py-2">
                       {voucher.member_name} ({voucher.payroll_period || voucher.member_code})
                     </td>
-                    <td className="px-3 py-2">{formatNumber(voucher?.amount)}</td>
-                    <td className="px-3 py-2">{new Date(voucher.issued_at).toLocaleDateString()}</td>
+                    <td className="px-3 py-2">
+                      {voucher.payroll_batch_id
+                        ? formatPayrollDeductionType(voucher.deduction_type)
+                        : '—'}
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap">{formatEtb(voucher.amount)}</td>
+                    <td className="px-3 py-2 whitespace-nowrap">
+                      {voucher.document_kind === 'finance_bank_deposit_proof'
+                        ? `Submitted by Finance — ${voucher.submitted_by_name || '—'}`
+                        : voucher.payroll_batch_id
+                          ? `Verified & Issued by Accountant — ${voucher.verified_by_name || voucher.issued_by_name || '—'}`
+                          : `Issued by Accountant — ${voucher.issued_by_name || '—'}`}
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap">{formatLedgerDate(voucher.issued_at)}</td>
                     <td className="px-3 py-2">
                       <button type="button" onClick={() => setSelectedVoucher(voucher)} className="rounded bg-blue-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-800">
                         View / Print
@@ -915,7 +948,7 @@ export default function LedgerAuditPage({
                   </tr>
                 ))}
                 {vouchers.length === 0 && (
-                  <tr><td colSpan="7" className="px-3 py-6 text-center text-slate-400">No official vouchers have been issued.</td></tr>
+                  <tr><td colSpan="9" className="px-3 py-6 text-center text-slate-400">No official vouchers or payroll deposit proofs have been stored.</td></tr>
                 )}
               </tbody>
             </table>
@@ -940,27 +973,45 @@ export default function LedgerAuditPage({
                 {t('Close')}
               </button>
             </div>
-            <OfficialReceipt
-              kind="voucher"
-              settings={settings}
-              receipt={{
-                number: selectedVoucher.voucher_no,
-                issuedAt: selectedVoucher.issued_at,
-                memberName: selectedVoucher.member_name,
-                memberId: selectedVoucher.payroll_period || selectedVoucher.member_code,
-                counterpartyLabel: selectedVoucher.member_id == null ? 'Received From' : undefined,
-                counterpartyIdLabel: selectedVoucher.member_id == null ? 'Payroll Period' : undefined,
-                acknowledgementLabel: selectedVoucher.member_id == null
-                  ? 'Finance Depositor Acknowledgement'
-                  : undefined,
-                category: selectedVoucher.category,
-                amount: selectedVoucher.amount,
-                reference: selectedVoucher.bank_reference,
-                description: selectedVoucher.description,
-                accountantName: selectedVoucher.issued_by_name || '—',
-                voucherType: selectedVoucher.voucher_type,
-              }}
-            />
+            {selectedVoucher.document_kind === 'finance_bank_deposit_proof' ? (
+              <PayrollDepositProof
+                batch={{
+                  ...selectedVoucher,
+                  batch_id: selectedVoucher.batch_id,
+                  total_amount: selectedVoucher.amount,
+                  deposit_reference: selectedVoucher.deposit_reference || selectedVoucher.bank_reference,
+                }}
+                settings={settings}
+              />
+            ) : (
+              <OfficialReceipt
+                kind="voucher"
+                settings={settings}
+                receipt={{
+                  number: selectedVoucher.voucher_no,
+                  issuedAt: selectedVoucher.issued_at,
+                  memberName: selectedVoucher.member_name,
+                  memberId: selectedVoucher.payroll_period || selectedVoucher.member_code,
+                  counterpartyLabel: selectedVoucher.member_id == null ? 'Received From' : undefined,
+                  counterpartyIdLabel: selectedVoucher.member_id == null ? 'Payroll Period' : undefined,
+                  acknowledgementLabel: selectedVoucher.member_id == null
+                    ? 'Finance Depositor Acknowledgement'
+                    : undefined,
+                  category: selectedVoucher.category,
+                  amount: selectedVoucher.amount,
+                  reference: selectedVoucher.bank_reference,
+                  description: selectedVoucher.description,
+                  accountantName: selectedVoucher.issued_by_name || '—',
+                  isPayrollDepositReceipt: Boolean(selectedVoucher.payroll_batch_id && selectedVoucher.member_id == null),
+                  payrollPeriod: selectedVoucher.payroll_period,
+                  deductionType: formatPayrollDeductionType(selectedVoucher.deduction_type),
+                  submittedByName: selectedVoucher.submitted_by_name,
+                  verifiedByName: selectedVoucher.verified_by_name,
+                  depositDate: selectedVoucher.deposit_date,
+                  voucherType: selectedVoucher.voucher_type,
+                }}
+              />
+            )}
           </div>
         </div>
       )}
@@ -1216,6 +1267,9 @@ export default function LedgerAuditPage({
             </table>
           </div>
         </div>
+      )}
+      {isLedgerView && canViewLedger && (
+        <ReportsPage reportSummary={reportSummary} loansList={loansList} />
       )}
     </div>
   );

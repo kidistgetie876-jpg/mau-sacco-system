@@ -3,6 +3,7 @@ import { CalendarDays, Download, Eye, FileText, Trash2, X } from 'lucide-react';
 import api from '../../api/client';
 import { useLanguage } from '../../i18n/useLanguage';
 import StoredSlipDocument from '../../components/StoredSlipDocument';
+import { formatPayrollDeductionType } from '../../utils/payrollLabels';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -249,7 +250,10 @@ export default function StoreSlipPage({ settings = [], user, onNotify }) {
           ) : slips.length ? (
             <>
               <div className="grid gap-3">
-                {slips.map((slip) => (
+                {slips.map((slip) => {
+                  const isFinanceProof = slip.source_type === 'payroll_deposit_proof';
+                  const isPayrollReceipt = slip.source_type === 'official_receipt' && Boolean(slip.payroll_batch_id);
+                  return (
                   <article
                     key={slip.id}
                     className={`flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-white p-4 shadow-sm ${
@@ -264,17 +268,40 @@ export default function StoreSlipPage({ settings = [], user, onNotify }) {
                         <h3 className="truncate font-bold text-slate-900">
                           {slip.document_number || slip.bank_reference || t('Stored Slip')}
                         </h3>
-                        <p className="mt-0.5 text-sm text-slate-600">
-                          {t(slip.source_type === 'official_receipt'
-                            ? 'Official receipt'
-                            : slip.source_type === 'verified_bank_slip'
-                              ? 'Verified bank deposit slip'
-                              : 'Payroll deposit proof')}
-                          {slip.member_name ? ` · ${slip.member_name}` : ''}
-                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                          <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                            isFinanceProof
+                              ? 'bg-blue-100 text-blue-900 ring-1 ring-inset ring-blue-300'
+                              : isPayrollReceipt
+                                ? 'bg-emerald-100 text-emerald-900 ring-1 ring-inset ring-emerald-300'
+                                : 'bg-slate-100 text-slate-700'
+                          }`}>
+                            {t(isPayrollReceipt
+                              ? 'Official Receipt (Accountant)'
+                              : isFinanceProof
+                                ? 'Bank Deposit Proof (Finance)'
+                                : slip.source_type === 'official_receipt'
+                                  ? 'Official receipt'
+                                  : 'Verified bank deposit slip')}
+                          </span>
+                          {slip.member_name && <span className="text-sm text-slate-600">{slip.member_name}</span>}
+                        </div>
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      {(isFinanceProof || isPayrollReceipt) && (
+                        <div className="mr-auto grid min-w-56 gap-1 text-xs text-slate-600 sm:grid-cols-2">
+                          <span><strong>{t('Period')}:</strong> {slip.payroll_period || '—'}</span>
+                          <span><strong>{t('Deduction Type')}:</strong> {formatPayrollDeductionType(slip.payroll_deduction_type)}</span>
+                          <span><strong>{t('Amount')}:</strong> {Number(slip.amount || 0).toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</span>
+                          <span>
+                            <strong>{isFinanceProof ? t('Submitted By') : t('Verified & Issued By')}:</strong>{' '}
+                            {isFinanceProof
+                              ? `Finance — ${slip.issued_by_name || '—'}`
+                              : `Accountant — ${slip.payroll_verified_by_name || slip.issued_by_name || '—'}`}
+                          </span>
+                        </div>
+                      )}
                       {slip.bank_document_filename && (
                         <button
                           type="button"
@@ -304,7 +331,8 @@ export default function StoreSlipPage({ settings = [], user, onNotify }) {
                       </button>
                     </div>
                   </article>
-                ))}
+                  );
+                })}
               </div>
 
               {selectedSlip && (

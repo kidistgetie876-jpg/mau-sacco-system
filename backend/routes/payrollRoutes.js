@@ -35,8 +35,22 @@ function resolvePayrollPeriod({ month_name: monthName, budget_year: budgetYear, 
   };
 }
 
+function normalizeDeductionType(value) {
+  const deductionType = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (['share', 'saving', 'both', 'loan_repayment'].includes(deductionType)) {
+    return deductionType;
+  }
+  if (['regular_saving', 'regular saving'].includes(deductionType)) return 'saving';
+  if (['loan', 'loan repayment'].includes(deductionType)) return 'loan_repayment';
+  return null;
+}
+
 function resolveEffectivePayrollDate(value) {
-  const effectiveDate = typeof value === 'string' ? value.trim() : '';
+  const dateValue = typeof value === 'string' ? value.trim() : '';
+  const slashDate = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(dateValue);
+  const effectiveDate = slashDate
+    ? `${slashDate[3]}-${slashDate[2]}-${slashDate[1]}`
+    : dateValue;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveDate)) return null;
   const parsedDate = new Date(`${effectiveDate}T00:00:00.000Z`);
   if (
@@ -56,8 +70,24 @@ function resolveEffectivePayrollDate(value) {
   };
 }
 
-function getExistingPayrollStatus(period) {
-  const existingBatch = db.prepare(`
+function getExistingPayrollStatus(period, deductionType = null) {
+  const existingBatch = deductionType
+    ? db.prepare(`
+      SELECT COALESCE(
+        receipt_status,
+        CASE WHEN status = 'pending' THEN workflow_stage ELSE status END
+      ) AS existing_status
+      FROM payroll_approval_batches
+      WHERE payroll_period = ?
+        AND deduction_type = ?
+        AND (
+          status = 'approved'
+          OR (status = 'pending' AND workflow_stage IN ('authorized', 'submitted', 'approved'))
+        )
+      ORDER BY id DESC
+      LIMIT 1
+    `).get(period.payroll_period, deductionType)
+    : db.prepare(`
     SELECT COALESCE(
       receipt_status,
       CASE WHEN status = 'pending' THEN workflow_stage ELSE status END
@@ -73,9 +103,23 @@ function getExistingPayrollStatus(period) {
   `).get(period.payroll_period);
   if (existingBatch) return existingBatch.existing_status;
 
-  const alreadyPosted = db.prepare(
-    'SELECT 1 AS exists_flag FROM payroll_deductions WHERE payroll_period = ? LIMIT 1'
-  ).get(period.payroll_period);
+  const postedComponentConditions = {
+    share: 'COALESCE(share_amount, 0) > 0',
+    saving: 'COALESCE(saving_amount, 0) > 0',
+    both: '(COALESCE(share_amount, 0) > 0 OR COALESCE(saving_amount, 0) > 0)',
+    loan_repayment: 'COALESCE(loan_repayment_amount, 0) > 0',
+  };
+  const alreadyPosted = deductionType
+    ? db.prepare(`
+      SELECT 1 AS exists_flag
+      FROM payroll_deductions
+      WHERE payroll_period = ? AND posted_to_ledger = 1
+        AND ${postedComponentConditions[deductionType]}
+      LIMIT 1
+    `).get(period.payroll_period)
+    : db.prepare(
+      'SELECT 1 AS exists_flag FROM payroll_deductions WHERE payroll_period = ? LIMIT 1'
+    ).get(period.payroll_period);
   return alreadyPosted ? 'approved' : null;
 }
 
@@ -155,25 +199,8 @@ function calculatePayrollItems(payrollPeriod, { includeAllActive = false } = {})
     if (savingAmt > monthlySalary) {
       throw new Error(`Regular saving deduction for ${member.full_name} exceeds monthly salary ${monthlySalary} ETB. Payroll was not calculated.`);
     }
-    let loanAmt = 0;
-    let loanId = null;
-    let loanScheduleId = null;
-    const activeLoan = db.prepare(
-      "SELECT * FROM loans WHERE member_id = ? AND status = 'disbursed' LIMIT 1"
-    ).get(member.id);
-
-    if (activeLoan) {
-      const nextInst = db.prepare(`
-        SELECT * FROM loan_schedule
-        WHERE loan_id = ? AND is_paid = 0
-        ORDER BY installment_no ASC LIMIT 1
-      `).get(activeLoan.id);
-      if (nextInst) {
-        loanAmt = Number(Number(nextInst.total_payment).toFixed(2));
-        loanId = activeLoan.id;
-        loanScheduleId = nextInst.id;
-      }
-    }
+    const loanInstallment = getNextLoanInstallment(member.id);
+    const loanAmt = loanInstallment?.loan_repayment_amount || 0;
 
     const total = Number((savingAmt + shareAmount + loanAmt).toFixed(2));
     if (total > monthlySalary) {
@@ -193,8 +220,8 @@ function calculatePayrollItems(payrollPeriod, { includeAllActive = false } = {})
       share_qty: shareQty,
       unit_share_price: unitSharePrice,
       loan_repayment_amount: loanAmt,
-      loan_id: loanId,
-      loan_schedule_id: loanScheduleId,
+      loan_id: loanInstallment?.loan_id || null,
+      loan_schedule_id: loanInstallment?.loan_schedule_id || null,
       total_amount: total,
       remarks: payrollPeriod,
     });
@@ -209,6 +236,98 @@ function getPayrollTotals(items) {
     total_loan: Number((totals.total_loan + item.loan_repayment_amount).toFixed(2)),
     grand_total: Number((totals.grand_total + item.total_amount).toFixed(2)),
   }), { total_saving: 0, total_shares: 0, total_loan: 0, grand_total: 0 });
+}
+
+function getNextLoanInstallment(memberId) {
+  const activeLoan = db.prepare(`
+    SELECT * FROM loans
+    WHERE member_id = ? AND status = 'disbursed'
+    ORDER BY id DESC LIMIT 1
+  `).get(memberId);
+  if (!activeLoan) return null;
+
+  const installment = db.prepare(`
+    SELECT * FROM loan_schedule
+    WHERE loan_id = ? AND is_paid = 0
+    ORDER BY installment_no ASC LIMIT 1
+  `).get(activeLoan.id);
+  if (!installment) return null;
+
+  return {
+    loan_id: Number(activeLoan.id),
+    loan_schedule_id: Number(installment.id),
+    loan_repayment_amount: Number(Number(installment.total_payment).toFixed(2)),
+  };
+}
+
+function getPriorPeriodDeducted(memberId, payrollPeriod, {
+  currentBatchId = null,
+  currentBatchApproved = false,
+  currentItem = {},
+} = {}) {
+  const priorAmounts = db.prepare(`
+    WITH posted AS (
+      SELECT
+        SUM(total_amount) AS total_amount,
+        SUM(share_amount) AS share_amount,
+        SUM(saving_amount) AS saving_amount,
+        SUM(loan_repayment_amount) AS loan_repayment_amount
+      FROM payroll_deductions
+      WHERE member_id = ? AND payroll_period = ? AND posted_to_ledger = 1
+    ),
+    approved AS (
+      SELECT
+        SUM(i.total_amount) AS total_amount,
+        SUM(i.share_amount) AS share_amount,
+        SUM(i.saving_amount) AS saving_amount,
+        SUM(i.loan_repayment_amount) AS loan_repayment_amount
+      FROM payroll_approval_items i
+      JOIN payroll_approval_batches b ON b.id = i.batch_id
+      WHERE i.member_id = ?
+        AND b.payroll_period = ?
+        AND (
+          b.status = 'approved'
+          OR b.workflow_stage = 'approved'
+          OR b.receipt_status = 'reconciled_receipt_issued'
+        )
+        AND (? IS NULL OR b.id != ?)
+    )
+    SELECT
+      MAX(0, COALESCE(posted.share_amount, 0) - ?) AS posted_share,
+      MAX(0, COALESCE(posted.saving_amount, 0) - ?) AS posted_saving,
+      MAX(0, COALESCE(posted.loan_repayment_amount, 0) - ?) AS posted_loan,
+      MAX(0, COALESCE(posted.total_amount, 0) - ?) AS posted_total,
+      COALESCE(approved.share_amount, 0) AS approved_share,
+      COALESCE(approved.saving_amount, 0) AS approved_saving,
+      COALESCE(approved.loan_repayment_amount, 0) AS approved_loan,
+      COALESCE(approved.total_amount, 0) AS approved_total
+    FROM posted CROSS JOIN approved
+  `).get(
+    memberId,
+    payrollPeriod,
+    memberId,
+    payrollPeriod,
+    currentBatchId,
+    currentBatchId,
+    currentBatchApproved ? Number(currentItem.share_amount || 0) : 0,
+    currentBatchApproved ? Number(currentItem.saving_amount || 0) : 0,
+    currentBatchApproved ? Number(currentItem.loan_repayment_amount || 0) : 0,
+    currentBatchApproved ? Number(currentItem.total_amount || 0) : 0
+  );
+  const share = Math.max(Number(priorAmounts.posted_share), Number(priorAmounts.approved_share));
+  const saving = Math.max(Number(priorAmounts.posted_saving), Number(priorAmounts.approved_saving));
+  const loan = Math.max(Number(priorAmounts.posted_loan), Number(priorAmounts.approved_loan));
+  const componentTotal = share + saving + loan;
+  const total = componentTotal > 0
+    ? componentTotal
+    : Math.max(Number(priorAmounts.posted_total), Number(priorAmounts.approved_total));
+
+  return {
+    prior_period_deducted: Number(total.toFixed(2)),
+    prior_share_deducted: Number(share.toFixed(2)),
+    prior_saving_deducted: Number(saving.toFixed(2)),
+    prior_loan_repayment_deducted: Number(loan.toFixed(2)),
+  };
 }
 
 function payrollConflict(message) {
@@ -530,7 +649,11 @@ router.get(
   (req, res) => {
     const period = resolveEffectivePayrollDate(req.query.effective_date);
     if (!period) {
-      return res.status(400).json({ error: 'Select a valid effective date in YYYY-MM-DD format.' });
+      return res.status(400).json({ error: 'Select a valid effective date in YYYY-MM-DD or DD/MM/YYYY format.' });
+    }
+    const deductionType = normalizeDeductionType(req.query.deduction_type);
+    if (!deductionType) {
+      return res.status(400).json({ error: 'Choose Share, Saving, Both, or Loan Repayment for this salary deduction request.' });
     }
 
     const members = db.prepare(`
@@ -561,20 +684,24 @@ router.get(
       const canPurchaseInitialShares = Number(member.share_count || 0) === 0
         && Number(member.share_balance || 0) === 0
         && Number(member.has_share_purchase) === 0;
+      const loanInstallment = getNextLoanInstallment(member.member_id);
       return {
         ...member,
         monthly_salary: salary,
+        ...getPriorPeriodDeducted(member.member_id, period.payroll_period),
         share_unit_price: shareUnitPrice,
         suggested_saving_amount: suggestedSaving,
+        suggested_loan_repayment_amount: loanInstallment?.loan_repayment_amount || 0,
         suggested_share_qty: canPurchaseInitialShares
           ? Number(member.requested_share_count || 0)
           : 0,
         can_purchase_initial_shares: canPurchaseInitialShares,
       };
     });
-    const existingStatus = getExistingPayrollStatus(period);
+    const existingStatus = getExistingPayrollStatus(period, deductionType);
     return res.json({
       ...period,
+      deduction_type: deductionType,
       rows,
       can_submit: !existingStatus,
       existing_status: existingStatus,
@@ -613,13 +740,14 @@ router.get(
     const period = req.query.period;
     if (period) {
       const batchId = Number(req.query.batch_id);
-      const approvalBatch = Number.isSafeInteger(batchId) && batchId > 0
+      const hasRequestedBatchId = Number.isSafeInteger(batchId) && batchId > 0;
+      const approvalBatch = hasRequestedBatchId
         ? db.prepare('SELECT id, status, workflow_stage, receipt_status, effective_date, deduction_type FROM payroll_approval_batches WHERE id = ? AND payroll_period = ?').get(batchId, period)
         : db.prepare(`
           SELECT id, status, workflow_stage, receipt_status, effective_date, deduction_type FROM payroll_approval_batches
           WHERE payroll_period = ? ORDER BY id DESC LIMIT 1
         `).get(period);
-      if (approvalBatch && approvalBatch.status !== 'approved') {
+      if (approvalBatch && (approvalBatch.status !== 'approved' || hasRequestedBatchId)) {
         const rows = db.prepare(`
           SELECT i.id, b.payroll_period, b.effective_date, b.deduction_type,
             i.member_id, i.ledger_no, i.staff_category,
@@ -640,17 +768,34 @@ router.get(
           WHERE i.batch_id = ?
           ORDER BY i.staff_category ASC, i.id ASC
         `).all(approvalBatch.id);
-        return res.json(rows);
+        const currentBatchApproved = approvalBatch.status === 'approved';
+        return res.json(rows.map((row) => ({
+          ...row,
+          ...getPriorPeriodDeducted(row.member_id, period, {
+            currentBatchId: approvalBatch.id,
+            currentBatchApproved,
+            currentItem: row,
+          }),
+        })));
       }
       const rows = db
         .prepare(`
-          SELECT p.*, m.full_name, m.member_code,
+          SELECT p.payroll_period, p.member_id, MAX(p.ledger_no) AS ledger_no,
+            MAX(p.staff_category) AS staff_category,
+            SUM(p.saving_amount) AS saving_amount,
+            SUM(p.share_amount) AS share_amount,
+            SUM(p.share_qty) AS share_qty,
+            0 AS unit_share_price,
+            SUM(p.loan_repayment_amount) AS loan_repayment_amount,
+            SUM(p.total_amount) AS total_amount,
+            MAX(p.remarks) AS remarks, m.full_name, m.member_code,
             COALESCE(NULLIF(m.monthly_salary, 0), u.monthly_salary, m.monthly_salary) AS monthly_salary
           FROM payroll_deductions p
           JOIN members m ON p.member_id = m.id
           LEFT JOIN users u ON u.id = m.user_id
           WHERE p.payroll_period = ?
-          ORDER BY p.staff_category ASC, p.id ASC
+          GROUP BY p.payroll_period, p.member_id
+          ORDER BY MAX(p.staff_category) ASC, p.member_id ASC
         `)
         .all(period);
       return res.json(rows);
@@ -670,6 +815,8 @@ router.get(
         b.deposit_reference, b.deposit_date, b.submitted_at,
         b.bank_reference, b.verified_amount, b.reviewed_at,
         b.finance_ledger_entry_id, reviewer.full_name AS reviewed_by_name,
+        finance_user.full_name AS submitted_by_name,
+        b.rejection_reason,
         b.created_at, b.receipt_status, b.deposit_proof_type, b.finance_posted_at,
         (
           SELECT v.voucher_no FROM financial_vouchers v
@@ -679,6 +826,7 @@ router.get(
       FROM payroll_approval_batches b
       LEFT JOIN payroll_approval_items i ON i.batch_id = b.id
       LEFT JOIN users reviewer ON reviewer.id = b.reviewed_by
+      LEFT JOIN users finance_user ON finance_user.id = b.submitted_by
       GROUP BY b.id
       UNION ALL
       SELECT NULL AS batch_id, p.payroll_period, COUNT(*) AS member_count,
@@ -691,6 +839,8 @@ router.get(
         NULL AS deposit_reference, NULL AS deposit_date, NULL AS submitted_at,
         NULL AS bank_reference, NULL AS verified_amount, NULL AS reviewed_at,
         NULL AS finance_ledger_entry_id, NULL AS reviewed_by_name,
+        NULL AS submitted_by_name,
+        NULL AS rejection_reason,
         MAX(p.created_at) AS created_at, NULL AS receipt_status,
         NULL AS deposit_proof_type, NULL AS finance_posted_at, NULL AS official_receipt_no
       FROM payroll_deductions p
@@ -713,17 +863,29 @@ router.get(
           SELECT i.batch_id, i.member_id, i.ledger_no, i.staff_category,
             i.saving_amount, i.share_amount, i.share_qty, i.unit_share_price,
             i.loan_repayment_amount, i.total_amount,
-            m.full_name, m.member_code,
+            m.full_name, m.member_code, b.payroll_period,
             COALESCE(NULLIF(m.monthly_salary, 0), u.monthly_salary, m.monthly_salary) AS monthly_salary
           FROM payroll_approval_items i
+          JOIN payroll_approval_batches b ON b.id = i.batch_id
           JOIN members m ON m.id = i.member_id
           LEFT JOIN users u ON u.id = m.user_id
           WHERE i.batch_id IN (${placeholders})
           ORDER BY i.batch_id ASC, i.staff_category ASC, i.id ASC
         `).all(...batchIds);
+        const batchesById = new Map(
+          batches.map((batch) => [Number(batch.batch_id), batch])
+        );
         for (const member of memberRows) {
+          const batch = batchesById.get(Number(member.batch_id));
           const batchMembers = membersByBatch.get(Number(member.batch_id)) || [];
-          batchMembers.push(member);
+          batchMembers.push({
+            ...member,
+            ...getPriorPeriodDeducted(member.member_id, member.payroll_period, {
+              currentBatchId: member.batch_id,
+              currentBatchApproved: ['approved', 'reconciled_receipt_issued'].includes(batch?.status),
+              currentItem: member,
+            }),
+          });
           membersByBatch.set(Number(member.batch_id), batchMembers);
         }
       }
@@ -771,11 +933,11 @@ router.get(
 router.post('/process', authenticateToken, authorizeRoles(...PAYROLL_AUTHORIZATION_ROLES), (req, res) => {
   const period = resolveEffectivePayrollDate(req.body?.effective_date);
   if (!period) {
-    return res.status(400).json({ error: 'Select a valid deduction effective date in YYYY-MM-DD format.' });
+    return res.status(400).json({ error: 'Select a valid deduction effective date in YYYY-MM-DD or DD/MM/YYYY format.' });
   }
-  const deductionType = req.body?.deduction_type;
-  if (!['share', 'saving', 'both'].includes(deductionType)) {
-    return res.status(400).json({ error: 'Choose Share, Saving, or Both for this salary deduction request.' });
+  const deductionType = normalizeDeductionType(req.body?.deduction_type);
+  if (!deductionType) {
+    return res.status(400).json({ error: 'Choose Share, Saving, Both, or Loan Repayment for this salary deduction request.' });
   }
   const requestedMembers = req.body?.members;
   if (!Array.isArray(requestedMembers) || requestedMembers.length === 0) {
@@ -793,7 +955,7 @@ router.post('/process', authenticateToken, authorizeRoles(...PAYROLL_AUTHORIZATI
   try {
     db.exec('BEGIN IMMEDIATE');
     transactionStarted = true;
-    const existingStatus = getExistingPayrollStatus(period);
+    const existingStatus = getExistingPayrollStatus(period, deductionType);
     if (existingStatus) {
       db.exec('ROLLBACK');
       transactionStarted = false;
@@ -836,19 +998,29 @@ router.post('/process', authenticateToken, authorizeRoles(...PAYROLL_AUTHORIZATI
         );
       }
 
-      const shareQty = deductionType === 'saving'
+      const shareQty = ['saving', 'loan_repayment'].includes(deductionType)
         ? 0
         : Number(requestItem.share_qty ?? 0);
       if (!Number.isSafeInteger(shareQty) || shareQty < 0) {
         throw Object.assign(new Error(`Enter a valid whole-number share quantity for ${member.full_name}.`), { statusCode: 400 });
       }
-      const rawSavingAmount = deductionType === 'share'
+      const rawSavingAmount = ['share', 'loan_repayment'].includes(deductionType)
         ? 0
         : Number(requestItem.saving_amount ?? 0);
       if (!Number.isFinite(rawSavingAmount) || rawSavingAmount < 0) {
         throw Object.assign(new Error(`Enter a valid regular saving amount for ${member.full_name}.`), { statusCode: 400 });
       }
       const savingAmount = Number(rawSavingAmount.toFixed(2));
+      const loanInstallment = deductionType === 'loan_repayment'
+        ? getNextLoanInstallment(member.member_id)
+        : null;
+      const loanRepaymentAmount = loanInstallment?.loan_repayment_amount || 0;
+      if (deductionType === 'loan_repayment' && !loanInstallment) {
+        throw Object.assign(
+          new Error(`No unpaid loan installment is available for ${member.full_name}.`),
+          { statusCode: 400 }
+        );
+      }
       if (shareQty > 0) {
         if (!Number.isFinite(shareUnitPrice) || shareUnitPrice <= 0) {
           throw Object.assign(new Error('The configured share unit price is invalid; no deduction was created.'), { statusCode: 400 });
@@ -865,13 +1037,20 @@ router.post('/process', authenticateToken, authorizeRoles(...PAYROLL_AUTHORIZATI
         }
       }
       const shareAmount = Number((shareQty * shareUnitPrice).toFixed(2));
-      const totalAmount = Number((savingAmount + shareAmount).toFixed(2));
+      const totalAmount = Number((savingAmount + shareAmount + loanRepaymentAmount).toFixed(2));
       if (totalAmount <= 0) {
         throw Object.assign(new Error(`Enter a positive deduction for ${member.full_name}.`), { statusCode: 400 });
       }
-      if (totalAmount > salary) {
+      const { prior_period_deducted: priorPeriodDeducted } = getPriorPeriodDeducted(
+        member.member_id,
+        period.payroll_period
+      );
+      if (priorPeriodDeducted + totalAmount > salary) {
         throw Object.assign(
-          new Error(`Total deduction for ${member.full_name} (${totalAmount.toFixed(2)} ETB) exceeds monthly salary (${salary.toFixed(2)} ETB).`),
+          new Error(
+            `The current deduction plus prior deductions for ${member.full_name} `
+            + `(${(priorPeriodDeducted + totalAmount).toFixed(2)} ETB) exceeds monthly salary (${salary.toFixed(2)} ETB).`
+          ),
           { statusCode: 400 }
         );
       }
@@ -884,9 +1063,9 @@ router.post('/process', authenticateToken, authorizeRoles(...PAYROLL_AUTHORIZATI
         share_amount: shareAmount,
         share_qty: shareQty,
         unit_share_price: shareQty > 0 ? shareUnitPrice : 0,
-        loan_repayment_amount: 0,
-        loan_id: null,
-        loan_schedule_id: null,
+        loan_repayment_amount: loanRepaymentAmount,
+        loan_id: loanInstallment?.loan_id || null,
+        loan_schedule_id: loanInstallment?.loan_schedule_id || null,
         total_amount: totalAmount,
         remarks: `Chairperson salary deduction request (${deductionType}) effective ${period.effective_date}`,
       });
@@ -958,6 +1137,71 @@ router.post('/process', authenticateToken, authorizeRoles(...PAYROLL_AUTHORIZATI
 });
 
 router.post(
+  '/:batchId/return',
+  authenticateToken,
+  authorizeRoles('finance'),
+  (req, res) => {
+    const batchId = Number(req.params.batchId);
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (!Number.isSafeInteger(batchId) || batchId <= 0) {
+      return res.status(400).json({ error: 'A valid payroll batch ID is required.' });
+    }
+    if (!reason || reason.length > 500) {
+      return res.status(400).json({
+        error: 'Enter a return reason of 1 to 500 characters.',
+      });
+    }
+
+    let transactionStarted = false;
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      transactionStarted = true;
+      const batch = db.prepare(`
+        SELECT id, payroll_period FROM payroll_approval_batches
+        WHERE id = ? AND status = 'pending' AND workflow_stage = 'authorized'
+          AND COALESCE(receipt_status, 'authorized') = 'authorized'
+      `).get(batchId);
+      if (!batch) {
+        db.exec('ROLLBACK');
+        transactionStarted = false;
+        return res.status(409).json({
+          error: 'This deduction order is no longer awaiting Finance submission.',
+        });
+      }
+
+      const updated = db.prepare(`
+        UPDATE payroll_approval_batches
+        SET workflow_stage = 'rejected', receipt_status = 'returned',
+            rejection_reason = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND status = 'pending' AND workflow_stage = 'authorized'
+          AND COALESCE(receipt_status, 'authorized') = 'authorized'
+      `).run(reason, req.user.id, batchId);
+      if (updated.changes !== 1) {
+        throw payrollConflict('This deduction order is no longer awaiting Finance submission.');
+      }
+
+      logAudit(
+        req.user.id,
+        'RETURN_PAYROLL_DEDUCTION_ORDER',
+        'payroll_approval_batches',
+        batchId,
+        `Returned ${batch.payroll_period} payroll deduction order to Chairperson: ${reason}`
+      );
+      db.exec('COMMIT');
+      transactionStarted = false;
+      return res.json({
+        status: 'returned',
+        batch_id: batchId,
+        message: `The ${batch.payroll_period} payroll deduction order was returned to the Chairperson.`,
+      });
+    } catch (error) {
+      if (transactionStarted) db.exec('ROLLBACK');
+      return res.status(error.statusCode || 500).json({ error: error.message });
+    }
+  }
+);
+
+router.post(
   '/:batchId/submit',
   authenticateToken,
   authorizeRoles('finance'),
@@ -996,17 +1240,11 @@ router.post(
         transactionStarted = false;
         return res.status(409).json({ error: 'This deduction order is no longer awaiting Finance submission.' });
       }
-      const roleAuthorization = db.prepare(`
-        SELECT id, reason
-        FROM role_authorizations
-        WHERE role = 'finance' AND period = ? AND status = 'open'
-        ORDER BY id DESC LIMIT 1
-      `).get(batch.payroll_period);
-      if (!roleAuthorization) {
+      if (batch.effective_date && depositDate < batch.effective_date) {
         db.exec('ROLLBACK');
         transactionStarted = false;
-        return res.status(409).json({
-          error: `No open Finance role authorization exists for ${batch.payroll_period}. Open access from the Chairperson Role & Month Authorization page.`,
+        return res.status(400).json({
+          error: `Deposit Date cannot be before the Chairperson effective date (${batch.effective_date}).`,
         });
       }
       const duplicateReference = db.prepare(`
@@ -1040,13 +1278,6 @@ router.post(
       if (updated.changes !== 1) {
         throw payrollConflict('This deduction order is no longer awaiting Finance submission.');
       }
-      db.prepare(`
-        UPDATE role_authorizations
-        SET status = 'processed', processed_at = CURRENT_TIMESTAMP
-        WHERE role = 'finance'
-          AND period = ?
-          AND status = 'open'
-      `).run(batch.payroll_period);
       logAudit(
         req.user.id,
         'SUBMIT_PAYROLL_FOR_APPROVAL',
@@ -1056,7 +1287,7 @@ router.post(
       );
       const depositProof = db.prepare(`
         SELECT b.id AS batch_id, b.payroll_period, b.member_count, b.total_amount,
-          b.deposit_reference, b.deposit_date, b.submitted_at, b.finance_posted_at,
+          b.deduction_type, b.deposit_reference, b.deposit_date, b.submitted_at, b.finance_posted_at,
           b.deposit_proof_type, u.full_name AS submitted_by_name
         FROM payroll_approval_batches b
         LEFT JOIN users u ON u.id = b.submitted_by
@@ -1551,9 +1782,14 @@ router.get(
       return res.status(400).json({ error: 'A valid payroll batch ID is required.' });
     }
     const batch = db.prepare(`
-      SELECT id, payroll_period, status, receipt_status, bank_reference,
-        deposit_reference, deposit_date
-      FROM payroll_approval_batches WHERE id = ?
+      SELECT b.id, b.payroll_period, b.status, b.receipt_status, b.bank_reference,
+        b.deposit_reference, b.deposit_date, b.deduction_type,
+        submitter.full_name AS submitted_by_name,
+        reviewer.full_name AS verified_by_name
+      FROM payroll_approval_batches b
+      LEFT JOIN users submitter ON submitter.id = b.submitted_by
+      LEFT JOIN users reviewer ON reviewer.id = b.reviewed_by
+      WHERE b.id = ?
     `).get(batchId);
     if (!batch) return res.status(404).json({ error: 'Payroll batch not found.' });
     if (batch.status !== 'approved') {
@@ -1561,9 +1797,15 @@ router.get(
     }
     const officialReceipt = db.prepare(`
       SELECT v.id, v.voucher_no, v.voucher_type, v.category, v.amount,
-        v.description, v.bank_reference, v.issued_at,
+        v.description, v.bank_reference, v.issued_at, v.payroll_batch_id,
+        b.payroll_period, b.deduction_type, b.deposit_date, b.deposit_reference,
+        submitter.full_name AS submitted_by_name,
+        reviewer.full_name AS verified_by_name,
         issuer.full_name AS issued_by_name
       FROM financial_vouchers v
+      LEFT JOIN payroll_approval_batches b ON b.id = v.payroll_batch_id
+      LEFT JOIN users submitter ON submitter.id = b.submitted_by
+      LEFT JOIN users reviewer ON reviewer.id = b.reviewed_by
       LEFT JOIN users issuer ON issuer.id = v.issued_by
       WHERE v.payroll_batch_id = ? AND v.member_id IS NULL
       ORDER BY v.id DESC

@@ -3,6 +3,7 @@ const { db } = require('../database/db');
 const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/auth');
 const { getSetting, getIntegerSetting } = require('../utils/settingsHelper');
 const { logSystemEvent } = require('../utils/systemLogger');
+const { buildSaccoLedgerResponse } = require('../utils/saccoLedger');
 
 const router = express.Router();
 
@@ -45,6 +46,268 @@ function getTreasurySummary() {
   };
 }
 
+function getSaccoLedgerEvents() {
+  const events = [];
+  // Linked payroll totals and loan-interest fragments are expanded into their underlying cash movements.
+  const financialEntries = db.prepare(`
+    SELECT f.id, f.entry_type, f.category, f.amount, f.description,
+      f.bank_reference, f.entry_date, m.full_name AS member_name,
+      m.member_code,
+      COALESCE(
+        NULLIF(interest_run.interest_credited_date, '') || 'T00:00:00',
+        f.entry_date
+      ) AS transaction_at
+    FROM financial_ledger f
+    LEFT JOIN members m ON m.id = f.member_id
+    LEFT JOIN saving_interest_runs interest_run
+      ON lower(trim(f.category)) = 'interest'
+      AND lower(trim(interest_run.payroll_period)) = lower(trim(
+        substr(f.description, length('Monthly regular saving interest for ') + 1)
+      ))
+    WHERE f.affects_treasury = 1
+      AND NOT (
+        lower(trim(f.category)) = 'monthly payroll deduction'
+        AND EXISTS (
+          SELECT 1 FROM payroll_approval_batches batch
+          WHERE batch.finance_ledger_entry_id = f.id
+            AND batch.status = 'approved'
+        )
+      )
+      AND NOT (
+        lower(trim(f.category)) IN ('loan_interest', 'service_charge')
+        AND (
+          lower(COALESCE(f.description, '')) LIKE 'loan % installment #%'
+          OR lower(COALESCE(f.description, '')) LIKE 'payroll % - % #%'
+        )
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM non_regular_saving_deposits deposit
+        WHERE deposit.ledger_entry_id = f.id
+      )
+    ORDER BY f.entry_date ASC, f.id ASC
+  `).all();
+  for (const entry of financialEntries) {
+    const category = String(entry.category || '').trim().toLowerCase();
+    const description = String(entry.description || '');
+    const isSavingInterest =
+      category === 'interest' &&
+      description.toLowerCase().startsWith('monthly regular saving interest for ');
+    let displayCategory = 'Other Income';
+    if (['establishment / seed capital', 'seed / establishment capital'].includes(category)) {
+      displayCategory = 'Seed / Establishment Capital';
+    } else if (category === 'share_capital') {
+      displayCategory = 'Share Deduction';
+    } else if (isSavingInterest) {
+      displayCategory = 'Saving Interest Paid';
+    } else if (category === 'monthly payroll deduction') {
+      displayCategory = 'Monthly Payroll Deduction';
+    } else if (category.endsWith('_fee') || category === 'registration_fee') {
+      displayCategory = 'Expense / Fee';
+    } else if (entry.entry_type === 'expense') {
+      displayCategory = 'Expense / Fee';
+    } else if (['loan_interest', 'service_charge'].includes(category)) {
+      displayCategory = 'Loan Repayment';
+    }
+    events.push({
+      id: `financial-ledger:${entry.id}`,
+      transaction_at: entry.transaction_at,
+      category: displayCategory,
+      direction: entry.entry_type === 'expense' ? 'outflow' : 'inflow',
+      amount: entry.amount,
+      description: entry.description,
+      reference: entry.bank_reference,
+      member_name: entry.member_name,
+      member_code: entry.member_code,
+    });
+  }
+
+  const payrollItems = db.prepare(`
+    SELECT item.id, batch.payroll_period, item.saving_amount, item.saving_account_type,
+      item.share_amount, batch.id AS batch_id, batch.deposit_date,
+      batch.deposit_reference, batch.bank_reference,
+      treasury.entry_date AS ledger_entry_date,
+      treasury.bank_reference AS ledger_reference,
+      member.full_name AS member_name, member.member_code
+    FROM payroll_approval_batches batch
+    JOIN payroll_approval_items item ON item.batch_id = batch.id
+    JOIN financial_ledger treasury ON treasury.id = batch.finance_ledger_entry_id
+      AND treasury.affects_treasury = 1
+      AND lower(trim(treasury.category)) = 'monthly payroll deduction'
+    JOIN members member ON member.id = item.member_id
+    WHERE batch.status = 'approved'
+    ORDER BY batch.deposit_date, batch.id, item.id
+  `).all();
+  for (const item of payrollItems) {
+    const transactionAt = item.deposit_date || item.ledger_entry_date;
+    const reference = item.deposit_reference || item.bank_reference || item.ledger_reference;
+    if (Number(item.share_amount) > 0) {
+      events.push({
+        id: `payroll-share:${item.batch_id}:${item.id}`,
+        transaction_at: transactionAt,
+        category: 'Share Deduction',
+        direction: 'inflow',
+        amount: item.share_amount,
+        description: `Payroll ${item.payroll_period} share deduction — ${item.member_name} (${item.member_code})`,
+        reference,
+        member_name: item.member_name,
+        member_code: item.member_code,
+      });
+    }
+    if (Number(item.saving_amount) > 0) {
+      const isRegularSaving = item.saving_account_type === 'regular_saving';
+      events.push({
+        id: `payroll-saving:${item.batch_id}:${item.id}`,
+        transaction_at: transactionAt,
+        category: isRegularSaving ? 'Regular Saving Deposit' : 'Non-Regular Saving Deposit',
+        direction: 'inflow',
+        amount: item.saving_amount,
+        description: `Payroll ${item.payroll_period} saving deposit — ${item.member_name} (${item.member_code})`,
+        reference,
+        member_name: item.member_name,
+        member_code: item.member_code,
+      });
+    }
+  }
+
+  const passbookEntries = db.prepare(`
+    SELECT pt.id, pt.tx_date, pt.account_type,
+      pt.tx_type, pt.amount, pt.reference_no,
+      pt.remarks, member.full_name AS member_name, member.member_code
+    FROM passbook_transactions pt
+    JOIN members member ON member.id = pt.member_id
+    WHERE pt.payment_method <> 'payroll_deduction'
+      AND (
+        (
+          pt.account_type IN ('regular_saving', 'non_regular_saving')
+          AND pt.tx_type IN ('deposit', 'withdrawal', 'settlement')
+        )
+        OR (
+          pt.account_type = 'share'
+          AND pt.tx_type IN ('withdrawal', 'settlement')
+        )
+      )
+    ORDER BY pt.tx_date, pt.id
+  `).all();
+  for (const entry of passbookEntries) {
+    const isSettlement = entry.tx_type === 'settlement';
+    const isOutflow = entry.tx_type !== 'deposit';
+    let category = 'Member Settlement';
+    if (!isSettlement && entry.account_type === 'share') category = 'Share Withdrawal';
+    if (!isSettlement && entry.account_type === 'regular_saving') {
+      category = isOutflow ? 'Regular Saving Withdrawal' : 'Regular Saving Deposit';
+    }
+    if (!isSettlement && entry.account_type === 'non_regular_saving') {
+      category = isOutflow ? 'Non-Regular Saving Withdrawal' : 'Non-Regular Saving Deposit';
+    }
+    events.push({
+      id: `passbook:${entry.id}`,
+      transaction_at: entry.tx_date,
+      category,
+      direction: isOutflow ? 'outflow' : 'inflow',
+      amount: entry.amount,
+      description: entry.remarks,
+      reference: entry.reference_no,
+      member_name: entry.member_name,
+      member_code: entry.member_code,
+    });
+  }
+
+  const loanDisbursements = db.prepare(`
+    SELECT loan.id, loan.loan_code, loan.disbursed_at, loan.disbursement_ref,
+      COALESCE(loan.approved_amount, loan.requested_amount) AS amount,
+      member.full_name AS member_name, member.member_code
+    FROM loans loan
+    JOIN members member ON member.id = loan.member_id
+    WHERE loan.disbursed_at IS NOT NULL
+    ORDER BY loan.disbursed_at, loan.id
+  `).all();
+  for (const loan of loanDisbursements) {
+    events.push({
+      id: `loan-disbursement:${loan.id}`,
+      transaction_at: loan.disbursed_at,
+      category: 'Loan Disbursed',
+      direction: 'outflow',
+      amount: loan.amount,
+      description: `Loan ${loan.loan_code} disbursed — ${loan.member_name} (${loan.member_code})`,
+      reference: loan.disbursement_ref,
+      member_name: loan.member_name,
+      member_code: loan.member_code,
+    });
+  }
+
+  const loanRepayments = db.prepare(`
+    SELECT schedule.id, schedule.installment_no,
+      CASE WHEN schedule.payment_method = 'settlement'
+        THEN schedule.principal_amount ELSE schedule.total_payment
+      END AS total_payment,
+      schedule.paid_at, schedule.payment_method, schedule.payment_reference,
+      loan.loan_code, member.full_name AS member_name, member.member_code,
+      batch.deposit_date, batch.deposit_reference, treasury.bank_reference AS ledger_reference
+    FROM loan_schedule schedule
+    JOIN loans loan ON loan.id = schedule.loan_id
+    JOIN members member ON member.id = loan.member_id
+    LEFT JOIN payroll_approval_items item ON item.loan_schedule_id = schedule.id
+    LEFT JOIN payroll_approval_batches batch ON batch.id = item.batch_id
+    LEFT JOIN financial_ledger treasury ON treasury.id = batch.finance_ledger_entry_id
+    WHERE schedule.is_paid = 1
+      AND (
+        schedule.payment_method = 'bank_transfer'
+        OR schedule.payment_method = 'settlement'
+        OR schedule.payment_method IS NULL
+        OR (
+          schedule.payment_method = 'payroll_deduction'
+          AND (
+            batch.id IS NULL
+            OR (batch.status = 'approved' AND treasury.affects_treasury = 1)
+          )
+        )
+      )
+    ORDER BY COALESCE(batch.deposit_date, schedule.paid_at), schedule.id
+  `).all();
+  for (const repayment of loanRepayments) {
+    events.push({
+      id: `loan-repayment:${repayment.id}`,
+      transaction_at: repayment.deposit_date || repayment.paid_at,
+      category: 'Loan Repayment',
+      direction: 'inflow',
+      amount: repayment.total_payment,
+      description: `Loan ${repayment.loan_code} installment #${repayment.installment_no} — ${repayment.member_name} (${repayment.member_code})`,
+      reference: repayment.deposit_reference || repayment.payment_reference || repayment.ledger_reference,
+      member_name: repayment.member_name,
+      member_code: repayment.member_code,
+    });
+  }
+  return events;
+}
+
+function parseActivityBookFilters(query) {
+  const month = String(query.month || '').trim();
+  if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    return { error: 'month must use YYYY-MM format.' };
+  }
+  const fromDate = String(query.from_date || '').trim();
+  const toDate = String(query.to_date || '').trim();
+  if ((fromDate && !parseDateOnly(fromDate)) || (toDate && !parseDateOnly(toDate))) {
+    return { error: 'from_date and to_date must be valid YYYY-MM-DD dates.' };
+  }
+  if (fromDate && toDate && fromDate > toDate) {
+    return { error: 'from_date cannot be after to_date.' };
+  }
+  const search = String(query.search || '').trim();
+  if (search.length > 120) {
+    return { error: 'search must be 120 characters or fewer.' };
+  }
+  return {
+    filters: {
+      month,
+      from_date: fromDate,
+      to_date: toDate,
+      category: String(query.category || '').trim(),
+      search,
+    },
+  };
+}
+
 router.get(
   '/ledger',
   authenticateToken,
@@ -52,6 +315,36 @@ router.get(
   (req, res) => {
     const entries = db.prepare('SELECT * FROM financial_ledger ORDER BY id DESC').all();
     res.json(entries);
+  }
+);
+
+router.get(
+  '/ledger/activity-book',
+  authenticateToken,
+  authorizeRoles('finance', 'accountant', 'chairperson', 'auditor'),
+  (req, res) => {
+    const parsedFilters = parseActivityBookFilters(req.query);
+    if (parsedFilters.error) return res.status(400).json({ error: parsedFilters.error });
+    res.set('Cache-Control', 'no-store');
+    return res.json(buildSaccoLedgerResponse(getSaccoLedgerEvents(), parsedFilters.filters));
+  }
+);
+
+router.get(
+  '/ledger/activity-book/summary',
+  authenticateToken,
+  authorizeRoles('finance', 'accountant', 'chairperson', 'auditor'),
+  (req, res) => {
+    const query = { ...req.query };
+    if (!query.month) query.month = new Date().toISOString().slice(0, 7);
+    const parsedFilters = parseActivityBookFilters(query);
+    if (parsedFilters.error) return res.status(400).json({ error: parsedFilters.error });
+    const activityBook = buildSaccoLedgerResponse(getSaccoLedgerEvents(), parsedFilters.filters);
+    res.set('Cache-Control', 'no-store');
+    return res.json({
+      filters: activityBook.filters,
+      summary: activityBook.summary,
+    });
   }
 );
 

@@ -26,6 +26,7 @@ const SIDEBAR_ITEM_DEFINITIONS = [
   { key: 'passbook', roles: ['member', 'chairperson', 'accountant', 'loan_committee', 'auditor'] },
   { key: 'loans', roles: ['member', 'chairperson', 'accountant', 'loan_committee', 'auditor'] },
   { key: 'payroll', roles: ['finance', 'accountant', 'chairperson', 'auditor'] },
+  { key: 'sacco_ledger', roles: ['finance', 'accountant', 'chairperson', 'auditor'] },
   { key: 'ledger', roles: ['accountant', 'chairperson', 'auditor'] },
   { key: 'accountant_bank_slips', roles: ['accountant'] },
   { key: 'accountant_vouchers', roles: ['accountant', 'chairperson', 'auditor'] },

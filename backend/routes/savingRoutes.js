@@ -1,14 +1,18 @@
 const express = require('express');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const multer = require('multer');
+const { randomUUID } = require('node:crypto');
 const { db } = require('../database/db');
 const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/auth');
 const { getSetting, getIntegerSetting } = require('../utils/settingsHelper');
 const { issueVoucher, voucherCategoryByAccount } = require('../utils/financialVouchers');
 const {
   calculateSavingInterest,
+  elapsedCalendarDaysBetween,
   getChairpersonSavingInterestPeriodState,
   getSavingInterestAccrualWindow,
+  hasCompletedInterestMonth,
   parseSavingInterestPeriod,
   roundMoney,
 } = require('../utils/savingInterest');
@@ -40,19 +44,83 @@ const CALENDAR_MONTHS = [
 const DEFAULT_BANK_NAME = 'Commercial Bank of Ethiopia (CBE)';
 
 function parseCalendarTimestamp(value) {
-  const date = String(value || '').slice(0, 10);
+  const date = String(value || '').trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
   const timestamp = Date.parse(`${date}T00:00:00.000Z`);
   if (!Number.isFinite(timestamp)) return null;
   return new Date(timestamp).toISOString().slice(0, 10) === date ? timestamp : null;
 }
+
+function getMemberInterestAccrualWindow({
+  member,
+  periodStartDate,
+  targetPeriod,
+  effectiveDate,
+  firstSavingForMember,
+  lastInterestForMember,
+}) {
+  const firstSaving = firstSavingForMember.get(member.id);
+  const lastInterest = lastInterestForMember.get(member.id);
+  return getSavingInterestAccrualWindow({
+    savingStartDate: firstSaving?.tx_date || member.joined_at || periodStartDate,
+    savingPeriodValue: firstSaving?.payroll_period,
+    lastInterestDate: lastInterest?.tx_date,
+    lastInterestPeriodValue: lastInterest?.payroll_period,
+    periodStartDate,
+    targetPeriod,
+    effectiveDate,
+  });
+}
+
 const SYSTEM_BANK_REFERENCE_GLOB = 'CBE-REF-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]';
 const bankSlipDocumentDirectory = path.join(__dirname, '..', 'uploads', 'bank-slips');
+const nonRegularDepositUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (req, file, callback) => {
+    const allowedTypes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+    if (!allowedTypes.has(file.mimetype)) {
+      callback(new Error('Upload a PDF, JPEG, PNG, or WebP bank slip.'));
+      return;
+    }
+    callback(null, true);
+  },
+}).single('bank_slip');
+
+function handleNonRegularDepositUpload(req, res, next) {
+  nonRegularDepositUpload(req, res, (error) => {
+    if (error) {
+      res.status(400).json({ error: error.message || 'Unable to upload the bank slip.' });
+      return;
+    }
+    next();
+  });
+}
+
+function hasValidBankSlipSignature(file) {
+  const buffer = file?.buffer;
+  if (!Buffer.isBuffer(buffer)) return false;
+  if (file.mimetype === 'application/pdf') return buffer.subarray(0, 5).toString() === '%PDF-';
+  if (file.mimetype === 'image/jpeg') {
+    return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  }
+  if (file.mimetype === 'image/png') {
+    return buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  }
+  if (file.mimetype === 'image/webp') {
+    return buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString() === 'RIFF' &&
+      buffer.subarray(8, 12).toString() === 'WEBP';
+  }
+  return false;
+}
 
 function getMonthlyInterestPeriodQueue(now = new Date(), memberId = null) {
   const configuredPeriodRows = db.prepare(`
     SELECT authorization.period, authorization.status, authorization.opened_by,
-      authorization.opened_at, authorization.reason, opener.full_name AS opened_by_name
+      authorization.opened_at, authorization.reason,
+      authorization.interest_start_date, authorization.interest_end_date,
+      authorization.interest_credited_date, opener.full_name AS opened_by_name
     FROM workflow_authorizations authorization
     LEFT JOIN users opener ON opener.id = authorization.opened_by
     WHERE authorization.purpose = 'INTEREST'
@@ -69,6 +137,11 @@ function getMonthlyInterestPeriodQueue(now = new Date(), memberId = null) {
       month_name: period.month_name,
       budget_year: period.budget_year,
       purpose: 'INTEREST',
+      interest_start_date:
+        row.interest_start_date || row.authorized_start_date || row.start_date || period.startDate,
+      interest_end_date: row.interest_end_date || row.end_date || period.endDate,
+      interest_credited_date:
+        row.interest_credited_date || row.credited_date || row.applied_date || period.endDate,
     } : null;
   }).filter(Boolean);
   const processedPeriodRows = db.prepare(`
@@ -187,10 +260,15 @@ function createSystemBankReference() {
   const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
   const prefix = `CBE-REF-${date}-`;
   const row = db.prepare(`
-    SELECT MAX(CAST(substr(system_reference, -4) AS INTEGER)) AS last_number
-    FROM bank_slips
-    WHERE system_reference LIKE ?
-  `).get(`${prefix}%`);
+    SELECT MAX(reference_number) AS last_number
+    FROM (
+      SELECT CAST(substr(system_reference, -4) AS INTEGER) AS reference_number
+      FROM bank_slips WHERE system_reference LIKE ?
+      UNION ALL
+      SELECT CAST(substr(system_reference, -4) AS INTEGER) AS reference_number
+      FROM non_regular_saving_deposits WHERE system_reference LIKE ?
+    )
+  `).get(`${prefix}%`, `${prefix}%`);
   const nextNumber = Number(row?.last_number || 0) + 1;
   if (nextNumber > 9999) {
     throw new Error('Daily bank slip reference limit exceeded.');
@@ -347,19 +425,57 @@ router.get(
   (req, res) => {
     const vouchers = db.prepare(`
       SELECT v.*,
+      'official_voucher' AS document_kind,
       COALESCE(m.member_code, CASE WHEN v.payroll_batch_id IS NOT NULL THEN 'PAYROLL' END) AS member_code,
       COALESCE(m.full_name, CASE WHEN v.payroll_batch_id IS NOT NULL THEN 'Finance / Monthly Payroll' END) AS member_name,
-      b.payroll_period,
+      b.payroll_period, b.deduction_type, b.deposit_date, b.deposit_reference,
+      submitter.full_name AS submitted_by_name,
+      reviewer.full_name AS verified_by_name,
       u.full_name AS issued_by_name, COALESCE(p.tx_date, v.issued_at) AS transaction_date
       FROM financial_vouchers v
       LEFT JOIN members m ON m.id = v.member_id
       LEFT JOIN payroll_approval_batches b ON b.id = v.payroll_batch_id
       LEFT JOIN users u ON u.id = v.issued_by
-    LEFT JOIN passbook_transactions p ON p.id = v.passbook_transaction_id
+      LEFT JOIN users submitter ON submitter.id = b.submitted_by
+      LEFT JOIN users reviewer ON reviewer.id = b.reviewed_by
+      LEFT JOIN passbook_transactions p ON p.id = v.passbook_transaction_id
       ORDER BY v.id DESC
       LIMIT 500
     `).all();
-    res.json(vouchers);
+    const payrollProofs = db.prepare(`
+      SELECT b.id AS batch_id, b.payroll_period, b.deduction_type,
+        b.member_count, b.total_amount, b.deposit_reference, b.deposit_date,
+        b.submitted_at, b.receipt_status, b.deposit_proof_type,
+        submitter.full_name AS submitted_by_name,
+        reviewer.full_name AS verified_by_name
+      FROM payroll_approval_batches b
+      LEFT JOIN users submitter ON submitter.id = b.submitted_by
+      LEFT JOIN users reviewer ON reviewer.id = b.reviewed_by
+      WHERE b.deposit_proof_type = 'system_generated'
+        AND b.receipt_status IN ('submitted_awaiting_receipt', 'reconciled_receipt_issued')
+      ORDER BY b.submitted_at DESC, b.id DESC
+      LIMIT 500
+    `).all().map((proof) => ({
+      ...proof,
+      id: `finance-proof-${proof.batch_id}`,
+      payroll_batch_id: proof.batch_id,
+      document_kind: 'finance_bank_deposit_proof',
+      voucher_no: proof.deposit_reference,
+      voucher_type: 'deposit_proof',
+      category: 'Monthly Payroll Deposit',
+      amount: proof.total_amount,
+      bank_reference: proof.deposit_reference,
+      member_name: 'Finance / Monthly Payroll',
+      issued_by_name: proof.submitted_by_name,
+      issued_at: proof.submitted_at,
+      transaction_date: proof.submitted_at,
+    }));
+    const documents = [...vouchers, ...payrollProofs].sort((left, right) => (
+      Date.parse(right.transaction_date || right.issued_at || '') -
+      Date.parse(left.transaction_date || left.issued_at || '')
+    ));
+    res.set('Cache-Control', 'no-store');
+    res.json(documents);
   }
 );
 
@@ -723,6 +839,260 @@ const getMemberPassbook = (req, res) => {
 
 router.get('/:memberId/passbook', authenticateToken, getMemberPassbook);
 passbookRouter.get('/:memberId', authenticateToken, getMemberPassbook);
+
+const nonRegularDepositSelect = `
+  SELECT deposit.*, member.full_name AS member_name, member.member_code,
+    submitter.full_name AS submitted_by_name, verifier.full_name AS finance_verified_by_name,
+    approver.full_name AS approved_by_name, voucher.voucher_no
+  FROM non_regular_saving_deposits deposit
+  JOIN members member ON member.id = deposit.member_id
+  LEFT JOIN users submitter ON submitter.id = deposit.submitted_by
+  LEFT JOIN users verifier ON verifier.id = deposit.finance_verified_by
+  LEFT JOIN users approver ON approver.id = deposit.approved_by
+  LEFT JOIN financial_vouchers voucher ON voucher.id = deposit.voucher_id
+`;
+
+router.post(
+  '/non-regular-deposits',
+  authenticateToken,
+  authorizeRoles('member', 'accountant'),
+  handleNonRegularDepositUpload,
+  async (req, res) => {
+    const amount = roundMoney(Number(req.body.deposit_amount ?? req.body.amount));
+    const effectiveDate = String(req.body.effective_deposit_date || '').trim();
+    const bankReference = String(req.body.bank_reference || '').trim();
+    const notes = String(req.body.notes || '').trim();
+    const memberId = req.user.role === 'member'
+      ? Number(db.prepare('SELECT id FROM members WHERE user_id = ?').get(req.user.id)?.id)
+      : Number(req.body.member_id);
+
+    if (req.file && !hasValidBankSlipSignature(req.file)) return res.status(400).json({ error: 'The attached file does not match its declared PDF or image format.' });
+    if (!Number.isFinite(amount) || amount < 0.01) return res.status(400).json({ error: 'Enter a deposit amount of at least 0.01.' });
+    if (!parseCalendarTimestamp(effectiveDate)) return res.status(400).json({ error: 'Enter a valid effective deposit date.' });
+    if (!bankReference || bankReference.length > 200) return res.status(400).json({ error: 'Enter a bank reference of 200 characters or fewer.' });
+    if (notes.length > 1000) return res.status(400).json({ error: 'Notes must be 1,000 characters or fewer.' });
+    if (!Number.isSafeInteger(memberId) || memberId <= 0) return res.status(400).json({ error: 'Select a valid member passbook.' });
+    if (getSetting('enable_non_regular_saving') !== 1) {
+      return res.status(400).json({ error: 'Non-Regular Saving is disabled in system settings.' });
+    }
+
+    const member = db.prepare(`
+      SELECT id, status, share_count, share_balance FROM members WHERE id = ?
+    `).get(memberId);
+    if (!member || member.status !== 'active') {
+      return res.status(400).json({ error: 'Deposits can only be submitted for active members.' });
+    }
+    if (Number(member.share_count || 0) <= 0 || Number(member.share_balance || 0) <= 0) {
+      return res.status(400).json({ error: 'Purchase at least one share before submitting a saving deposit.' });
+    }
+
+    const extensionByMime = {
+      'application/pdf': '.pdf',
+      'image/jpeg': '.jpg',
+      'image/png': '.png',
+      'image/webp': '.webp',
+    };
+    const filename = req.file ? `${randomUUID()}${extensionByMime[req.file.mimetype]}` : '';
+    const filePath = filename ? path.join(bankSlipDocumentDirectory, filename) : null;
+    let systemReference;
+    try {
+      if (req.file) {
+        await fs.mkdir(bankSlipDocumentDirectory, { recursive: true });
+        await fs.writeFile(filePath, req.file.buffer, { flag: 'wx' });
+      }
+      const depositId = db.transaction(() => {
+        systemReference = createSystemBankReference();
+        const result = db.prepare(`
+          INSERT INTO non_regular_saving_deposits (
+            member_id, amount, effective_deposit_date, bank_reference, notes,
+            attachment_filename, attachment_original_name, attachment_mime_type,
+            attachment_size, system_reference, status, submitted_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_accountant', ?)
+        `).run(
+          memberId,
+          amount,
+          effectiveDate,
+          bankReference,
+          notes || null,
+          filename,
+          req.file ? path.basename(req.file.originalname || 'bank-slip') : '',
+          req.file?.mimetype || '',
+          req.file?.size || 0,
+          systemReference,
+          req.user.id
+        );
+        logAudit(req.user.id, 'NON_REGULAR_SAVING_DEPOSIT_SUBMITTED', 'non_regular_saving_deposits', result.lastInsertRowid, `Generated Bank Slip ${systemReference} for ${amount}, member ${memberId}`);
+        return Number(result.lastInsertRowid);
+      })();
+      return res.status(201).json({
+        message: `Bank Slip ${systemReference} created and sent to Accountant for approval.`,
+        id: depositId,
+        system_reference: systemReference,
+        status: 'pending_accountant',
+      });
+    } catch (error) {
+      if (filePath) {
+        try {
+          await fs.unlink(filePath);
+        } catch (cleanupError) {
+          console.error('Unable to remove failed Non-Regular Saving attachment:', cleanupError);
+        }
+      }
+      console.error('Non-Regular Saving deposit submission failed:', error);
+      return res.status(500).json({ error: 'Unable to submit the Non-Regular Saving deposit.' });
+    }
+  }
+);
+
+router.get('/my-non-regular-deposits', authenticateToken, authorizeRoles('member'), (req, res) => {
+  const member = db.prepare('SELECT id FROM members WHERE user_id = ?').get(req.user.id);
+  if (!member) return res.status(404).json({ error: 'Member profile not found.' });
+  const deposits = db.prepare(`${nonRegularDepositSelect}
+    WHERE deposit.member_id = ?
+    ORDER BY deposit.submitted_at DESC, deposit.id DESC
+  `).all(member.id);
+  res.json(deposits);
+});
+
+router.get('/accountant/my-non-regular-deposits', authenticateToken, authorizeRoles('accountant'), (req, res) => {
+  const deposits = db.prepare(`${nonRegularDepositSelect}
+    WHERE deposit.submitted_by = ?
+    ORDER BY deposit.submitted_at DESC, deposit.id DESC
+  `).all(req.user.id);
+  res.json(deposits);
+});
+
+router.get('/accountant/non-regular-deposits', authenticateToken, authorizeRoles('accountant'), (req, res) => {
+  const deposits = db.prepare(`${nonRegularDepositSelect}
+    WHERE deposit.status IN ('pending_accountant', 'pending_finance', 'finance_verified')
+    ORDER BY deposit.submitted_at ASC, deposit.id ASC
+  `).all();
+  res.json(deposits);
+});
+
+router.get('/non-regular-deposits/:depositId/document', authenticateToken, authorizeRoles('member', 'accountant'), (req, res) => {
+  const depositId = Number(req.params.depositId);
+  const deposit = db.prepare(`
+    SELECT id, member_id, attachment_filename, attachment_original_name, attachment_mime_type
+    FROM non_regular_saving_deposits WHERE id = ?
+  `).get(depositId);
+  if (!deposit) return res.status(404).json({ error: 'Deposit attachment not found.' });
+  if (!deposit.attachment_filename) return res.status(404).json({ error: 'No attachment was uploaded for this Bank Slip.' });
+  if (req.user.role === 'member') {
+    const member = db.prepare('SELECT id FROM members WHERE user_id = ?').get(req.user.id);
+    if (Number(member?.id) !== Number(deposit.member_id)) return res.status(403).json({ error: 'You cannot view this attachment.' });
+  }
+  const filePath = path.join(bankSlipDocumentDirectory, path.basename(deposit.attachment_filename));
+  res.setHeader('Content-Type', deposit.attachment_mime_type);
+  res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(deposit.attachment_original_name)}"`);
+  res.sendFile(filePath, (error) => {
+    if (error && !res.headersSent) res.status(error.statusCode || 404).json({ error: 'Bank slip document is unavailable.' });
+  });
+});
+
+router.post('/non-regular-deposits/:depositId/return', authenticateToken, authorizeRoles('accountant'), (req, res) => {
+  const depositId = Number(req.params.depositId);
+  const reason = String(req.body.reason || '').trim();
+  if (!reason || reason.length > 1000) return res.status(400).json({ error: 'Provide a return reason of 1,000 characters or fewer.' });
+  const returned = db.transaction(() => {
+    const result = db.prepare(`
+      UPDATE non_regular_saving_deposits
+      SET status = 'returned', decision_reason = ?
+      WHERE id = ? AND status IN ('pending_accountant', 'pending_finance', 'finance_verified')
+    `).run(reason, depositId);
+    if (!result.changes) return false;
+    logAudit(req.user.id, 'NON_REGULAR_SAVING_DEPOSIT_RETURNED', 'non_regular_saving_deposits', depositId, `Returned Bank Slip: ${reason}`);
+    return true;
+  })();
+  if (!returned) return res.status(409).json({ error: 'This deposit is no longer waiting for Finance review.' });
+  res.json({ message: 'Deposit returned with the recorded reason.' });
+});
+
+router.post('/non-regular-deposits/:depositId/approve', authenticateToken, authorizeRoles('accountant'), (req, res) => {
+  const depositId = Number(req.params.depositId);
+  const approveDeposit = db.transaction(() => {
+    const deposit = db.prepare(`
+      SELECT * FROM non_regular_saving_deposits WHERE id = ?
+    `).get(depositId);
+    if (!deposit || !['pending_accountant', 'pending_finance', 'finance_verified'].includes(deposit.status)) {
+      const error = new Error('This Bank Slip is not awaiting Accountant approval.');
+      error.statusCode = 409;
+      throw error;
+    }
+    const member = db.prepare(`
+      SELECT id, full_name, member_code, non_regular_saving_balance FROM members WHERE id = ?
+    `).get(deposit.member_id);
+    if (!member) {
+      const error = new Error('Member passbook not found.');
+      error.statusCode = 404;
+      throw error;
+    }
+    const amount = roundMoney(Number(deposit.finance_verified_amount ?? deposit.amount));
+    const bankReference = deposit.finance_bank_reference || deposit.bank_reference;
+    const balanceAfter = roundMoney(Number(member.non_regular_saving_balance || 0) + amount);
+    const transactionResult = db.prepare(`
+      INSERT INTO passbook_transactions (
+        member_id, account_type, tx_type, amount, balance_after, payment_method,
+        reference_no, remarks, recorded_by, tx_date
+      ) VALUES (?, 'non_regular_saving', 'deposit', ?, ?, 'bank_transfer', ?, ?, ?, ?)
+    `).run(
+      deposit.member_id,
+      amount,
+      balanceAfter,
+      bankReference,
+      `Non-Regular Saving deposit approved; effective ${deposit.effective_deposit_date}`,
+      req.user.id,
+      deposit.effective_deposit_date
+    );
+    db.prepare(`
+      UPDATE members SET non_regular_saving_balance = ? WHERE id = ?
+    `).run(balanceAfter, deposit.member_id);
+    const ledgerResult = db.prepare(`
+      INSERT INTO financial_ledger (
+        entry_type, category, amount, description, bank_reference,
+        affects_treasury, member_id, recorded_by, entry_date
+      ) VALUES ('income', 'Non-Regular Saving Deposit', ?, ?, ?, 1, ?, ?, ?)
+    `).run(
+      amount,
+      `Non-Regular Saving deposit — ${member.full_name} (${member.member_code})`,
+      bankReference,
+      deposit.member_id,
+      req.user.id,
+      deposit.effective_deposit_date
+    );
+    const voucher = issueVoucher({
+      transactionId: Number(transactionResult.lastInsertRowid),
+      memberId: deposit.member_id,
+      accountType: 'non_regular_saving',
+      transactionType: 'deposit',
+      amount,
+      description: `Non-Regular Saving deposit — effective ${deposit.effective_deposit_date}`,
+      bankReference,
+      issuedBy: req.user.id,
+    });
+    const statusResult = db.prepare(`
+      UPDATE non_regular_saving_deposits
+      SET status = 'approved', passbook_transaction_id = ?, ledger_entry_id = ?,
+        voucher_id = ?, approved_by = ?, approved_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND status IN ('pending_accountant', 'pending_finance', 'finance_verified')
+    `).run(transactionResult.lastInsertRowid, ledgerResult.lastInsertRowid, voucher.id, req.user.id, depositId);
+    if (!statusResult.changes) {
+      const error = new Error('This deposit is no longer awaiting Accountant approval.');
+      error.statusCode = 409;
+      throw error;
+    }
+    logAudit(req.user.id, 'NON_REGULAR_SAVING_DEPOSIT_APPROVED', 'non_regular_saving_deposits', depositId, `Issued Official Receipt ${voucher.voucher_no}`);
+    return { amount, balanceAfter, voucher };
+  });
+  try {
+    const result = approveDeposit();
+    res.json({ message: `Deposit approved. Official Receipt ${result.voucher.voucher_no} issued.`, voucher: result.voucher });
+  } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
+    console.error('Non-Regular Saving deposit approval failed:', error);
+    res.status(500).json({ error: 'Unable to approve the Non-Regular Saving deposit.' });
+  }
+});
 
 router.get('/bank-slips', authenticateToken, authorizeRoles('member'), (req, res) => {
   const member = db.prepare(`
@@ -3026,6 +3396,13 @@ router.get(
         opened_by_name: period?.opened_by_name || null,
         opened_at: period?.opened_at || null,
         reason: period?.reason || null,
+        interest_start_date: period?.interest_start_date || null,
+        authorized_start_date: period?.interest_start_date || null,
+        start_date: period?.interest_start_date || null,
+        interest_end_date: period?.interest_end_date || null,
+        end_date: period?.interest_end_date || null,
+        interest_credited_date: period?.interest_credited_date || null,
+        credited_date: period?.interest_credited_date || null,
       };
     }));
   }
@@ -3039,6 +3416,21 @@ router.put(
     const target = resolveTargetPeriod(req.params.monthName, req.params.budgetYear);
     const status = req.body?.status;
     const reason = String(req.body?.reason || '').trim();
+    const interestStartDate = String(
+      req.body?.interest_start_date ||
+      req.body?.authorized_start_date ||
+      req.body?.start_date ||
+      ''
+    ).trim();
+    const interestEndDate = String(
+      req.body?.interest_end_date || req.body?.end_date || ''
+    ).trim();
+    const interestCreditedDate = String(
+      req.body?.interest_credited_date ||
+      req.body?.credited_date ||
+      req.body?.applied_date ||
+      ''
+    ).trim();
     if (!target) {
       return res.status(400).json({ error: 'A valid calendar month and budget year are required.' });
     }
@@ -3050,6 +3442,23 @@ router.put(
     }
     if (reason.length > 500) {
       return res.status(400).json({ error: 'The authorization reason must be 500 characters or fewer.' });
+    }
+    if (status === 'open') {
+      if (
+        parseCalendarTimestamp(interestStartDate) === null ||
+        parseCalendarTimestamp(interestEndDate) === null ||
+        parseCalendarTimestamp(interestCreditedDate) === null
+      ) {
+        return res.status(400).json({
+          error: 'Enter valid Start Date, End Date, and Interest Credited Date values.',
+        });
+      }
+      if (interestStartDate >= interestEndDate) {
+        return res.status(400).json({ error: 'End Date must be after Start Date.' });
+      }
+      if (interestCreditedDate < interestEndDate) {
+        return res.status(400).json({ error: 'Interest Credited Date must be on or after End Date.' });
+      }
     }
 
     const periodLabel = `${target.month_name}/${target.budget_year}`;
@@ -3076,16 +3485,42 @@ router.put(
           SET status = 'closed', closed_by = ?, closed_at = CURRENT_TIMESTAMP
           WHERE id = ? AND status = 'open'
         `).run(req.user.id, activeAuthorization.id);
-      } else if (!activeAuthorization) {
+      } else if (activeAuthorization) {
+        db.prepare(`
+          UPDATE workflow_authorizations
+          SET reason = ?, interest_start_date = ?, interest_end_date = ?,
+              interest_credited_date = ?, opened_by = ?, opened_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND status = 'open'
+        `).run(
+          reason,
+          interestStartDate,
+          interestEndDate,
+          interestCreditedDate,
+          req.user.id,
+          activeAuthorization.id
+        );
+      } else {
         db.prepare(`
           INSERT INTO workflow_authorizations (
-            purpose, period, status, opened_by, opened_at, reason
-          ) VALUES ('INTEREST', ?, 'open', ?, CURRENT_TIMESTAMP, ?)
-        `).run(periodLabel, req.user.id, reason);
+            purpose, period, status, opened_by, opened_at, reason,
+            interest_start_date, interest_end_date, interest_credited_date
+          ) VALUES ('INTEREST', ?, 'open', ?, CURRENT_TIMESTAMP, ?, ?, ?, ?)
+        `).run(
+          periodLabel,
+          req.user.id,
+          reason,
+          interestStartDate,
+          interestEndDate,
+          interestCreditedDate
+        );
       }
 
       const action = status === 'open' ? 'OPEN_INTEREST_PERIOD' : 'CLOSE_INTEREST_PERIOD';
       const authorization = getWorkflowAuthorization('INTEREST', periodLabel);
+      const authorizedStartDate = authorization?.interest_start_date || target.startDate;
+      const authorizedEndDate = authorization?.interest_end_date || target.endDate;
+      const authorizedCreditedDate =
+        authorization?.interest_credited_date || target.endDate;
       logAudit(req.user.id, action, 'workflow_authorizations', authorization?.id || null, `${action} ${periodLabel}${reason ? `: ${reason}` : ''}`);
       db.exec('COMMIT');
       return res.json({
@@ -3094,6 +3529,13 @@ router.put(
           ...authorization,
           purpose: 'INTEREST',
           period: periodLabel,
+          interest_start_date: authorizedStartDate,
+          authorized_start_date: authorizedStartDate,
+          start_date: authorizedStartDate,
+          interest_end_date: authorizedEndDate,
+          end_date: authorizedEndDate,
+          interest_credited_date: authorizedCreditedDate,
+          credited_date: authorizedCreditedDate,
           month_name: target.month_name,
           budget_year: target.budget_year,
           status,
@@ -3192,23 +3634,41 @@ router.put(
 );
 
 router.get('/role-authorizations', authenticateToken, authorizeRoles('chairperson'), (req, res) => {
-  const rows = db.prepare(`
-    SELECT authorization.*, opener.full_name AS opened_by_name,
-      closer.full_name AS closed_by_name
-    FROM role_authorizations authorization
-    LEFT JOIN users opener ON opener.id = authorization.opened_by
-    LEFT JOIN users closer ON closer.id = authorization.closed_by
-    ORDER BY authorization.opened_at DESC, authorization.id DESC
-  `).all();
-  res.set('Cache-Control', 'no-store');
-  return res.json(rows);
+  try {
+    const rows = db.prepare(`
+      SELECT authorization.*, opener.full_name AS opened_by_name,
+        closer.full_name AS closed_by_name
+      FROM role_authorizations authorization
+      LEFT JOIN users opener ON opener.id = authorization.opened_by
+      LEFT JOIN users closer ON closer.id = authorization.closed_by
+      ORDER BY authorization.opened_at DESC, authorization.id DESC
+    `).all();
+    res.set('Cache-Control', 'no-store');
+    return res.json(rows.map((row) => ({
+      ...row,
+      start_date: row.start_date ?? null,
+      end_date: row.end_date ?? null,
+      credited_date: row.credited_date ?? null,
+      reason: row.reason ?? '',
+      status: row.status || 'open',
+    })));
+  } catch (error) {
+    console.error('[GET /api/savings/role-authorizations] Database query failed:', error);
+    return res.status(500).json({ error: 'Could not load role authorizations.' });
+  }
 });
 
-router.put('/role-authorizations', authenticateToken, authorizeRoles('chairperson'), (req, res) => {
-  const role = String(req.body?.role || '').trim().toLowerCase();
-  const monthName = String(req.body?.month_name || '').trim();
-  const budgetYear = Number(req.body?.budget_year);
-  const reason = String(req.body?.reason || '').trim();
+const openRoleAuthorization = (req, res) => {
+  const role = typeof req.body?.role === 'string' ? req.body.role.trim().toLowerCase() : '';
+  const monthName = typeof req.body?.month_name === 'string' ? req.body.month_name.trim() : '';
+  const rawBudgetYear = req.body?.budget_year;
+  const budgetYear = rawBudgetYear === null || rawBudgetYear === undefined || rawBudgetYear === ''
+    ? NaN
+    : Number(rawBudgetYear);
+  if (req.body?.reason != null && typeof req.body.reason !== 'string') {
+    return res.status(400).json({ error: 'Reason must be text.' });
+  }
+  const reason = req.body?.reason?.trim() || 'Authorization opened by Chairperson.';
   const allowedRoles = ['accountant', 'finance', 'member', 'loan_committee', 'auditor', 'chairperson'];
   const targetPeriod = resolveTargetPeriod(monthName, budgetYear);
 
@@ -3232,8 +3692,10 @@ router.put('/role-authorizations', authenticateToken, authorizeRoles('chairperso
     chairperson: 'dashboard',
   };
 
-  db.exec('BEGIN IMMEDIATE');
+  let transactionStarted = false;
   try {
+    db.exec('BEGIN IMMEDIATE');
+    transactionStarted = true;
     const existing = db.prepare(`
       SELECT * FROM role_authorizations
       WHERE lower(trim(role)) = lower(?) AND period = ?
@@ -3245,22 +3707,53 @@ router.put('/role-authorizations', authenticateToken, authorizeRoles('chairperso
         error: `A ${role} authorization already exists for ${period}${existing.status === 'processed' ? ' and this month/role has already been processed.' : '.'}`,
       });
     }
+    const isReopening = Boolean(existing);
 
-    const insert = db.prepare(`
-      INSERT INTO role_authorizations (
-        role, month_name, budget_year, period, reason, status,
-        opened_by, opened_at
-      ) VALUES (?, ?, ?, ?, ?, 'open', ?, CURRENT_TIMESTAMP)
-    `);
-    const result = insert.run(
-      role,
-      targetPeriod.month_name,
-      targetPeriod.budget_year,
-      period,
-      reason,
-      req.user.id
-    );
-    const authorizationId = Number(result.lastInsertRowid);
+    let authorizationId;
+    if (existing) {
+      authorizationId = existing.id;
+      db.prepare(`
+        UPDATE role_authorizations
+        SET month_name = ?, budget_year = ?, reason = ?, status = 'open',
+          opened_by = ?, opened_at = CURRENT_TIMESTAMP,
+          closed_by = NULL, closed_at = NULL, processed_at = NULL
+        WHERE id = ?
+      `).run(
+        targetPeriod.month_name,
+        targetPeriod.budget_year,
+        reason,
+        req.user.id,
+        authorizationId
+      );
+    } else {
+      const result = db.prepare(`
+        INSERT INTO role_authorizations (
+          role, month_name, budget_year, period, reason, status,
+          opened_by, opened_at
+        ) VALUES (?, ?, ?, ?, ?, 'open', ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(role, period) DO NOTHING
+      `).run(
+        role,
+        targetPeriod.month_name,
+        targetPeriod.budget_year,
+        period,
+        reason,
+        req.user.id
+      );
+      if (Number(result.changes) === 0) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({
+          error: `A ${role} authorization already exists for ${period}.`,
+        });
+      }
+      const savedAuthorization = db.prepare(`
+        SELECT id FROM role_authorizations WHERE role = ? AND period = ?
+      `).get(role, period);
+      authorizationId = savedAuthorization?.id;
+      if (!authorizationId) {
+        throw new Error(`Could not find the saved ${role} authorization for ${period}.`);
+      }
+    }
     const title = `${role.replace(/_/g, ' ')} authorization · ${period}`;
     const detail = `Month: ${period}. Opened by Chairperson. Reason: ${reason}`;
     db.prepare(`
@@ -3283,28 +3776,55 @@ router.put('/role-authorizations', authenticateToken, authorizeRoles('chairperso
 
     logAudit(
       req.user.id,
-      'OPEN_ROLE_MONTH_AUTHORIZATION',
+      isReopening ? 'REOPEN_ROLE_MONTH_AUTHORIZATION' : 'OPEN_ROLE_MONTH_AUTHORIZATION',
       'role_authorizations',
       authorizationId,
-      `Opened ${role} authorization for ${period}: ${reason}`
+      `${isReopening ? 'Reopened' : 'Opened'} ${role} authorization for ${period}: ${reason}`
     );
-    db.exec('COMMIT');
-
     const authorization = db.prepare(`
       SELECT authorization.*, opener.full_name AS opened_by_name
       FROM role_authorizations authorization
       LEFT JOIN users opener ON opener.id = authorization.opened_by
       WHERE authorization.id = ?
     `).get(authorizationId);
-    return res.status(201).json({
-      message: `${role.replace(/_/g, ' ')} authorization opened for ${period}. Notification sent.`,
-      authorization,
+    const responseAuthorization = {
+      ...authorization,
+      start_date: authorization.start_date ?? null,
+      end_date: authorization.end_date ?? null,
+      credited_date: authorization.credited_date ?? null,
+      reason: authorization.reason ?? '',
+      status: authorization.status || 'open',
+    };
+    db.exec('COMMIT');
+    transactionStarted = false;
+    return res.status(isReopening ? 200 : 201).json({
+      message: `${role.replace(/_/g, ' ')} authorization ${isReopening ? 'reopened' : 'opened'} for ${period}. Notification sent.`,
+      authorization: responseAuthorization,
     });
   } catch (error) {
-    db.exec('ROLLBACK');
-    return res.status(500).json({ error: error.message });
+    if (transactionStarted) {
+      try {
+        db.exec('ROLLBACK');
+      } catch (rollbackError) {
+        console.error(`[${req.method} /api/savings/role-authorizations] Rollback failed:`, rollbackError);
+      }
+    }
+    console.error(`[${req.method} /api/savings/role-authorizations] Database operation failed:`, error);
+    if (
+      String(error.message || '').includes(
+        'UNIQUE constraint failed: role_authorizations.role, role_authorizations.period'
+      )
+    ) {
+      return res.status(409).json({
+        error: `A ${role} authorization already exists for ${period}.`,
+      });
+    }
+    return res.status(500).json({ error: 'Could not open role authorization.' });
   }
-});
+};
+
+router.put('/role-authorizations', authenticateToken, authorizeRoles('chairperson'), openRoleAuthorization);
+router.post('/role-authorizations', authenticateToken, authorizeRoles('chairperson'), openRoleAuthorization);
 
 router.patch('/role-authorizations/:authorizationId/close', authenticateToken, authorizeRoles('chairperson'), (req, res) => {
   const authorizationId = Number(req.params.authorizationId);
@@ -3322,6 +3842,10 @@ router.patch('/role-authorizations/:authorizationId/close', authenticateToken, a
     if (authorization.status === 'closed') {
       db.exec('ROLLBACK');
       return res.status(409).json({ error: 'This authorization is already closed.' });
+    }
+    if (authorization.status === 'processed') {
+      db.exec('ROLLBACK');
+      return res.status(409).json({ error: 'A processed authorization cannot be closed or reopened.' });
     }
     db.prepare(`
       UPDATE role_authorizations
@@ -3395,12 +3919,21 @@ router.get('/monthly-interest-preview', authenticateToken, authorizeRoles('accou
     return res.status(409).json({ error: 'No active INTEREST period opened by Chairperson', ...periodQueue });
   }
   const period = parseSavingInterestPeriod(periodQueue.active_period);
-  const endDate = String(req.query.end_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
-    return res.status(400).json({ error: 'end_date must be a valid YYYY-MM-DD date.' });
+  const interestStartDate = periodQueue.active_period_details.interest_start_date;
+  const interestEndDate = periodQueue.active_period_details.interest_end_date;
+  const interestCreditedDate = periodQueue.active_period_details.interest_credited_date;
+  const authorizedPeriodDays = elapsedCalendarDaysBetween(interestStartDate, interestEndDate);
+  if (
+    authorizedPeriodDays === null ||
+    authorizedPeriodDays <= 0 ||
+    parseCalendarTimestamp(interestCreditedDate) === null ||
+    interestCreditedDate < interestEndDate
+  ) {
+    return res.status(409).json({
+      error: 'The active INTEREST authorization has invalid dates. Ask the Chairperson to configure it again.',
+      ...periodQueue,
+    });
   }
-  const endTimestamp = parseCalendarTimestamp(endDate);
-  if (endTimestamp === null) return res.status(400).json({ error: 'end_date must be a valid calendar date.' });
 
   const annualRate = getSetting('saving_interest_rate', { useDefault: true });
   const activeMembers = db.prepare("SELECT * FROM members WHERE status = 'active'").all();
@@ -3417,49 +3950,70 @@ router.get('/monthly-interest-preview', authenticateToken, authorizeRoles('accou
   const members = [];
   const skipped = [];
   for (const member of activeMembers) {
-    const balance = roundMoney(member.regular_saving_balance ?? 0);
-    const startDate = String(member.joined_at || '').slice(0, 10);
+    const savingAmount = roundMoney(member.regular_saving_balance ?? 0);
     if (member.interest_preference !== 'conventional') {
       skipped.push({ member_code: member.member_code, full_name: member.full_name, reason: 'not_conventional' });
       continue;
     }
-    if (!Number.isFinite(balance) || balance <= 0) {
+    if (!Number.isFinite(savingAmount) || savingAmount <= 0) {
       skipped.push({ member_code: member.member_code, full_name: member.full_name, reason: 'zero_balance' });
       continue;
     }
-    const firstSaving = firstSavingForMember.get(member.id);
-    const lastInterest = lastInterestForMember.get(member.id);
-    const anchorDate = String(lastInterest?.tx_date || firstSaving?.tx_date || member.joined_at || '').slice(0, 10);
-    const anchorTimestamp = parseCalendarTimestamp(anchorDate);
-    if (!startDate || parseCalendarTimestamp(startDate) === null || anchorTimestamp === null) {
-      skipped.push({ member_code: member.member_code, full_name: member.full_name, reason: 'invalid_start_date' });
+    const accrualWindow = getMemberInterestAccrualWindow({
+      member,
+      periodStartDate: interestStartDate,
+      targetPeriod: period,
+      effectiveDate: interestEndDate,
+      firstSavingForMember,
+      lastInterestForMember,
+    });
+    if (!accrualWindow.accrualStartDate) {
+      skipped.push({
+        member_code: member.member_code,
+        full_name: member.full_name,
+        reason: accrualWindow.reason,
+      });
       continue;
     }
-    const days = Math.floor((endTimestamp - anchorTimestamp) / 86400000);
-    if (days <= 0) {
-      skipped.push({ member_code: member.member_code, full_name: member.full_name, reason: 'days_not_elapsed', start_date: startDate, anchor_date: anchorDate, end_date: endDate, days });
+    const days = accrualWindow.eligibleDays;
+    if (!hasCompletedInterestMonth(days)) {
+      skipped.push({
+        member_code: member.member_code,
+        full_name: member.full_name,
+        reason: 'minimum_month_not_completed',
+        start_date: accrualWindow.accrualStartDate,
+        end_date: interestEndDate,
+        days,
+      });
       continue;
     }
-    const interest = calculateSavingInterest(balance, annualRate, days);
-    if (interest <= 0) {
-      skipped.push({ member_code: member.member_code, full_name: member.full_name, reason: 'rounded_to_zero', start_date: startDate, anchor_date: anchorDate, end_date: endDate, days });
-      continue;
-    }
+    const interest = calculateSavingInterest(savingAmount, annualRate, days);
     members.push({
       member_code: member.member_code,
       full_name: member.full_name,
-      start_date: startDate,
-      anchor_date: anchorDate,
-      end_date: endDate,
+      start_date: accrualWindow.accrualStartDate,
+      authorized_start_date: interestStartDate,
+      anchor_date: accrualWindow.accrualStartDate,
+      end_date: interestEndDate,
       eligible_days: days,
-      balance_before_etb: balance,
+      saving_amount_etb: savingAmount,
+      balance_before_etb: savingAmount,
       interest_etb: interest,
-      balance_after_etb: roundMoney(balance + interest),
+      balance_after_etb: roundMoney(savingAmount + interest),
     });
   }
   return res.json({
     period: period.label,
-    end_date: endDate,
+    interest_start_date: interestStartDate,
+    authorized_start_date: interestStartDate,
+    start_date: interestStartDate,
+    interest_end_date: interestEndDate,
+    end_date: interestEndDate,
+    interest_credited_date: interestCreditedDate,
+    credited_date: interestCreditedDate,
+    end_date: interestEndDate,
+    authorized_period_days: authorizedPeriodDays,
+    eligible_member_count: members.length,
     annual_rate_percent: annualRate,
     members,
     skipped,
@@ -3481,11 +4035,6 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
   const annualRate = getSetting('saving_interest_rate', { useDefault: true });
   const runAt = new Date();
   const runAtIso = runAt.toISOString();
-  const requestedEndDate = String(req.body?.end_date || runAtIso.slice(0, 10)).slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(requestedEndDate) || parseCalendarTimestamp(requestedEndDate) === null) {
-    return res.status(400).json({ error: 'end_date must be a valid YYYY-MM-DD date.' });
-  }
-  const creditDate = requestedEndDate;
 
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -3512,39 +4061,50 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
         ...periodQueue,
       });
     }
-    const roleAuthorization = db.prepare(`
-      SELECT id, reason, opened_at
-      FROM role_authorizations
-      WHERE role = 'accountant' AND period = ? AND status = 'open'
-      ORDER BY id DESC LIMIT 1
-    `).get(period.label);
-    if (!roleAuthorization) {
+    // The active INTEREST authorization is the Chairperson's approval for this Accountant batch.
+    const activeAuthorization = periodQueue.active_period_details;
+    const interestStartDate = activeAuthorization.interest_start_date;
+    const interestEndDate = activeAuthorization.interest_end_date;
+    const interestCreditedDate = activeAuthorization.interest_credited_date;
+    const interestDays = elapsedCalendarDaysBetween(interestStartDate, interestEndDate);
+    if (
+      interestDays === null ||
+      interestDays <= 0 ||
+      parseCalendarTimestamp(interestCreditedDate) === null ||
+      interestCreditedDate < interestEndDate
+    ) {
       db.exec('ROLLBACK');
       return res.status(409).json({
-        error: `No open Accountant role authorization exists for ${period.label}. Open access from the Chairperson Role & Month Authorization page.`,
+        error: 'The active INTEREST authorization has invalid dates. Ask the Chairperson to configure it again.',
         ...periodQueue,
       });
     }
     const payrollPeriod = period.label;
-    const accrualEndDate = requestedEndDate;
+    const accrualEndDate = interestEndDate;
+    const creditDate = interestCreditedDate;
+    const creditedAt = `${interestCreditedDate}T00:00:00.000Z`;
 
     const existingRun = db.prepare(`
       SELECT payroll_period, credited_at FROM saving_interest_runs
       WHERE lower(trim(payroll_period)) = lower(?)
+        OR substr(COALESCE(NULLIF(interest_credited_date, ''), credited_at, ''), 1, 10) = ?
     `)
-      .get(payrollPeriod);
+      .get(payrollPeriod, creditDate);
     const existingInterestTransaction = db.prepare(`
       SELECT id
       FROM passbook_transactions
       WHERE account_type = 'regular_saving'
         AND tx_type = 'interest'
-        AND lower(trim(payroll_period)) = lower(?)
+        AND (
+          lower(trim(payroll_period)) = lower(?)
+          OR substr(COALESCE(tx_date, ''), 1, 10) = ?
+        )
       LIMIT 1
-    `).get(payrollPeriod);
+    `).get(payrollPeriod, creditDate);
     if (existingRun || existingInterestTransaction) {
       db.exec('ROLLBACK');
       return res.status(409).json({
-        error: `Interest for ${payrollPeriod} has already been processed. It cannot be run again, even if an INTEREST authorization is reopened.`,
+        error: `Interest for ${payrollPeriod} or credited date ${creditDate} has already been processed. It cannot be run again, even if an INTEREST authorization is reopened.`,
         ...periodQueue,
       });
     }
@@ -3569,6 +4129,7 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
       LIMIT 1
     `);
     let totalInterestPaid = 0;
+    let membersEligible = 0;
     let membersCredited = 0;
     let membersSkipped = 0;
     const skippedReasons = {
@@ -3577,13 +4138,14 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
       already_credited: 0,
       out_of_order_period: 0,
       saving_period_not_started: 0,
-      missing_saving_start_date: 0,
       invalid_saving_start_date: 0,
-      days_not_elapsed: 0,
       invalid_last_credit_date: 0,
       invalid_saving_period: 0,
+      days_not_elapsed: 0,
+      minimum_month_not_completed: 0,
       rounded_to_zero: 0,
     };
+    const eligibleMemberDetails = [];
     const creditedMemberDetails = [];
     const skipMember = (reason) => {
       membersSkipped += 1;
@@ -3601,43 +4163,49 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
         continue;
       }
 
-      const firstSaving = firstSavingForMember.get(m.id);
-      const savingStartDate = String(firstSaving?.tx_date || m.joined_at || '').slice(0, 10);
-      const lastInterest = lastInterestForMember.get(m.id);
-      const anchorDate = String(lastInterest?.tx_date || firstSaving?.tx_date || m.joined_at || '').slice(0, 10);
-      const anchorTimestamp = parseCalendarTimestamp(anchorDate);
-      const endTimestamp = parseCalendarTimestamp(accrualEndDate);
-      if (anchorTimestamp === null || endTimestamp === null) {
-        skipMember('invalid_start_date');
+      const accrualWindow = getMemberInterestAccrualWindow({
+        member: m,
+        periodStartDate: interestStartDate,
+        targetPeriod: period,
+        effectiveDate: interestEndDate,
+        firstSavingForMember,
+        lastInterestForMember,
+      });
+      if (!accrualWindow.accrualStartDate) {
+        skipMember(accrualWindow.reason);
         continue;
       }
-      const eligibleDays = Math.floor((endTimestamp - anchorTimestamp) / 86400000);
-      if (eligibleDays <= 0) {
-        skipMember('days_not_elapsed');
+      const memberDays = accrualWindow.eligibleDays;
+      const memberStartDate = accrualWindow.accrualStartDate;
+      if (!hasCompletedInterestMonth(memberDays)) {
+        skipMember('minimum_month_not_completed');
         continue;
       }
-      const accrualStartDate = anchorDate;
-
-      const interest = calculateSavingInterest(regularSavingBalance, annualRate, eligibleDays);
+      membersEligible += 1;
+      const interest = calculateSavingInterest(regularSavingBalance, annualRate, memberDays);
+      const eligibleMember = {
+        full_name: m.full_name,
+        member_code: m.member_code,
+        start_date: memberStartDate,
+        authorized_start_date: interestStartDate,
+        anchor_date: memberStartDate,
+        end_date: accrualEndDate,
+        accrual_start_date: memberStartDate,
+        eligible_days: memberDays,
+        saving_amount_etb: regularSavingBalance,
+        balance_before_etb: regularSavingBalance,
+        interest_etb: interest,
+        balance_after_etb: roundMoney(regularSavingBalance + interest),
+        credited: interest > 0,
+      };
+      eligibleMemberDetails.push(eligibleMember);
       if (interest <= 0) {
         skipMember('rounded_to_zero');
         continue;
       }
       const newBal = roundMoney(regularSavingBalance + interest);
       membersCredited += 1;
-      creditedMemberDetails.push({
-        full_name: m.full_name,
-        member_code: m.member_code,
-        start_date: String(m.joined_at || '').slice(0, 10),
-        saving_start_date: savingStartDate,
-        anchor_date: accrualStartDate,
-        end_date: accrualEndDate,
-        accrual_start_date: accrualStartDate,
-        eligible_days: eligibleDays,
-        balance_before_etb: regularSavingBalance,
-        interest_etb: interest,
-        balance_after_etb: newBal,
-      });
+      creditedMemberDetails.push(eligibleMember);
 
       db.prepare('UPDATE members SET regular_saving_balance = ? WHERE id = ?').run(newBal, m.id);
       db.prepare(`
@@ -3651,9 +4219,9 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
         newBal,
         payrollPeriod,
         `INT-${period.label.replace('/', '-')}-${m.member_code}`,
-        `Interest for ${eligibleDays} days (${accrualStartDate} to ${accrualEndDate}) at ${annualRate}% p.a.`,
+        `Interest for ${memberDays} days (${memberStartDate} to ${accrualEndDate}) at ${annualRate}% p.a.`,
         req.user.id,
-        `${accrualEndDate}T00:00:00.000Z`
+        `${creditDate}T00:00:00.000Z`
       );
       totalInterestPaid = roundMoney(totalInterestPaid + interest);
     }
@@ -3669,15 +4237,19 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
     const recordedTotalInterest = roundMoney(periodTotals.total_interest);
     db.prepare(`
       INSERT INTO saving_interest_runs (
-        payroll_period, members_credited, total_interest, recorded_by, last_run_at, credited_at
-      ) VALUES (?, ?, ?, ?, ?, ?)
+        payroll_period, members_credited, total_interest, recorded_by, last_run_at, credited_at,
+        interest_start_date, interest_end_date, interest_credited_date
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       payrollPeriod,
       periodTotals.members_credited,
       recordedTotalInterest,
       req.user.id,
       runAtIso,
-      membersCredited > 0 ? runAtIso : null
+      membersCredited > 0 ? creditedAt : null,
+      interestStartDate,
+      interestEndDate,
+      interestCreditedDate
     );
     db.prepare(`
       UPDATE role_authorizations
@@ -3697,7 +4269,7 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
       'MONTHLY_INTEREST_RUN',
       'passbook_transactions',
       null,
-      `Credited ${membersCredited} and skipped ${membersSkipped} active members at ${annualRate}% for ${payrollPeriod}; end date ${accrualEndDate}; each member used exact anchor-to-end elapsed days on a 360-day year`
+      `Eligible ${membersEligible}, credited ${membersCredited}, and skipped ${membersSkipped} active members at ${annualRate}% for ${payrollPeriod}; members needed at least 30 elapsed days through ${interestEndDate}; credited ${interestCreditedDate} using a 360-day year`
     );
     const updatedPeriodQueue = getMonthlyInterestPeriodQueue(runAt);
     db.exec('COMMIT');
@@ -3708,16 +4280,26 @@ router.post('/run-monthly-interest', authenticateToken, authorizeRoles('accounta
       active_period: updatedPeriodQueue.active_period,
       run_at: runAtIso,
       effective_date: creditDate,
+      interest_start_date: interestStartDate,
+      authorized_start_date: interestStartDate,
+      start_date: interestStartDate,
+      interest_end_date: interestEndDate,
+      end_date: interestEndDate,
+      interest_credited_date: interestCreditedDate,
+      credited_date: interestCreditedDate,
       accrual_end_date: accrualEndDate,
       annual_rate_percent: annualRate,
-      credited_at: membersCredited > 0 ? runAtIso : null,
-      period_days: period.days,
+      credited_at: membersCredited > 0 ? creditedAt : null,
+      period_days: interestDays,
+      authorized_period_days: interestDays,
+      members_eligible: membersEligible,
       members_credited: membersCredited,
       members_skipped: membersSkipped,
       skipped_reasons: skippedReasons,
       total_interest_etb: roundedTotalInterest,
       treasury_expense_etb: roundedTotalInterest,
       treasury_expense_recorded: roundedTotalInterest > 0,
+      eligible_member_details: eligibleMemberDetails,
       credited_member_details: creditedMemberDetails,
       unpaid_periods: updatedPeriodQueue.unpaid_periods,
       period_queue: updatedPeriodQueue,

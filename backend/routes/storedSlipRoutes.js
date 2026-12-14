@@ -78,8 +78,15 @@ router.get(
     const scope = getArchiveScope(req);
     if (!scope) return res.status(404).json({ error: 'Member account not found.' });
     const slips = db.prepare(`
-      SELECT s.*
+      SELECT s.*,
+        batch.deduction_type AS payroll_deduction_type,
+        batch.deposit_date AS payroll_deposit_date,
+        submitter.full_name AS payroll_submitted_by_name,
+        reviewer.full_name AS payroll_verified_by_name
       FROM stored_slips s
+      LEFT JOIN payroll_approval_batches batch ON batch.id = s.payroll_batch_id
+      LEFT JOIN users submitter ON submitter.id = batch.submitted_by
+      LEFT JOIN users reviewer ON reviewer.id = batch.reviewed_by
       WHERE ${scope.sql}
         AND s.archive_year = ? AND s.archive_month = ?
         AND NOT EXISTS (

@@ -2,6 +2,7 @@ import { Printer } from 'lucide-react';
 import { useLanguage } from '../i18n/useLanguage';
 import OfficialBankAccount from './OfficialBankAccount';
 import { amountInWords } from '../utils/amountInWords';
+import { formatPayrollDeductionType } from '../utils/payrollLabels';
 
 function formatDate(value) {
   if (!value) return '—';
@@ -35,10 +36,14 @@ export default function StoredSlipDocument({ slip, settings = [] }) {
     : settings;
   const isReceipt = slip.source_type === 'official_receipt';
   const isPayrollProof = slip.source_type === 'payroll_deposit_proof';
-  const title = isReceipt
-    ? 'Official MAU SACCO Income Receipt'
+  const isPayrollReceipt = isReceipt && Boolean(slip.payroll_batch_id);
+  const isPayrollDepositReceipt = isPayrollReceipt && slip.member_id == null;
+  const title = isPayrollDepositReceipt
+    ? 'ACCOUNTANT OFFICIAL RECEIPT (Verified & Issued by Accountant)'
     : isPayrollProof
-      ? 'Monthly Payroll Bank Deposit Proof'
+      ? 'FINANCE BANK DEPOSIT PROOF (Submitted by Finance)'
+      : isReceipt
+        ? 'Official MAU SACCO Income Receipt'
       : 'Verified Bank Deposit Slip';
   const issuedDate = slip.issued_at || slip.verified_at || slip.created_at;
   const period = slip.payroll_period ||
@@ -62,25 +67,60 @@ export default function StoredSlipDocument({ slip, settings = [] }) {
     }
   };
 
-  const details = [
-    [isReceipt ? 'Receipt Number' : 'Reference Number', slip.document_number || slip.bank_reference || '—'],
-    ['Date', formatDate(issuedDate)],
-    [isPayrollProof ? 'Payroll period' : 'Member Name', isPayrollProof ? (period || '—') : (slip.member_name || '—')],
-    [isPayrollProof ? 'Members' : 'Member ID', isPayrollProof ? (slip.member_count ?? '—') : (slip.member_code || '—')],
-    ['Category', slip.category || '—'],
-    ['CBE / Bank Reference', slip.bank_reference || '—'],
-    ['Status', slip.status || '—'],
-  ];
-  if (slip.deposit_date) details.push(['Deposit Date', slip.deposit_date]);
-  if (slip.issued_by_name) details.push(['Issued / Verified By', slip.issued_by_name]);
+  const details = isPayrollProof
+    ? [
+      ['Reference Number', slip.document_number || slip.bank_reference || '—'],
+      ['Date', formatDate(issuedDate)],
+      ['Period', period || '—'],
+      ['Deduction Type', formatPayrollDeductionType(slip.payroll_deduction_type)],
+      ['Bank Reference', slip.bank_reference || '—'],
+      ['Submitted By', `Finance — ${slip.issued_by_name || '—'}`],
+      ['Deposit Date', slip.deposit_date || '—'],
+      ['Status', slip.status || '—'],
+    ]
+    : isPayrollReceipt
+      ? [
+        ['Receipt No.', slip.document_number || '—'],
+        ['Date', formatDate(issuedDate)],
+        ['Period', period || '—'],
+        ['Deduction Type', formatPayrollDeductionType(slip.payroll_deduction_type)],
+        ['Bank Reference', slip.bank_reference || '—'],
+        ['Deposit Date', slip.payroll_deposit_date || '—'],
+        ['Submitted By', `Finance — ${slip.payroll_submitted_by_name || '—'}`],
+        ['Verified & Issued By', `Accountant — ${slip.payroll_verified_by_name || slip.issued_by_name || '—'}`],
+        ['Status', slip.status || '—'],
+      ]
+      : [
+        [isReceipt ? 'Receipt Number' : 'Reference Number', slip.document_number || slip.bank_reference || '—'],
+        ['Date', formatDate(issuedDate)],
+        [isPayrollProof ? 'Payroll period' : 'Member Name', isPayrollProof ? (period || '—') : (slip.member_name || '—')],
+        [isPayrollProof ? 'Members' : 'Member ID', isPayrollProof ? (slip.member_count ?? '—') : (slip.member_code || '—')],
+        ['Category', slip.category || '—'],
+        ['CBE / Bank Reference', slip.bank_reference || '—'],
+        ['Status', slip.status || '—'],
+      ];
+  if (!isPayrollProof && !isPayrollReceipt && slip.deposit_date) details.push(['Deposit Date', slip.deposit_date]);
+  if (!isPayrollProof && !isPayrollReceipt && slip.issued_by_name) details.push(['Issued / Verified By', slip.issued_by_name]);
   if (slip.bank_name) details.push(['Bank', slip.bank_name]);
 
   return (
     <section
-      className="receipt-print-root mx-auto w-full max-w-3xl rounded-xl border-2 border-slate-800 bg-white p-5 text-slate-900 shadow-sm sm:p-8"
+      className={`receipt-print-root mx-auto w-full max-w-3xl rounded-xl border-2 bg-white p-5 text-slate-900 shadow-sm sm:p-8 ${
+        isPayrollDepositReceipt
+          ? 'border-emerald-800'
+          : isPayrollProof
+            ? 'border-blue-900'
+            : 'border-slate-800'
+      }`}
       aria-label={t(title)}
     >
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-slate-800 pb-5">
+      <header className={`flex flex-wrap items-start justify-between gap-4 border-b-2 pb-5 ${
+        isPayrollDepositReceipt
+          ? 'border-emerald-800'
+          : isPayrollProof
+            ? 'border-blue-900'
+            : 'border-slate-800'
+      }`}>
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.12em] text-sky-800">Mekdela Amba University</p>
           <h2 className="mt-1 text-xl font-extrabold tracking-wide">MAU SACCO</h2>
@@ -88,6 +128,15 @@ export default function StoredSlipDocument({ slip, settings = [] }) {
         </div>
         <div className="text-right">
           <h3 className="text-lg font-bold">{t(title)}</h3>
+          {(isPayrollReceipt || isPayrollProof) && (
+            <span className={`mt-2 inline-flex rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide ${
+              isPayrollProof
+                ? 'bg-blue-100 text-blue-900 ring-1 ring-inset ring-blue-300'
+                : 'bg-emerald-100 text-emerald-900 ring-1 ring-inset ring-emerald-300'
+            }`}>
+              {t(isPayrollProof ? 'Bank Deposit Proof (Finance)' : 'Official Receipt (Accountant)')}
+            </span>
+          )}
           <button
             type="button"
             onClick={printDocument}

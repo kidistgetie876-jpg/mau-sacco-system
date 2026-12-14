@@ -4,12 +4,13 @@ import api from '../../api/client';
 import OfficialBankAccount from '../../components/OfficialBankAccount';
 import OfficialReceipt from '../../components/OfficialReceipt';
 import SystemBankSlipReceipt from '../../components/SystemBankSlipReceipt';
+import NonRegularSavingDepositForm from '../../components/NonRegularSavingDepositForm';
+import NonRegularSavingDepositSlips from '../../components/NonRegularSavingDepositSlips';
 import { CALENDAR_MONTHS, getCurrentCalendarPeriod } from '../../utils/calendar';
 import { useLanguage } from '../../i18n/useLanguage';
 
 const ACCOUNT_TYPES = [
   { value: 'regular_saving', label: 'Regular Saving' },
-  { value: 'non_regular_saving', label: 'Non-Regular Saving' },
   { value: 'share', label: 'Share Capital' },
 ];
 
@@ -32,14 +33,14 @@ function formatSlipDate(value) {
     : new Intl.DateTimeFormat('en-ET', { dateStyle: 'long', timeStyle: 'short' }).format(date);
 }
 
-export default function BankSlipsPage({ memberProfile, settings = [], onNotify }) {
+export default function BankSlipsPage({ user, memberProfile, settings = [], onNotify }) {
   const { t } = useLanguage();
   const [slips, setSlips] = useState([]);
   const [vouchers, setVouchers] = useState([]);
   const [accountType, setAccountType] = useState(() => (
     ACCOUNT_TYPES.some((type) => type.value === memberProfile?.monthly_saving_type)
       ? memberProfile.monthly_saving_type
-      : 'non_regular_saving'
+      : 'share'
   ));
   const [shareQty, setShareQty] = useState('1');
   const [targetPeriod, setTargetPeriod] = useState(() => getCurrentCalendarPeriod());
@@ -53,6 +54,7 @@ export default function BankSlipsPage({ memberProfile, settings = [], onNotify }
   const [deletingSlipId, setDeletingSlipId] = useState(null);
   const [bankDocumentPreview, setBankDocumentPreview] = useState(null);
   const [pageError, setPageError] = useState('');
+  const [depositHistoryVersion, setDepositHistoryVersion] = useState(0);
   const sharePrice = Number(settings.find((setting) => setting.setting_key === 'share_unit_price')?.setting_value);
   const regularSavingEnabled =
     Number(settings.find((setting) => setting.setting_key === 'enable_regular_saving')?.setting_value ?? 1) === 1;
@@ -245,11 +247,28 @@ export default function BankSlipsPage({ memberProfile, settings = [], onNotify }
       <header className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <h1 className="text-2xl font-bold text-slate-900">{t('Bank Slips / My Receipts')}</h1>
         <p className="mt-2 max-w-3xl text-sm text-slate-600">
-          {t('Create a system reference before making a deposit, then submit it for Accountant reconciliation against the official CBE statement. Only the reconciled bank-statement amount can be posted and receipted.')}
+          {t('Create Non-Regular Saving Bank Slips here, track other bank slips, and view Official Receipts after Accountant approval.')}
         </p>
       </header>
 
       <OfficialBankAccount settings={settings} />
+      {nonRegularSavingEnabled ? (
+        <NonRegularSavingDepositForm
+          user={user}
+          memberProfile={memberProfile}
+          onNotify={onNotify}
+          onSubmitted={() => setDepositHistoryVersion((version) => version + 1)}
+        />
+      ) : (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          Non-Regular Saving deposits are currently disabled.
+        </p>
+      )}
+      <NonRegularSavingDepositSlips
+        user={user}
+        onNotify={onNotify}
+        refreshKey={depositHistoryVersion}
+      />
 
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <h2 className="text-lg font-bold text-slate-900">{t('Create a Bank Deposit Slip')}</h2>
@@ -269,10 +288,7 @@ export default function BankSlipsPage({ memberProfile, settings = [], onNotify }
                   <option
                     key={type.value}
                     value={type.value}
-                    disabled={
-                      (type.value === 'regular_saving' && !regularSavingEnabled) ||
-                      (type.value === 'non_regular_saving' && !nonRegularSavingEnabled)
-                    }
+                    disabled={type.value === 'regular_saving' && !regularSavingEnabled}
                   >
                     {t(type.label)}
                   </option>
@@ -505,9 +521,6 @@ export default function BankSlipsPage({ memberProfile, settings = [], onNotify }
                     )}
                   </div>
                 </div>
-                {slip.transaction_type === 'deposit' && (
-                  <OfficialBankAccount settings={settings} className="mt-4" />
-                )}
               </article>
             );})}
           </div>

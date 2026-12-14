@@ -2,6 +2,11 @@ const CALENDAR_MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
+const MINIMUM_INTEREST_ACCRUAL_DAYS = 30;
+
+function hasCompletedInterestMonth(days) {
+  return Number.isSafeInteger(days) && days >= MINIMUM_INTEREST_ACCRUAL_DAYS;
+}
 
 function parseSavingInterestPeriod(value) {
   const periodValue = String(value || '').trim();
@@ -30,6 +35,7 @@ function parseSavingInterestPeriod(value) {
     days: (nextStart.getTime() - start.getTime()) / 86400000,
     startDate: start.toISOString().slice(0, 10),
     nextStartDate: nextStart.toISOString().slice(0, 10),
+    endDate: new Date(nextStart.getTime() - 86400000).toISOString().slice(0, 10),
     dueAt: nextStart.getTime(),
   };
 }
@@ -68,6 +74,17 @@ function getChairpersonSavingInterestPeriodState(
       const isOpen = ['open', 'active'].includes(statusValue) ||
         row.is_active === true ||
         row.is_active === 1;
+      const getDate = (values, fallback) =>
+        values.find((value) => typeof value === 'string' && value.trim())?.trim() || fallback;
+      const interestStartDate = getDate(
+        [row.interest_start_date, row.authorized_start_date, row.start_date],
+        period.startDate
+      );
+      const interestEndDate = getDate([row.interest_end_date, row.end_date], period.endDate);
+      const interestCreditedDate = getDate(
+        [row.interest_credited_date, row.credited_date, row.applied_date],
+        period.endDate
+      );
       return {
         label: period.label,
         key: period.key,
@@ -78,6 +95,13 @@ function getChairpersonSavingInterestPeriodState(
         opened_by_name: row.opened_by_name ?? null,
         opened_at: row.opened_at ?? null,
         reason: row.reason ?? row.description ?? null,
+        interest_start_date: interestStartDate,
+        authorized_start_date: interestStartDate,
+        start_date: interestStartDate,
+        interest_end_date: interestEndDate,
+        end_date: interestEndDate,
+        interest_credited_date: interestCreditedDate,
+        credited_date: interestCreditedDate,
         status: isOpen ? 'open' : 'closed',
         active: isOpen,
         processed: processedKeys.has(period.key),
@@ -110,6 +134,13 @@ function getChairpersonSavingInterestPeriodState(
     opened_by_name,
     opened_at,
     reason,
+    interest_start_date,
+    authorized_start_date,
+    start_date,
+    interest_end_date,
+    end_date,
+    interest_credited_date,
+    credited_date,
     status,
     active,
     processed,
@@ -123,6 +154,13 @@ function getChairpersonSavingInterestPeriodState(
     opened_by_name,
     opened_at,
     reason,
+    interest_start_date,
+    authorized_start_date,
+    start_date,
+    interest_end_date,
+    end_date,
+    interest_credited_date,
+    credited_date,
     status,
     active,
     processed,
@@ -168,6 +206,7 @@ function getSavingInterestAccrualWindow({
   savingPeriodValue,
   lastInterestDate,
   lastInterestPeriodValue,
+  periodStartDate,
   targetPeriod,
   effectiveDate,
 }) {
@@ -189,7 +228,16 @@ function getSavingInterestAccrualWindow({
     return { reason: 'saving_period_not_started' };
   }
 
-  let accrualStartDate = startDate;
+  const configuredPeriodStartDate = String(periodStartDate || '').slice(0, 10);
+  if (
+    configuredPeriodStartDate &&
+    elapsedCalendarDaysBetween(configuredPeriodStartDate, configuredPeriodStartDate) === null
+  ) {
+    return { reason: 'invalid_saving_start_date' };
+  }
+  let accrualStartDate = configuredPeriodStartDate > startDate
+    ? configuredPeriodStartDate
+    : startDate;
   if (lastInterestDate) {
     const lastDate = String(lastInterestDate).slice(0, 10);
     if (elapsedCalendarDaysBetween(lastDate, lastDate) === null) {
@@ -220,12 +268,9 @@ function getSavingInterestAccrualWindow({
       return { reason: 'out_of_order_period' };
     }
 
-    const lastAccruedThroughDate = lastInterestPeriod
-      ? lastInterestPeriod.nextStartDate
-      : lastDate;
-    if (lastAccruedThroughDate > accrualStartDate) {
-      accrualStartDate = lastAccruedThroughDate;
-    }
+    // A prior credit is the new accrual anchor; only a later first saving date
+    // may move it forward.
+    accrualStartDate = startDate > lastDate ? startDate : lastDate;
   }
 
   const eligibleDays = elapsedCalendarDaysBetween(accrualStartDate, effectiveDate);
@@ -243,6 +288,7 @@ module.exports = {
   elapsedCalendarDaysBetween,
   getChairpersonSavingInterestPeriodState,
   getSavingInterestAccrualWindow,
+  hasCompletedInterestMonth,
   parseSavingInterestPeriodFromDate,
   parseSavingInterestPeriod,
   roundMoney,

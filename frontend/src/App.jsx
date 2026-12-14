@@ -16,9 +16,9 @@ import SavingsManagementPage from './pages/savings/SavingsManagementPage';
 import LoansPage from './pages/loans/LoansPage';
 import PayrollPage from './pages/reports/PayrollPage';
 import LedgerAuditPage from './pages/reports/LedgerAuditPage';
+import SaccoLedgerPage from './pages/reports/SaccoLedgerPage';
 import AccountantBankSlipsPage from './pages/reports/AccountantBankSlipsPage';
 import AccountantVouchersPage from './pages/reports/AccountantVouchersPage';
-import ReportsPage from './pages/reports/ReportsPage';
 import UsersPage from './pages/settings/UsersPage';
 import SettingsPage from './pages/settings/SettingsPage';
 import SystemAccessPage from './pages/settings/SystemAccessPage';
@@ -50,6 +50,7 @@ const TAB_ROUTES = {
   loans: '/loans',
   payroll: '/payroll',
   ledger: '/ledger',
+  sacco_ledger: '/sacco-ledger',
   accountant_bank_slips: '/accountant/bank-slip-verification',
   accountant_vouchers: '/accountant/official-vouchers',
   reports: '/reports',
@@ -75,15 +76,15 @@ const TAB_ROLES = {
   backup: ['admin'],
   admin_logs: ['admin'],
   members: ['chairperson', 'accountant', 'finance', 'loan_committee', 'auditor'],
-  savings: ['member', 'chairperson', 'accountant', 'loan_committee', 'auditor'],
+  savings: ['member', 'accountant', 'loan_committee', 'auditor'],
   bank_slips: ['member'],
   passbook: ['member', 'chairperson', 'accountant', 'loan_committee', 'auditor'],
   loans: ['member', 'chairperson', 'accountant', 'loan_committee', 'auditor'],
   payroll: ['finance', 'accountant', 'chairperson', 'auditor'],
   ledger: ['accountant', 'chairperson', 'auditor'],
+  sacco_ledger: ['finance', 'accountant', 'chairperson', 'auditor'],
   accountant_bank_slips: ['accountant'],
   accountant_vouchers: ['accountant', 'chairperson', 'auditor'],
-  reports: ['chairperson', 'accountant', 'auditor'],
   stored_slips: ['member', 'finance', 'accountant', 'chairperson'],
   share_commitments: ['member', 'chairperson', 'finance'],
 };
@@ -419,7 +420,17 @@ export default function App() {
       return;
     }
 
+    if (location.pathname === TAB_ROUTES.reports) {
+      navigate(TAB_ROUTES.ledger, { replace: true });
+      return;
+    }
+
     const requestedTab = ROUTE_TABS[location.pathname];
+    if (user.role === 'chairperson' && requestedTab === 'savings') {
+      navigate(TAB_ROUTES.saving_monthly_management, { replace: true });
+      return;
+    }
+
     const allowedRoles = TAB_ROLES[requestedTab];
     const accessBlocked = requestedTab && (
       (user.role !== 'admin' && (
@@ -539,7 +550,7 @@ export default function App() {
   const canSeeMembers = ['chairperson', 'accountant', 'finance', 'loan_committee', 'auditor'].includes(user.role);
   const canSeePayroll = ['finance', 'accountant', 'chairperson', 'auditor'].includes(user.role);
   const canSeeLedger = ['accountant', 'chairperson', 'auditor'].includes(user.role);
-  const canSeeReports = ['chairperson', 'accountant', 'auditor'].includes(user.role);
+  const canSeeSaccoLedger = ['finance', 'accountant', 'chairperson', 'auditor'].includes(user.role);
   const canManageMonthlyWindows = user.role === 'chairperson';
 
   return (
@@ -741,7 +752,7 @@ export default function App() {
           )}
 
           {activeTab === 'bank_slips' && user.role === 'member' && (
-            <BankSlipsPage memberProfile={memberProfile} settings={settings} onNotify={notify} />
+            <BankSlipsPage user={user} memberProfile={memberProfile} settings={settings} onNotify={notify} />
           )}
 
           {activeTab === 'passbook' && !isAdmin && (
@@ -769,8 +780,17 @@ export default function App() {
           )}
 
           {activeTab === 'ledger' && canSeeLedger && (
-            <LedgerAuditPage user={user} view="ledger" onRefresh={() => loadData(user)} onNotify={notify} />
+            <LedgerAuditPage
+              user={user}
+              view="ledger"
+              reportSummary={reportSummary}
+              loansList={loansList}
+              onRefresh={() => loadData(user)}
+              onNotify={notify}
+            />
           )}
+
+          {activeTab === 'sacco_ledger' && canSeeSaccoLedger && <SaccoLedgerPage />}
 
           {activeTab === 'accountant_bank_slips' && user.role === 'accountant' && (
             <AccountantBankSlipsPage user={user} settings={settings} onNavigate={setActiveTab} onNotify={notify} onRefresh={() => loadData(user)} />
@@ -778,10 +798,6 @@ export default function App() {
 
           {activeTab === 'accountant_vouchers' && TAB_ROLES.accountant_vouchers.includes(user.role) && (
             <AccountantVouchersPage user={user} settings={settings} onNotify={notify} />
-          )}
-
-          {activeTab === 'reports' && canSeeReports && (
-            <ReportsPage reportSummary={reportSummary} loansList={loansList} />
           )}
 
           {activeTab === 'stored_slips' && TAB_ROLES.stored_slips.includes(user.role) && (

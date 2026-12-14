@@ -22,13 +22,16 @@ export default function OfficialReceipt({ receipt, kind = 'deposit', settings = 
   const isVoucher = kind === 'voucher';
   const isWithdrawal = kind === 'withdrawal' ||
     (isVoucher && receipt.voucherType === 'payment');
+  const isPayrollDepositReceipt = isVoucher && receipt.isPayrollDepositReceipt;
   const amount = Number(receipt.amount);
   const amountWords = amountInWords(amount);
-  const title = isVoucher
-    ? `Official MAU SACCO ${isWithdrawal ? 'Payment' : 'Receipt'} Voucher`
-    : isWithdrawal
-      ? 'Withdrawal Receipt & Payment Voucher'
-      : 'Official MAU SACCO Deposit Receipt';
+  const title = isPayrollDepositReceipt
+    ? 'ACCOUNTANT OFFICIAL RECEIPT (Verified & Issued by Accountant)'
+    : isVoucher
+      ? `Official MAU SACCO ${isWithdrawal ? 'Payment' : 'Receipt'} Voucher`
+      : isWithdrawal
+        ? 'Withdrawal Receipt & Payment Voucher'
+        : 'Official MAU SACCO Deposit Receipt';
   const headingAmharic = isVoucher
     ? isWithdrawal
       ? 'የወጪ ማስመስከሪያ ደረሰኝ'
@@ -53,10 +56,14 @@ export default function OfficialReceipt({ receipt, kind = 'deposit', settings = 
 
   return (
     <section
-      className="receipt-print-root mx-auto w-full max-w-3xl rounded-xl border-2 border-slate-800 bg-white p-5 text-slate-900 shadow-sm sm:p-8"
+      className={`receipt-print-root mx-auto w-full max-w-3xl rounded-xl border-2 bg-white p-5 text-slate-900 shadow-sm sm:p-8 ${
+        isPayrollDepositReceipt ? 'border-emerald-800' : 'border-slate-800'
+      }`}
       aria-label={title}
     >
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-slate-800 pb-5">
+      <div className={`flex flex-wrap items-start justify-between gap-4 border-b-2 pb-5 ${
+        isPayrollDepositReceipt ? 'border-emerald-800' : 'border-slate-800'
+      }`}>
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-800 ring-1 ring-inset ring-sky-200">
             <Building2 size={26} aria-hidden="true" />
@@ -72,6 +79,11 @@ export default function OfficialReceipt({ receipt, kind = 'deposit', settings = 
         <div className="ml-auto text-right">
           <p className="text-sm font-bold text-sky-800">{headingAmharic}</p>
           <h3 className="mt-1 max-w-xs text-base font-bold sm:text-lg">{t(title)}</h3>
+          {isPayrollDepositReceipt && (
+            <span className="mt-2 inline-flex rounded-full bg-emerald-100 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide text-emerald-900 ring-1 ring-inset ring-emerald-300">
+              {t('Official Receipt (Accountant)')}
+            </span>
+          )}
           <button
             type="button"
             onClick={handlePrint}
@@ -86,7 +98,7 @@ export default function OfficialReceipt({ receipt, kind = 'deposit', settings = 
       <dl className="mt-5 grid gap-x-8 gap-y-4 sm:grid-cols-2">
         <div>
           <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            {t(isWithdrawal ? 'Voucher Number' : 'Receipt Number')}
+            {t(isPayrollDepositReceipt ? 'Receipt No.' : isWithdrawal ? 'Voucher Number' : 'Receipt Number')}
           </dt>
           <dd className="mt-1 text-base font-bold">{receipt.number}</dd>
         </div>
@@ -94,30 +106,65 @@ export default function OfficialReceipt({ receipt, kind = 'deposit', settings = 
           <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Date')}</dt>
           <dd className="mt-1 text-sm font-semibold">{formatReceiptDate(receipt.issuedAt)}</dd>
         </div>
-        <div>
-          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            {t(receipt.counterpartyLabel || 'Member Name')}
-          </dt>
-          <dd className="mt-1 text-sm font-semibold">{receipt.memberName}</dd>
-        </div>
-        <div>
-          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            {t(receipt.counterpartyIdLabel || 'Member ID')}
-          </dt>
-          <dd className="mt-1 text-sm font-semibold">{receipt.memberId}</dd>
-        </div>
-        <div>
-          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            {t(isVoucher ? 'Category' : isWithdrawal ? 'Transaction Type' : 'Deposit Type')}
-          </dt>
-          <dd className="mt-1 text-sm font-semibold">
-            {t(isVoucher ? receipt.category : receipt.transactionType)}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Reference')}</dt>
-          <dd className="mt-1 text-sm font-semibold">{receipt.reference || '—'}</dd>
-        </div>
+        {isPayrollDepositReceipt ? (
+          <>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Period')}</dt>
+              <dd className="mt-1 text-sm font-semibold">{receipt.payrollPeriod || '—'}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Deduction Type')}</dt>
+              <dd className="mt-1 text-sm font-semibold">{receipt.deductionType || '—'}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Bank Reference')}</dt>
+              <dd className="mt-1 break-all text-sm font-semibold">{receipt.reference || '—'}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Deposit Date')}</dt>
+              <dd className="mt-1 text-sm font-semibold">{receipt.depositDate || '—'}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Submitted By')}</dt>
+              <dd className="mt-1 text-sm font-semibold">
+                Finance — {receipt.submittedByName || '—'}
+              </dd>
+            </div>
+            <div className="sm:col-span-2">
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Issued / Confirmed By')}</dt>
+              <dd className="mt-1 text-sm font-semibold">
+                Accountant — {receipt.verifiedByName || receipt.accountantName || '—'}
+              </dd>
+            </div>
+          </>
+        ) : (
+          <>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                {t(receipt.counterpartyLabel || 'Member Name')}
+              </dt>
+              <dd className="mt-1 text-sm font-semibold">{receipt.memberName}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                {t(receipt.counterpartyIdLabel || 'Member ID')}
+              </dt>
+              <dd className="mt-1 text-sm font-semibold">{receipt.memberId}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                {t(isVoucher ? 'Category' : isWithdrawal ? 'Transaction Type' : 'Deposit Type')}
+              </dt>
+              <dd className="mt-1 text-sm font-semibold">
+                {t(isVoucher ? receipt.category : receipt.transactionType)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Reference')}</dt>
+              <dd className="mt-1 text-sm font-semibold">{receipt.reference || '—'}</dd>
+            </div>
+          </>
+        )}
         {receipt.description && (
           <div className="sm:col-span-2">
             <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -147,7 +194,9 @@ export default function OfficialReceipt({ receipt, kind = 'deposit', settings = 
 
       <div className="mt-10 grid gap-8 sm:grid-cols-2">
         <div>
-          <p className="text-sm font-semibold">{t('Accountant / Disbursing Officer')}</p>
+          <p className="text-sm font-semibold">
+            {t(isPayrollDepositReceipt ? 'Issued / Confirmed By Accountant' : 'Accountant / Disbursing Officer')}
+          </p>
           <div className="mt-8 border-b border-slate-500" />
           <p className="mt-2 text-xs text-slate-600">
             {receipt.accountantName} · {t('Signature and Date')}

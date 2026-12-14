@@ -23,6 +23,169 @@ function normalizeEmail(value) {
   return email.length <= 254 && EMAIL_PATTERN.test(email) ? email : '';
 }
 
+function addMemberSalarySummary(memberProfile) {
+  if (!memberProfile) return null;
+
+  const monthlySalary = Number(memberProfile.monthly_salary || 0);
+  const linkedMembers = db.prepare(`
+    SELECT id, user_id
+    FROM members
+    WHERE id = ? OR user_id = ? OR member_code = ?
+  `).all(
+    memberProfile.id,
+    memberProfile.user_id,
+    memberProfile.member_code
+  );
+  const memberIds = [...new Set([
+    memberProfile.id,
+    memberProfile.user_id,
+    ...linkedMembers.flatMap((member) => [member.id, member.user_id]),
+  ].map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
+  const memberIdPlaceholders = memberIds.map(() => '?').join(', ');
+  const latestDeduction = db.prepare(`
+    WITH posted_by_period AS (
+      SELECT
+        payroll_period,
+        SUM(total_amount) AS total_amount,
+        SUM(share_amount) AS share_amount,
+        SUM(saving_amount) AS saving_amount,
+        SUM(loan_repayment_amount) AS loan_repayment_amount,
+        MAX(created_at) AS recorded_at,
+        1 AS is_posted
+      FROM payroll_deductions
+      WHERE member_id IN (${memberIdPlaceholders}) AND posted_to_ledger = 1
+      GROUP BY payroll_period
+    ),
+    approved_by_period AS (
+      SELECT
+        b.payroll_period,
+        SUM(i.total_amount) AS total_amount,
+        SUM(i.share_amount) AS share_amount,
+        SUM(i.saving_amount) AS saving_amount,
+        SUM(i.loan_repayment_amount) AS loan_repayment_amount,
+        MAX(COALESCE(b.reviewed_at, b.created_at)) AS recorded_at,
+        0 AS is_posted
+      FROM payroll_approval_batches b
+      JOIN payroll_approval_items i ON i.batch_id = b.id
+      WHERE i.member_id IN (${memberIdPlaceholders})
+        AND (
+          b.status = 'approved'
+          OR b.workflow_stage = 'approved'
+          OR b.receipt_status = 'reconciled_receipt_issued'
+        )
+      GROUP BY b.payroll_period
+    ),
+    active_by_period AS (
+      SELECT
+        b.payroll_period,
+        SUM(i.total_amount) AS total_amount,
+        SUM(i.share_amount) AS share_amount,
+        SUM(i.saving_amount) AS saving_amount,
+        SUM(i.loan_repayment_amount) AS loan_repayment_amount,
+        MAX(b.created_at) AS created_at
+      FROM payroll_approval_batches b
+      JOIN payroll_approval_items i ON i.batch_id = b.id
+      WHERE i.member_id IN (${memberIdPlaceholders})
+        AND b.status = 'pending'
+        AND b.workflow_stage IN ('authorized', 'submitted')
+      GROUP BY b.payroll_period
+    ),
+    periods AS (
+      SELECT payroll_period FROM posted_by_period
+      UNION
+      SELECT payroll_period FROM approved_by_period
+      UNION
+      SELECT payroll_period FROM active_by_period
+    ),
+    combined AS (
+      SELECT periods.payroll_period,
+        COALESCE(posted.total_amount, 0) AS posted_total,
+        COALESCE(posted.share_amount, 0) AS posted_share,
+        COALESCE(posted.saving_amount, 0) AS posted_saving,
+        COALESCE(posted.loan_repayment_amount, 0) AS posted_loan,
+        posted.recorded_at AS posted_at,
+        COALESCE(approved.total_amount, 0) AS approved_total,
+        COALESCE(approved.share_amount, 0) AS approved_share,
+        COALESCE(approved.saving_amount, 0) AS approved_saving,
+        COALESCE(approved.loan_repayment_amount, 0) AS approved_loan,
+        approved.recorded_at AS approved_at,
+        COALESCE(active.total_amount, 0) AS active_total,
+        COALESCE(active.share_amount, 0) AS active_share,
+        COALESCE(active.saving_amount, 0) AS active_saving,
+        COALESCE(active.loan_repayment_amount, 0) AS active_loan,
+        active.created_at AS active_at
+      FROM periods
+      LEFT JOIN posted_by_period posted ON posted.payroll_period = periods.payroll_period
+      LEFT JOIN approved_by_period approved ON approved.payroll_period = periods.payroll_period
+      LEFT JOIN active_by_period active ON active.payroll_period = periods.payroll_period
+    ),
+    period_deductions AS (
+      SELECT payroll_period,
+        MAX(posted_share, approved_share, active_share) AS share_amount,
+        MAX(posted_saving, approved_saving, active_saving) AS saving_amount,
+        MAX(posted_loan, approved_loan, active_loan) AS loan_repayment_amount,
+        MAX(posted_total, approved_total, active_total) AS source_total,
+        active_total,
+        CASE WHEN active_at IS NOT NULL THEN 'active'
+          WHEN posted_at IS NOT NULL THEN 'posted'
+          ELSE 'approved'
+        END AS deduction_status,
+        MAX(
+          COALESCE(posted_at, ''),
+          COALESCE(approved_at, ''),
+          COALESCE(active_at, '')
+        ) AS recorded_at,
+        CASE WHEN posted_at IS NULL THEN 0 ELSE 1 END AS is_posted
+      FROM combined
+    )
+    SELECT payroll_period,
+      CASE
+        WHEN share_amount + saving_amount + loan_repayment_amount > 0
+          THEN share_amount + saving_amount + loan_repayment_amount
+        ELSE source_total
+      END AS total_amount,
+      share_amount, saving_amount, loan_repayment_amount,
+      active_total, deduction_status
+    FROM period_deductions
+    ORDER BY date(recorded_at) DESC, is_posted DESC, payroll_period DESC
+    LIMIT 1
+  `).get(...memberIds, ...memberIds, ...memberIds);
+  const latestDeductionTotal = latestDeduction
+    ? Number(latestDeduction.total_amount || 0)
+    : 0;
+  const latestShareDeduction = latestDeduction
+    ? Number(latestDeduction.share_amount || 0)
+    : 0;
+  const latestSavingDeduction = latestDeduction
+    ? Number(latestDeduction.saving_amount || 0)
+    : 0;
+  const latestLoanDeduction = latestDeduction
+    ? Number(latestDeduction.loan_repayment_amount || 0)
+    : 0;
+  const latestActiveDeductionTotal = latestDeduction
+    ? Number(latestDeduction.active_total || 0)
+    : 0;
+  const remainingSalary = Math.max(
+    0,
+    Number((monthlySalary - latestDeductionTotal).toFixed(2))
+  );
+
+  return {
+    ...memberProfile,
+    monthly_salary: monthlySalary,
+    remaining_salary: remainingSalary,
+    total_deducted: latestDeductionTotal,
+    latest_deduction_total: latestDeductionTotal,
+    latest_deduction_amount: latestDeductionTotal,
+    latest_deduction_period: latestDeduction?.payroll_period || null,
+    latest_deduction_status: latestDeduction?.deduction_status || null,
+    latest_active_deduction_total: latestActiveDeductionTotal,
+    latest_share_deduction: latestShareDeduction,
+    latest_regular_saving_deduction: latestSavingDeduction,
+    latest_loan_repayment_deduction: latestLoanDeduction,
+  };
+}
+
 function logSmtpError(context, error) {
   console.error(context, {
     code: error?.code,
@@ -289,10 +452,11 @@ router.post('/login', (req, res) => {
     { expiresIn: '12h' }
   );
 
-  const memberProfile =
-    role === 'member'
-      ? db.prepare('SELECT * FROM members WHERE user_id = ?').get(user.id)
-      : null;
+  const memberProfile = role === 'member'
+    ? addMemberSalarySummary(
+      db.prepare('SELECT * FROM members WHERE user_id = ?').get(user.id)
+    )
+    : null;
 
   logAudit(user.id, 'LOGIN', 'users', user.id, `User ${user.username} (${role}) logged in`);
 
@@ -313,7 +477,11 @@ router.post('/login', (req, res) => {
 });
 
 router.get('/me', authenticateToken, (req, res) => {
-  const memberProfile = db.prepare('SELECT * FROM members WHERE user_id = ?').get(req.user.id);
+  const memberProfile = req.user.role === 'member'
+    ? addMemberSalarySummary(
+      db.prepare('SELECT * FROM members WHERE user_id = ?').get(req.user.id)
+    )
+    : null;
   res.json({ user: req.user, memberProfile: memberProfile || null });
 });
 

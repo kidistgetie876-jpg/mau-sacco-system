@@ -53,6 +53,7 @@ const MODULE_LABELS = {
   passbook: 'Passbook',
   loans: 'Loans & Schedule',
   payroll: 'Monthly Payroll',
+  sacco_ledger: 'SACCO Ledger / Financial Activity Book',
   ledger: 'Ledger & Audit',
   accountant_bank_slips: 'Bank Slip / Payroll Verification',
   accountant_vouchers: 'Official Vouchers',

@@ -19,6 +19,13 @@ function completedMembershipMonths(joinedAt, referenceDate = new Date()) {
   );
 }
 
+function formatActivityEtb(value) {
+  const amount = Number(value);
+  return Number.isFinite(amount)
+    ? amount.toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : '—';
+}
+
 function ClickableSummaryCard({ children, className = '', onClick }) {
   return (
     <button
@@ -55,6 +62,12 @@ export default function DashboardPage({
   const [pendingPayrollBatches, setPendingPayrollBatches] = useState([]);
   const [treasurySummary, setTreasurySummary] = useState(null);
   const [treasuryError, setTreasuryError] = useState('');
+  const [activitySummary, setActivitySummary] = useState(null);
+  const [activitySummaryError, setActivitySummaryError] = useState('');
+  const [activityMonth, setActivityMonth] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  });
   const [lastReceipt, setLastReceipt] = useState(null);
   const [reviewingApproval, setReviewingApproval] = useState('');
   const [approvalQueueLoading, setApprovalQueueLoading] = useState(true);
@@ -66,6 +79,8 @@ export default function DashboardPage({
   const [warningsError, setWarningsError] = useState('');
   const [warningsRetry, setWarningsRetry] = useState(0);
   const isChairperson = user.role === 'chairperson';
+  const canViewActivitySummary = ['finance', 'accountant', 'chairperson', 'auditor'].includes(user.role);
+  const canOpenActivityBook = ['finance', 'accountant', 'chairperson', 'auditor'].includes(user.role);
   const canReviewApprovals = isChairperson || user.role === 'accountant';
   const officialBankDetails = [
     ['Bank', settings.find((setting) => setting.setting_key === 'official_bank_name')?.setting_value],
@@ -106,6 +121,35 @@ export default function DashboardPage({
       window.clearInterval(intervalId);
     };
   }, [user.role]);
+
+  useEffect(() => {
+    if (!canViewActivitySummary) return undefined;
+    let active = true;
+    const loadActivitySummary = async () => {
+      try {
+        const response = await api.get('/ledger/activity-book/summary', {
+          params: { month: activityMonth },
+        });
+        if (active) {
+          setActivitySummary(response.data?.summary || null);
+          setActivitySummaryError('');
+        }
+      } catch (error) {
+        if (active) {
+          setActivitySummaryError(
+            error.response?.data?.error || 'Could not load the SACCO activity summary.'
+          );
+        }
+      }
+    };
+
+    void loadActivitySummary();
+    const intervalId = window.setInterval(loadActivitySummary, 60000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [activityMonth, canViewActivitySummary]);
 
   useEffect(() => {
     if (lastReceipt) {
@@ -652,6 +696,37 @@ export default function DashboardPage({
       {/* 4. MEMBER DASHBOARD */}
       {user.role === 'member' && memberProfile && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <ClickableSummaryCard onClick={() => navigate('/profile')}>
+            <p className="text-xs font-medium text-slate-500 uppercase">{t('Monthly Salary')}</p>
+            <h3 className="text-2xl font-bold text-indigo-700 mt-1">
+              {Number(memberProfile.monthly_salary || 0).toLocaleString()} ETB
+            </h3>
+          </ClickableSummaryCard>
+          <ClickableSummaryCard onClick={() => navigate('/passbook')}>
+            <p className="text-xs font-medium text-slate-500 uppercase">{t('Remaining Salary')}</p>
+            <h3 className="text-2xl font-bold text-emerald-700 mt-1">
+              {Number(memberProfile.remaining_salary ?? memberProfile.monthly_salary ?? 0).toLocaleString()} ETB
+            </h3>
+            <p className="mt-1 text-xs text-slate-500">
+              {Number(memberProfile.latest_deduction_total || 0) > 0
+                ? [
+                    Number(memberProfile.latest_active_deduction_total || 0) > 0
+                      ? `Includes active payroll order ${Number(memberProfile.latest_active_deduction_total).toLocaleString()} ETB`
+                      : `Deducted ${Number(memberProfile.latest_deduction_total).toLocaleString()} ETB`,
+                    memberProfile.latest_deduction_period ? `(${memberProfile.latest_deduction_period})` : '',
+                    Number(memberProfile.latest_share_deduction || 0) > 0
+                      ? `Share ${Number(memberProfile.latest_share_deduction).toLocaleString()} ETB`
+                      : '',
+                    Number(memberProfile.latest_regular_saving_deduction || 0) > 0
+                      ? `Saving ${Number(memberProfile.latest_regular_saving_deduction).toLocaleString()} ETB`
+                      : '',
+                    Number(memberProfile.latest_loan_repayment_deduction || 0) > 0
+                      ? `Loan ${Number(memberProfile.latest_loan_repayment_deduction).toLocaleString()} ETB`
+                      : '',
+                  ].filter(Boolean).join(' · ')
+                : 'No payroll deduction yet'}
+            </p>
+          </ClickableSummaryCard>
           <ClickableSummaryCard onClick={() => navigate('/savings')}>
             <p className="text-xs font-medium text-slate-500 uppercase">{t('Regular Saving')}</p>
             <h3 className="text-2xl font-bold text-blue-900 mt-1">
@@ -781,6 +856,60 @@ export default function DashboardPage({
             <h3 className="text-2xl font-bold text-slate-800 mt-1">{activeLoans.length}</h3>
           </ClickableSummaryCard>
         </div>
+      )}
+
+      {canViewActivitySummary && (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-bold text-slate-900">{t('SACCO Ledger / Financial Activity Book')}</h3>
+              <p className="mt-1 text-xs text-slate-500">
+                {t('Selected Period')}: {activitySummary?.selected_period || activityMonth}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="text-xs font-semibold text-slate-600">
+                {t('Period / Month')}
+                <input
+                  type="month"
+                  value={activityMonth}
+                  onChange={(event) => setActivityMonth(event.target.value)}
+                  className="mt-1 block rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+                />
+              </label>
+              {canOpenActivityBook && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('sacco_ledger')}
+                  className="rounded-lg bg-blue-900 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+                >
+                  {t('Open Financial Activity Book')}
+                </button>
+              )}
+            </div>
+          </div>
+          {activitySummaryError && (
+            <p role="status" className="mb-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              {activitySummaryError}
+            </p>
+          )}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            {[
+              [t('Selected Period Inflow'), activitySummary?.current_period_inflow, 'text-emerald-800'],
+              [t('Interest Paid Out'), activitySummary?.interest_paid_out, 'text-red-700'],
+              [t('Loans Disbursed'), activitySummary?.loans_disbursed, 'text-red-700'],
+              [t('Loans Repaid'), activitySummary?.loans_repaid, 'text-emerald-800'],
+              [t('Remaining Balance'), activitySummary?.remaining_balance, 'text-blue-900'],
+            ].map(([label, amount, tone]) => (
+              <div key={label} className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                <p className="text-[11px] font-semibold uppercase text-slate-500">{label}</p>
+                <p className={`mt-1 text-lg font-bold ${tone}`}>
+                  {activitySummary ? formatActivityEtb(amount) : '—'} ETB
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {user.role !== 'admin' && (

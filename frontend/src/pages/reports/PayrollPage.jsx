@@ -12,6 +12,13 @@ const formatEtb = (value) => Number(value || 0).toLocaleString(undefined, {
   maximumFractionDigits: 2,
 });
 
+const formatDeductionType = (value) => ({
+  share: 'Share',
+  saving: 'Regular Saving',
+  both: 'Share + Regular Saving',
+  loan_repayment: 'Loan Repayment',
+}[value] || 'Legacy payroll');
+
 function getLocalDateInputValue() {
   const date = new Date();
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -76,6 +83,7 @@ function PayrollSideBySideRows({ rows, loading, emptyMessage }) {
           && row.monthly_salary !== '';
         const salary = hasSalary ? Number(row.monthly_salary) : null;
         const totalDeduction = Number(row.total_amount || 0);
+        const priorDeduction = Number(row.prior_period_deducted || 0);
         return (
           <article
             key={row.member_id}
@@ -125,8 +133,13 @@ function PayrollSideBySideRows({ rows, loading, emptyMessage }) {
                 <div>
                   <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Remaining Salary (ETB)</dt>
                   <dd className="mt-1 font-bold tabular-nums text-emerald-900">
-                    {salary === null || !Number.isFinite(salary) ? '—' : formatEtb(salary - totalDeduction)}
+                    {salary === null || !Number.isFinite(salary)
+                      ? '—'
+                      : formatEtb(Math.max(0, salary - priorDeduction - totalDeduction))}
                   </dd>
+                  {priorDeduction > 0 && (
+                    <dd className="text-xs text-slate-500">Prior in period: {formatEtb(priorDeduction)} ETB</dd>
+                  )}
                 </div>
               </dl>
             </section>
@@ -148,7 +161,9 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
   const [effectiveDate, setEffectiveDate] = useState(getLocalDateInputValue);
   const [deductionType, setDeductionType] = useState('both');
   const [requestRoster, setRequestRoster] = useState(null);
+  const [requestRosterLoading, setRequestRosterLoading] = useState(false);
   const [requestRosterError, setRequestRosterError] = useState(null);
+  const [requestRosterRetry, setRequestRosterRetry] = useState(0);
   const [selectedRequestMembers, setSelectedRequestMembers] = useState({});
   const [requestAmounts, setRequestAmounts] = useState({});
   const [preview, setPreview] = useState(null);
@@ -156,6 +171,8 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
   const [submitting, setSubmitting] = useState(false);
   const [financeSubmittingId, setFinanceSubmittingId] = useState(null);
   const [financeForms, setFinanceForms] = useState({});
+  const [returnReasons, setReturnReasons] = useState({});
+  const [returningBatchId, setReturningBatchId] = useState(null);
   const [selectedBatch, setSelectedBatch] = useState(null);
   const [proofBatch, setProofBatch] = useState(null);
   const [receiptBatch, setReceiptBatch] = useState(null);
@@ -179,6 +196,7 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
   const canAuthorize = user.role === 'chairperson';
   const isFinance = user.role === 'finance';
   const canViewPayrollSalary = ['finance', 'accountant', 'auditor'].includes(user.role);
+  const canViewPayrollDocuments = ['finance', 'accountant', 'chairperson', 'auditor'].includes(user.role);
 
   const loadBatches = useCallback(async (silent = false) => {
     try {
@@ -213,20 +231,27 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
   }, [loadBatches]);
 
   useEffect(() => {
-    if (!canAuthorize) return undefined;
+    if (!canAuthorize) {
+      setRequestRosterLoading(false);
+      return undefined;
+    }
     let active = true;
+    setRequestRosterLoading(true);
+    setRequestRosterError(null);
     api.get('/payroll/deduction-request-roster', {
-      params: { effective_date: effectiveDate },
+      params: { effective_date: effectiveDate, deduction_type: deductionType },
     })
       .then((response) => {
         if (!active) return;
         const roster = response.data;
+        if (!roster || typeof roster !== 'object' || Array.isArray(roster) || !Array.isArray(roster.rows)) {
+          throw new Error('The active member roster response was empty or invalid. Please retry.');
+        }
         setRequestRoster(roster);
         setRequestRosterError(null);
-        const rows = Array.isArray(roster?.rows) ? roster.rows : [];
         setRequestAmounts((current) => {
           const next = { ...current };
-          rows.forEach((row) => {
+          roster.rows.forEach((row) => {
             if (!next[row.member_id]) {
               next[row.member_id] = {
                 share_qty: Number(row.suggested_share_qty || 0),
@@ -239,17 +264,24 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
       })
       .catch((error) => {
         if (!active) return;
+        const message = error.response?.data?.error
+          || error.message
+          || 'Failed to load active members for the salary deduction request.';
         setRequestRoster(null);
         setRequestRosterError({
           effectiveDate,
-          message: error.response?.data?.error || 'Failed to load active members for the salary deduction request.',
+          deductionType,
+          message,
         });
-        onNotify('error', error.response?.data?.error || 'Failed to load active members for the salary deduction request.');
+        onNotify('error', message);
+      })
+      .finally(() => {
+        if (active) setRequestRosterLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [canAuthorize, effectiveDate, onNotify]);
+  }, [canAuthorize, deductionType, effectiveDate, onNotify, requestRosterRetry]);
 
   useEffect(() => {
     if (!isFinance || selectedPeriod) return;
@@ -297,6 +329,7 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
       submitting
       || !requestRoster?.can_submit
       || requestRoster.effective_date !== effectiveDate
+      || requestRoster.deduction_type !== deductionType
     ) return;
     const selectedRows = (Array.isArray(requestRoster.rows) ? requestRoster.rows : [])
       .filter((row) => selectedRequestMembers[row.member_id]);
@@ -387,9 +420,13 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
     }
     const form = financeForms[batch.batch_id] || {};
     const depositReference = String(form.deposit_reference || '').trim();
-    const depositDate = String(form.deposit_date || '').trim();
+    const depositDate = String(form.deposit_date || batch.effective_date || '').trim();
     if (!depositReference || !depositDate) {
       onNotify('error', 'Enter the CBE bank deposit reference and date.');
+      return;
+    }
+    if (batch.effective_date && depositDate < batch.effective_date) {
+      onNotify('error', `Deposit Date cannot be before the Chairperson effective date (${batch.effective_date}).`);
       return;
     }
 
@@ -427,6 +464,38 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
     }
   };
 
+  const handleReturnOrder = async (event, batch) => {
+    event.preventDefault();
+    if (returningBatchId !== null) return;
+    const reason = String(returnReasons[batch.batch_id] || '').trim();
+    if (!reason) {
+      onNotify('error', 'Enter a reason for returning this payroll deduction order.');
+      return;
+    }
+
+    setReturningBatchId(batch.batch_id);
+    try {
+      const response = await api.post(`/payroll/${batch.batch_id}/return`, { reason });
+      setBatches((current) => current.map((currentBatch) => (
+        Number(currentBatch.batch_id) === Number(batch.batch_id)
+          ? { ...currentBatch, status: 'returned', workflow_stage: 'rejected', rejection_reason: reason }
+          : currentBatch
+      )));
+      if (Number(selectedBatch?.batch_id) === Number(batch.batch_id)) {
+        setSelectedPeriod('');
+        setSelectedBatch(null);
+        setSheetRows([]);
+      }
+      onNotify('success', response.data.message);
+      setReturnReasons((current) => ({ ...current, [batch.batch_id]: '' }));
+      await loadBatches();
+    } catch (error) {
+      onNotify('error', error.response?.data?.error || 'Failed to return payroll deduction order.');
+    } finally {
+      setReturningBatchId(null);
+    }
+  };
+
   const handleViewReceipts = async (batch) => {
     setReceiptsLoading(true);
     try {
@@ -443,16 +512,20 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
 
   const previewRows = Array.isArray(preview?.rows) ? preview.rows : [];
   const requestRosterRows = Array.isArray(requestRoster?.rows) ? requestRoster.rows : [];
-  const requestRosterLoading = canAuthorize
-    && requestRoster?.effective_date !== effectiveDate
-    && requestRosterError?.effectiveDate !== effectiveDate;
   const getRequestAmounts = (row) => {
     const amounts = requestAmounts[row.member_id] || {};
-    const shareQty = deductionType === 'saving' ? 0 : Number(amounts.share_qty || 0);
-    const savingAmount = deductionType === 'share' ? 0 : Number(amounts.saving_amount || 0);
+    const shareQty = ['saving', 'loan_repayment'].includes(deductionType)
+      ? 0
+      : Number(amounts.share_qty || 0);
+    const savingAmount = ['share', 'loan_repayment'].includes(deductionType)
+      ? 0
+      : Number(amounts.saving_amount || 0);
     const shareAmount = Number((shareQty * Number(row.share_unit_price || 0)).toFixed(2));
-    const totalAmount = Number((shareAmount + savingAmount).toFixed(2));
-    return { shareQty, shareAmount, savingAmount, totalAmount };
+    const loanRepaymentAmount = deductionType === 'loan_repayment'
+      ? Number(row.suggested_loan_repayment_amount || 0)
+      : 0;
+    const totalAmount = Number((shareAmount + savingAmount + loanRepaymentAmount).toFixed(2));
+    return { shareQty, shareAmount, savingAmount, loanRepaymentAmount, totalAmount };
   };
   const selectedRequestRows = requestRosterRows.filter((row) => selectedRequestMembers[row.member_id]);
   const requestTotal = selectedRequestRows.reduce(
@@ -461,6 +534,7 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
   );
   const requestCanSubmit = Boolean(requestRoster?.can_submit)
     && requestRoster?.effective_date === effectiveDate
+    && requestRoster?.deduction_type === deductionType
     && !requestRosterLoading
     && selectedRequestRows.length > 0
     && selectedRequestRows.every((row) => {
@@ -473,7 +547,7 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
         && Number.isFinite(amounts.savingAmount)
         && amounts.savingAmount >= 0
         && amounts.totalAmount > 0
-        && amounts.totalAmount <= salary
+        && Number(row.prior_period_deducted || 0) + amounts.totalAmount <= salary
         && (amounts.shareQty === 0 || row.can_purchase_initial_shares);
     });
   const sheetSums = sheetRows.reduce((sums, row) => ({
@@ -517,7 +591,10 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                 required
                 type="date"
                 value={effectiveDate}
-                onChange={(event) => setEffectiveDate(event.target.value)}
+                onChange={(event) => {
+                  setEffectiveDate(event.target.value);
+                  setSelectedRequestMembers({});
+                }}
                 className="mt-1 block rounded-lg border border-slate-300 px-3.5 py-2 text-sm"
               />
             </label>
@@ -526,12 +603,16 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
               <select
                 required
                 value={deductionType}
-                onChange={(event) => setDeductionType(event.target.value)}
+                onChange={(event) => {
+                  setDeductionType(event.target.value);
+                  setSelectedRequestMembers({});
+                }}
                 className="mt-1 block rounded-lg border border-slate-300 px-3.5 py-2 text-sm"
               >
                 <option value="share">Share (ዕጣ)</option>
                 <option value="saving">Saving (ቁጠባ)</option>
                 <option value="both">Share and Saving (ዕጣ + ቁጠባ)</option>
+                <option value="loan_repayment">Loan Repayment (ብድር ተመላሽ)</option>
               </select>
             </label>
             <button
@@ -544,20 +625,30 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
             </div>
 
             <p className="mt-4 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-900">
-              Select members and enter per-member share quantities and/or regular savings. Initial shares are available only to members who have not purchased shares. Loan installments are not included. Finance submits the bank proof, and the Accountant approval is what posts to Passbooks.
+              Select members and enter per-member share quantities and/or regular savings, or select members with an unpaid installment for Loan Repayment. Initial shares are available only to members who have not purchased shares. Finance submits the bank proof, and Accountant approval posts the deductions.
             </p>
-            {requestRosterError?.effectiveDate === effectiveDate && (
-              <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-                {requestRosterError.message}
-              </p>
+            {requestRosterError?.effectiveDate === effectiveDate
+              && requestRosterError?.deductionType === deductionType && (
+              <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+                <span>{requestRosterError.message}</span>
+                <button
+                  type="button"
+                  onClick={() => setRequestRosterRetry((current) => current + 1)}
+                  className="rounded border border-red-300 px-3 py-1.5 font-semibold hover:bg-red-100"
+                >
+                  Retry loading members
+                </button>
+              </div>
             )}
-            {requestRoster?.effective_date === effectiveDate && requestRoster.can_submit === false && (
+            {requestRoster?.effective_date === effectiveDate
+              && requestRoster.deduction_type === deductionType
+              && requestRoster.can_submit === false && (
               <p role="alert" className="mt-3 rounded-lg border border-amber-400 bg-amber-100 px-4 py-3 text-sm font-bold text-amber-950">
-                A payroll request for {requestRoster.payroll_period} has already been {requestRoster.existing_status}. Only one request can be created for each payroll month.
+                A {deductionType} payroll request for {requestRoster.payroll_period} has already been {requestRoster.existing_status}. You can still submit a different deduction type for this period.
               </p>
             )}
             <div className="mt-5 overflow-x-auto">
-              <table className="w-full min-w-[1050px] text-left text-sm">
+              <table className="w-full min-w-[1150px] text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase text-slate-600">
                   <tr>
                     <th className="px-3 py-3">Pick Member</th>
@@ -566,24 +657,35 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                     <th className="px-3 py-3 text-right">Share Quantity</th>
                     <th className="px-3 py-3 text-right">Share Deduction (ETB)</th>
                     <th className="px-3 py-3 text-right">Regular Saving (ETB)</th>
+                    <th className="px-3 py-3 text-right">Loan Repayment (ETB)</th>
                     <th className="px-3 py-3 text-right">Total (ETB)</th>
                     <th className="px-3 py-3 text-right">Remaining Salary (ETB)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {requestRosterLoading ? (
-                    <tr><td colSpan="8" className="px-3 py-6 text-center text-slate-500">Loading active members and salaries…</td></tr>
+                    <tr><td colSpan="9" className="px-3 py-6 text-center text-slate-500">Loading active members and salaries…</td></tr>
                   ) : requestRosterRows.length === 0 ? (
-                    <tr><td colSpan="8" className="px-3 py-6 text-center text-slate-500">No active cooperative members were found.</td></tr>
+                    <tr>
+                      <td colSpan="9" className="px-3 py-6 text-center text-slate-500">
+                        {requestRosterError?.effectiveDate === effectiveDate
+                          && requestRosterError?.deductionType === deductionType
+                          ? 'Could not load active members. Review the error above and retry.'
+                          : 'No active cooperative members were found.'}
+                      </td>
+                    </tr>
                   ) : requestRosterRows.map((row) => {
                     const selected = Boolean(selectedRequestMembers[row.member_id]);
                     const amounts = getRequestAmounts(row);
                     const salary = Number(row.monthly_salary);
                     const hasSalary = Number.isFinite(salary) && salary > 0;
-                    const canEnterShares = deductionType !== 'saving'
+                    const canEnterShares = !['saving', 'loan_repayment'].includes(deductionType)
                       && selected
                       && row.can_purchase_initial_shares;
-                    const canEnterSaving = deductionType !== 'share' && selected;
+                    const canEnterSaving = !['share', 'loan_repayment'].includes(deductionType) && selected;
+                    const canSelectMember = hasSalary
+                      && requestRoster?.can_submit !== false
+                      && (deductionType !== 'loan_repayment' || amounts.loanRepaymentAmount > 0);
                     return (
                       <tr key={row.member_id} className={selected ? 'bg-blue-50/50' : ''}>
                         <td className="px-3 py-3">
@@ -591,7 +693,7 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                             type="checkbox"
                             aria-label={`Include ${row.full_name} in salary deduction request`}
                             checked={selected}
-                            disabled={!hasSalary || requestRoster?.can_submit === false}
+                            disabled={!canSelectMember}
                             onChange={(event) => setSelectedRequestMembers((current) => ({
                               ...current,
                               [row.member_id]: event.target.checked,
@@ -651,9 +753,22 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                             aria-label={`Regular saving amount for ${row.full_name}`}
                           />
                         </td>
+                        <td className="px-3 py-3 text-right tabular-nums">
+                          {formatEtb(amounts.loanRepaymentAmount)}
+                        </td>
                         <td className="px-3 py-3 text-right font-semibold tabular-nums">{formatEtb(amounts.totalAmount)}</td>
                         <td className="px-3 py-3 text-right tabular-nums">
-                          {hasSalary ? formatEtb(salary - amounts.totalAmount) : '—'}
+                          {hasSalary
+                            ? formatEtb(Math.max(
+                              0,
+                              salary - Number(row.prior_period_deducted || 0) - amounts.totalAmount
+                            ))
+                            : '—'}
+                          {Number(row.prior_period_deducted || 0) > 0 && (
+                            <span className="block text-[10px] text-slate-500">
+                              Prior: {formatEtb(row.prior_period_deducted)} ETB
+                            </span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -671,7 +786,7 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
               && selectedRequestRows.length > 0
               && !requestCanSubmit && (
                 <p role="alert" className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                  Each selected member needs a positive deduction that does not exceed their monthly salary. Share quantities must be whole numbers and initial shares can only be purchased once.
+                  Each selected member needs a positive deduction that, combined with prior deductions in this period, does not exceed monthly salary. Share quantities must be whole numbers and initial shares can only be purchased once.
                 </p>
               )}
           </form>
@@ -694,8 +809,12 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
           <section className="my-4 w-full max-w-4xl rounded-xl bg-slate-100 p-4 shadow-xl">
             <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-lg font-bold text-slate-900">Official Receipts · {receiptBatch.payroll_period}</h2>
-                <p className="text-sm text-slate-600">Accountant-issued proof of reconciled payroll deposits.</p>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {officialPayrollReceipt ? 'Accountant Official Receipt' : 'Official Payroll Receipts'} · {receiptBatch.payroll_period}
+                </h2>
+                <p className="text-sm text-slate-600">
+                  Accountant-issued receipt confirming the reconciled payroll deposit, separate from Finance’s bank deposit proof.
+                </p>
               </div>
               <button
                 type="button"
@@ -726,6 +845,14 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                   description: officialPayrollReceipt.description,
                   amount: officialPayrollReceipt.amount,
                   accountantName: officialPayrollReceipt.issued_by_name || 'MAU SACCO Accountant',
+                  isPayrollDepositReceipt: true,
+                  payrollPeriod: officialPayrollReceipt.payroll_period || receiptBatch.payroll_period,
+                  deductionType: formatDeductionType(
+                    officialPayrollReceipt.deduction_type || receiptBatch.deduction_type
+                  ),
+                  submittedByName: officialPayrollReceipt.submitted_by_name || receiptBatch.submitted_by_name,
+                  verifiedByName: officialPayrollReceipt.verified_by_name || receiptBatch.verified_by_name,
+                  depositDate: officialPayrollReceipt.deposit_date || receiptBatch.deposit_date,
                   voucherType: officialPayrollReceipt.voucher_type,
                 }}
               />
@@ -825,13 +952,13 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                     <span className="block font-semibold">{batch.payroll_period}</span>
                     <span className="block text-xs font-normal text-slate-500">
                       {batch.deduction_type
-                        ? `${batch.deduction_type === 'both' ? 'Share + Saving' : batch.deduction_type === 'share' ? 'Share' : 'Saving'} · Effective ${batch.effective_date || '—'}`
+                        ? `${formatDeductionType(batch.deduction_type)} · Effective ${batch.effective_date || '—'}`
                         : 'Legacy payroll batch'}
                     </span>
                   </td>
                   <td className="px-3 py-3">
                     <span className={`rounded-full px-2 py-1 text-xs font-semibold ${
-                      batch.status === 'rejected'
+                      ['rejected', 'returned'].includes(batch.status)
                           ? 'bg-red-100 text-red-700'
                           : ['approved', 'reconciled_receipt_issued'].includes(batch.status)
                             ? 'bg-emerald-100 text-emerald-800'
@@ -843,6 +970,11 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                         ? 'Deposit confirmed · Passbook deductions posted'
                         : t(batch.status || 'approved')}
                     </span>
+                    {batch.status === 'returned' && batch.rejection_reason && (
+                      <p className="mt-1 max-w-xs text-xs text-red-700">
+                        {t('Return reason')}: {batch.rejection_reason}
+                      </p>
+                    )}
                   </td>
                   <td className="px-3 py-3">{batch.member_count}</td>
                   <td className="px-3 py-3">{formatEtb(batch.total_shares)} ETB</td>
@@ -858,7 +990,7 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                       >
                         {batch.status === 'authorized' ? 'View Deduction Order' : t('View Sheet')}
                       </button>
-                      {isFinance && ['submitted', 'submitted_awaiting_receipt'].includes(batch.status) && (
+                      {canViewPayrollDocuments && ['submitted', 'submitted_awaiting_receipt'].includes(batch.status) && (
                         <>
                           <span className="text-xs text-slate-600">
                             {batch.finance_posted_at
@@ -876,12 +1008,12 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                               onClick={() => setProofBatch(batch)}
                               className="rounded border border-blue-300 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-50"
                             >
-                              {t('View Bank Deposit Proof')}
+                              {t('View Finance Bank Deposit Proof')}
                             </button>
                           )}
                         </>
                       )}
-                      {isFinance && ['approved', 'reconciled_receipt_issued'].includes(batch.status) && batch.batch_id && (
+                      {canViewPayrollDocuments && ['approved', 'reconciled_receipt_issued'].includes(batch.status) && batch.batch_id && (
                         <>
                           {batch.deposit_proof_type === 'system_generated' && (
                             <button
@@ -889,18 +1021,18 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                               onClick={() => setProofBatch(batch)}
                               className="rounded border border-blue-300 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-50"
                             >
-                              {t('View Bank Deposit Proof')}
+                              {t('View Finance Bank Deposit Proof')}
                             </button>
                           )}
                           <button
                             type="button"
                             onClick={() => handleViewReceipts(batch)}
                             disabled={receiptsLoading}
-                            className="rounded border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
+                            className="inline-flex items-center rounded bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-800 disabled:opacity-50"
                           >
                             {receiptsLoading
                               ? t('Loading receipt…')
-                              : `${t('Official Receipt')}${batch.official_receipt_no ? ` ${batch.official_receipt_no}` : ''} / ${t('Download')}`}
+                              : `${t('Accountant Official Receipt')}${batch.official_receipt_no ? ` ${batch.official_receipt_no}` : ''} / ${t('Download')}`}
                           </button>
                         </>
                       )}
@@ -953,6 +1085,7 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                                     && Number.isFinite(parsedSalary)
                                     && parsedSalary > 0;
                                   const totalDeduction = Number(member.total_amount || 0);
+                                  const priorDeduction = Number(member.prior_period_deducted || 0);
                                   return (
                                     <tr key={member.member_id}>
                                       <td className="px-3 py-2.5">
@@ -974,7 +1107,14 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                                       <td className="px-3 py-2.5 text-right tabular-nums">{formatEtb(member.loan_repayment_amount)}</td>
                                       <td className="px-3 py-2.5 text-right font-bold tabular-nums text-blue-900">{formatEtb(totalDeduction)}</td>
                                       <td className="px-3 py-2.5 text-right tabular-nums">
-                                        {hasSalary ? formatEtb(parsedSalary - totalDeduction) : '—'}
+                                        {hasSalary
+                                          ? formatEtb(Math.max(0, parsedSalary - priorDeduction - totalDeduction))
+                                          : '—'}
+                                        {priorDeduction > 0 && (
+                                          <span className="block text-[10px] text-slate-500">
+                                            Prior: {formatEtb(priorDeduction)} ETB
+                                          </span>
+                                        )}
                                       </td>
                                     </tr>
                                   );
@@ -985,6 +1125,33 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                         )}
                         {isFinance && batch.status === 'authorized' && (
                           <div className="mt-4 border-t border-slate-200 pt-4">
+                            <form
+                              onSubmit={(event) => handleReturnOrder(event, batch)}
+                              className="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3"
+                            >
+                              <label className="min-w-[220px] flex-1 text-xs font-semibold text-slate-700">
+                                Return to Chairperson
+                                <textarea
+                                  required
+                                  maxLength={500}
+                                  rows={2}
+                                  value={returnReasons[batch.batch_id] || ''}
+                                  onChange={(event) => setReturnReasons((current) => ({
+                                    ...current,
+                                    [batch.batch_id]: event.target.value,
+                                  }))}
+                                  placeholder="Explain why this order needs correction, such as the wrong payroll period."
+                                  className="mt-1 block w-full rounded border border-slate-300 px-2.5 py-2 text-sm"
+                                />
+                              </label>
+                              <button
+                                type="submit"
+                                disabled={returningBatchId !== null || !returnReasons[batch.batch_id]?.trim()}
+                                className="rounded-lg border border-amber-400 bg-white px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {returningBatchId === batch.batch_id ? 'Returning order...' : 'Return to Chairperson'}
+                              </button>
+                            </form>
                             {!breakdownLoaded && (
                               <p role="alert" className="mb-3 text-sm text-amber-800">
                                 The complete member breakdown has not loaded. Refresh payroll history before submitting bank proof.
@@ -1006,10 +1173,28 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                                 <input
                                   required
                                   type="date"
-                                  value={financeForms[batch.batch_id]?.deposit_date || ''}
+                                  min={batch.effective_date || undefined}
+                                  value={financeForms[batch.batch_id]?.deposit_date ?? batch.effective_date ?? ''}
                                   onChange={(event) => updateFinanceForm(batch.batch_id, 'deposit_date', event.target.value)}
-                                  className="mt-1 block rounded border border-slate-300 px-2.5 py-2 text-sm"
+                                  aria-invalid={Boolean(
+                                    batch.effective_date
+                                    && (financeForms[batch.batch_id]?.deposit_date ?? batch.effective_date)
+                                    && (financeForms[batch.batch_id]?.deposit_date ?? batch.effective_date) < batch.effective_date
+                                  )}
+                                  className={`mt-1 block rounded border px-2.5 py-2 text-sm ${
+                                    batch.effective_date
+                                    && (financeForms[batch.batch_id]?.deposit_date ?? batch.effective_date) < batch.effective_date
+                                      ? 'border-red-500'
+                                      : 'border-slate-300'
+                                  }`}
                                 />
+                                {batch.effective_date
+                                  && (financeForms[batch.batch_id]?.deposit_date ?? batch.effective_date) < batch.effective_date
+                                  && (
+                                    <span role="alert" className="mt-1 block max-w-48 text-xs font-semibold text-red-700">
+                                      Deposit Date cannot be before the effective date ({batch.effective_date}).
+                                    </span>
+                                  )}
                               </label>
                               <button
                                 type="submit"

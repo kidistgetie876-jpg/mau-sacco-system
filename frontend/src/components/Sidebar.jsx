@@ -3,7 +3,6 @@ import {
   Activity,
   Archive,
   Banknote,
-  BarChart3,
   BookOpen,
   CalendarCheck,
   CalendarDays,
@@ -46,15 +45,15 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
   const canSeePolicySettings = canShow('policy_settings', isChairperson);
   const canSeeBankAccount = canShow('bank_account_configuration', isChairperson);
   const canSeeMembers = canShow('members', ['chairperson', 'accountant', 'finance', 'loan_committee', 'auditor'].includes(user.role));
-  const canSeeSavings = canShow('savings', !isAdmin && !isFinance);
+  const canSeeSavings = canShow('savings', !isAdmin && !isFinance && !isChairperson);
   const canSeeBankSlips = canShow('bank_slips', user.role === 'member');
   const canSeePassbook = canShow('passbook', !isAdmin && !isFinance);
   const canSeeLoans = canShow('loans', !isAdmin && !isFinance);
   const canSeePayroll = canShow('payroll', ['finance', 'accountant', 'chairperson', 'auditor'].includes(user.role));
   const canSeeLedger = canShow('ledger', ['accountant', 'chairperson', 'auditor'].includes(user.role));
+  const canSeeSaccoLedger = canShow('sacco_ledger', ['finance', 'accountant', 'chairperson', 'auditor'].includes(user.role));
   const canVerifyBankSlips = canShow('accountant_bank_slips', user.role === 'accountant');
   const canSeeOfficialVouchers = canShow('accountant_vouchers', ['accountant', 'chairperson', 'auditor'].includes(user.role));
-  const canSeeReports = canShow('reports', ['chairperson', 'accountant', 'auditor'].includes(user.role));
   const canSeeStoredSlips = canShow('stored_slips', ['member', 'finance', 'accountant', 'chairperson'].includes(user.role));
   const canSeeShareCommitments = canShow('share_commitments', ['member', 'chairperson', 'finance'].includes(user.role));
   const canSeeOpeningCapital = canShow('opening_capital', isFinance);
@@ -105,10 +104,10 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
       icon: FileSpreadsheet,
       items: [
         canSeePayroll && { tab: 'payroll', label: t('Monthly Payroll'), icon: CalendarCheck },
+        canSeeSaccoLedger && { tab: 'sacco_ledger', label: t('SACCO Ledger / Financial Activity Book'), icon: BookOpen },
         canSeeLedger && { tab: 'ledger', label: t('Ledger & Audit'), icon: FileSpreadsheet },
         canVerifyBankSlips && { tab: 'accountant_bank_slips', label: t('Bank Slip / Payroll Verification'), icon: ClipboardCheck },
         canSeeOfficialVouchers && { tab: 'accountant_vouchers', label: t('Official Vouchers'), icon: FileCheck2 },
-        canSeeReports && { tab: 'reports', label: t('Cooperative Reports'), icon: BarChart3 },
       ].filter(Boolean),
     },
     {
@@ -151,8 +150,8 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
     canSeePassbook,
     canSeePayroll,
     canSeePolicySettings,
-    canSeeReports,
     canSeeSavings,
+    canSeeSaccoLedger,
     canSeeShareCommitments,
     canSeeStoredSlips,
     canSeeSystemLockdown,
