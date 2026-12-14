@@ -90,10 +90,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
   const selectedMemberData = currentPassbookMember || (isMember ? memberProfile : selectedMember);
   const selectedInterestPreference =
     selectedMemberData?.interest_preference === 'interest_free' ? 'interest_free' : 'conventional';
-  const selectedSavingType =
-    selectedMemberData?.monthly_saving_type === 'non_regular_saving'
-      ? 'Non-Regular'
-      : 'Regular';
   const selectedMemberCombinedTotal = Number((
     Number(selectedMemberData?.regular_saving_balance ?? 0) +
     Number(selectedMemberData?.non_regular_saving_balance ?? 0) +
@@ -117,11 +113,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
   const [savingPlanType, setSavingPlanType] = useState('regular_saving');
   const [interestPreference, setInterestPreference] = useState('conventional');
   const [savingPlanSubmitting, setSavingPlanSubmitting] = useState(false);
-  const [withdrawalRequests, setWithdrawalRequests] = useState([]);
-  const [withdrawalAmount, setWithdrawalAmount] = useState('');
-  const [withdrawalReason, setWithdrawalReason] = useState('');
-  const [withdrawalDate, setWithdrawalDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [withdrawalSubmitting, setWithdrawalSubmitting] = useState(false);
   const [sharePurchaseSubmitting, setSharePurchaseSubmitting] = useState(false);
   const [lastReceipt, setLastReceipt] = useState(null);
   const requestedShareQuantity = isMember
@@ -190,14 +181,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
     };
   }, [isMember, memberProfile?.id, memberProfile?.requested_share_count, onNotify, t]);
 
-  useEffect(() => {
-    if (!isMember) return;
-    api.get('/savings/withdrawal-requests')
-      .then((response) => setWithdrawalRequests(Array.isArray(response.data) ? response.data : []))
-      .catch((error) => {
-        onNotify('error', error.response?.data?.error || t('Unable to load withdrawal requests.'));
-      });
-  }, [isMember, onNotify, t]);
   const loadPassbook = async (id) => {
     if (!id) return;
     try {
@@ -483,33 +466,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
       onNotify('error', err.response?.data?.error || 'Failed to update monthly saving plan.');
     } finally {
       setSavingPlanSubmitting(false);
-    }
-  };
-
-  const handleWithdrawalRequest = async (event) => {
-    event.preventDefault();
-    const amount = Number(withdrawalAmount);
-    if (!Number.isFinite(amount) || amount <= 0 || !withdrawalReason.trim() || !withdrawalDate) {
-      onNotify('error', t('Enter a valid amount, reason, and request date.'));
-      return;
-    }
-    setWithdrawalSubmitting(true);
-    try {
-      const response = await api.post('/savings/withdrawal-requests', {
-        amount,
-        reason: withdrawalReason.trim(),
-        requested_date: withdrawalDate,
-      });
-      setWithdrawalAmount('');
-      setWithdrawalReason('');
-      const requestsResponse = await api.get('/savings/withdrawal-requests');
-      setWithdrawalRequests(Array.isArray(requestsResponse.data) ? requestsResponse.data : []);
-      onNotify('success', response.data.message);
-      await onRefresh();
-    } catch (error) {
-      onNotify('error', error.response?.data?.error || t('Failed to submit withdrawal request.'));
-    } finally {
-      setWithdrawalSubmitting(false);
     }
   };
 
@@ -871,121 +827,6 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-900">
           Please purchase your initial share(s) first before starting savings.
         </div>
-      )}
-
-      {isMember && selectedMemberId && selectedMemberIsActive && (
-        <section className="rounded-xl border border-amber-200 bg-white p-6 shadow-sm">
-          <h3 className="text-lg font-bold text-slate-800">{t('Request Regular Savings Withdrawal')}</h3>
-          <p className="mt-1 text-sm text-slate-600">
-            {t('Regular savings are not withdrawn directly. Submit a reasoned request for Chairperson review; approved requests go to the Accountant for payment and voucher issuance.')}
-          </p>
-          <p className="mt-2 text-sm font-semibold text-slate-700">
-            {t('Available regular savings')}: {Number(selectedMemberData?.regular_saving_balance || 0).toLocaleString()} ETB
-          </p>
-          <form onSubmit={handleWithdrawalRequest} className="mt-4 grid gap-4 md:grid-cols-2">
-            <div>
-              <label htmlFor="withdrawal-member-id" className="mb-1 block text-xs font-semibold text-slate-600">
-                {t('Member ID')}
-              </label>
-              <input
-                id="withdrawal-member-id"
-                value={selectedMemberData?.member_code || selectedMemberData?.id || ''}
-                readOnly
-                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label htmlFor="withdrawal-amount" className="mb-1 block text-xs font-semibold text-slate-600">
-                {t('Amount to withdraw (ETB)')}
-              </label>
-              <input
-                id="withdrawal-amount"
-                type="number"
-                min="0.01"
-                max={Number(selectedMemberData?.regular_saving_balance || 0)}
-                step="0.01"
-                required
-                value={withdrawalAmount}
-                onChange={(event) => setWithdrawalAmount(event.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label htmlFor="withdrawal-date" className="mb-1 block text-xs font-semibold text-slate-600">
-                {t('Request date')}
-              </label>
-              <input
-                id="withdrawal-date"
-                type="date"
-                required
-                value={withdrawalDate}
-                onChange={(event) => setWithdrawalDate(event.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label htmlFor="withdrawal-reason" className="mb-1 block text-xs font-semibold text-slate-600">
-                {t('Reason for withdrawal')}
-              </label>
-              <textarea
-                id="withdrawal-reason"
-                required
-                maxLength="1000"
-                rows="2"
-                value={withdrawalReason}
-                onChange={(event) => setWithdrawalReason(event.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="md:col-span-2">
-              <button
-                type="submit"
-                disabled={withdrawalSubmitting}
-                className="rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {withdrawalSubmitting ? t('Submitting…') : t('Submit Withdrawal Request')}
-              </button>
-            </div>
-          </form>
-          <div className="mt-6 border-t border-slate-200 pt-4">
-            <h4 className="font-semibold text-slate-800">{t('My Withdrawal Requests')}</h4>
-            {withdrawalRequests.length === 0 ? (
-              <p className="mt-2 text-sm text-slate-500">{t('No withdrawal requests yet.')}</p>
-            ) : (
-              <div className="mt-3 space-y-2">
-                {withdrawalRequests.map((request) => (
-                  <article key={request.id} className="rounded-lg border border-slate-200 p-3 text-sm">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold">{Number(request.amount).toLocaleString()} ETB · {request.requested_date}</span>
-                      <span className={`rounded-full px-2 py-1 text-xs font-semibold ${
-                        request.status === 'Approved'
-                          ? 'bg-green-100 text-green-800'
-                          : request.status === 'Rejected'
-                            ? 'bg-red-100 text-red-800'
-                            : 'bg-amber-100 text-amber-800'
-                      }`}>{t(request.status)}</span>
-                    </div>
-                    <p className="mt-1 text-slate-600">{request.reason}</p>
-                    {request.threshold_exception ? (
-                      <p className="mt-1 text-xs font-semibold text-amber-800">
-                        {t('This request falls below the configured savings threshold and requires exception review.')}
-                      </p>
-                    ) : null}
-                    {request.status === 'Rejected' && (request.rejection_reason || request.review_note) ? (
-                      <p className="mt-2 rounded border border-red-200 bg-red-50 p-2 text-xs text-red-800">
-                        <span className="font-semibold">{t('Rejection Reason')}:</span> {request.rejection_reason || request.review_note}
-                      </p>
-                    ) : null}
-                    {request.status !== 'Rejected' && request.review_note ? (
-                      <p className="mt-1 text-xs text-slate-500">{t('Review note')}: {request.review_note}</p>
-                    ) : null}
-                    {request.voucher_no ? <p className="mt-1 text-xs text-slate-500">{t('Payment Voucher')}: {request.voucher_no}</p> : null}
-                  </article>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
       )}
 
       {isMember && selectedMemberId && selectedMemberIsActive && (

@@ -97,10 +97,20 @@ router.get('/profile', authenticateToken, (req, res) => {
   res.json({ user: req.user });
 });
 
+router.get('/next-employee-id', authenticateToken, authorizeRoles('admin'), (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    return res.json({ nextEmployeeId: nextEmployeeId() });
+  } catch (error) {
+    return res.status(500).json({ error: `Could not determine the next employee ID: ${error.message}` });
+  }
+});
+
 router.get('/', authenticateToken, authorizeRoles('admin'), (req, res) => {
   const users = db
-    .prepare('SELECT id, username, full_name, email, role, is_active, profile_photo_url, created_at FROM users ORDER BY id DESC')
+    .prepare('SELECT id, username, full_name, email, employee_id, role, is_active, profile_photo_url, created_at FROM users ORDER BY id DESC')
     .all();
+  res.set('Cache-Control', 'no-store');
   res.json(users);
 });
 
@@ -203,7 +213,7 @@ router.put('/:id/email', authenticateToken, authorizeRoles('admin'), (req, res) 
   }
 });
 
-router.put('/:id', authenticateToken, authorizeRoles('admin'), (req, res) => {
+function updateUserAccount(req, res) {
   const userId = Number(req.params.id);
   if (!Number.isSafeInteger(userId) || userId < 1) {
     return res.status(400).json({ error: 'A valid user ID is required.' });
@@ -215,6 +225,15 @@ router.put('/:id', authenticateToken, authorizeRoles('admin'), (req, res) => {
     : '';
   const submittedEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const email = submittedEmail || null;
+  const employeeIdKey = Object.prototype.hasOwnProperty.call(req.body || {}, 'employee_id')
+    ? 'employee_id'
+    : Object.prototype.hasOwnProperty.call(req.body || {}, 'employeeId')
+      ? 'employeeId'
+      : null;
+  const hasEmployeeId = employeeIdKey !== null;
+  const submittedEmployeeId = hasEmployeeId && typeof req.body[employeeIdKey] === 'string'
+    ? req.body[employeeIdKey].trim()
+    : '';
   const role = req.body?.role;
   const status = req.body?.status;
   if (
@@ -237,6 +256,15 @@ router.put('/:id', authenticateToken, authorizeRoles('admin'), (req, res) => {
       error: 'Enter a valid email address ending in @mkau.edu.et or @gmail.com, or leave it blank.',
     });
   }
+  if (
+    hasEmployeeId &&
+    (typeof req.body[employeeIdKey] !== 'string' ||
+      submittedEmployeeId.length > 64 ||
+      /[\u0000-\u001f\u007f]/.test(submittedEmployeeId))
+  ) {
+    return res.status(400).json({ error: 'Employee ID must be 64 characters or fewer and contain no control characters.' });
+  }
+  const employeeId = hasEmployeeId ? submittedEmployeeId || null : undefined;
   if (!ALLOWED_ROLES.includes(role)) {
     return res.status(400).json({ error: 'Choose a valid user role.' });
   }
@@ -255,7 +283,7 @@ router.put('/:id', authenticateToken, authorizeRoles('admin'), (req, res) => {
   db.exec('BEGIN IMMEDIATE');
   try {
     const targetUser = db.prepare(`
-      SELECT id, username, role, is_active, email
+      SELECT id, username, role, is_active, email, employee_id
       FROM users
       WHERE id = ?
     `).get(userId);
@@ -280,6 +308,16 @@ router.put('/:id', authenticateToken, authorizeRoles('admin'), (req, res) => {
         return res.status(409).json({ error: 'That email is already assigned to another user.' });
       }
     }
+    if (employeeId) {
+      const duplicateEmployeeId = db.prepare(`
+        SELECT id FROM users
+        WHERE lower(trim(employee_id)) = lower(trim(?)) AND id != ?
+      `).get(employeeId, userId);
+      if (duplicateEmployeeId) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'That employee ID is already assigned to another user.' });
+      }
+    }
 
     const leavesActiveAdminRole =
       targetUser.role === 'admin' &&
@@ -297,10 +335,19 @@ router.put('/:id', authenticateToken, authorizeRoles('admin'), (req, res) => {
 
     db.prepare(`
       UPDATE users
-      SET full_name = ?, username = ?, email = ?, role = ?, is_active = ?,
+      SET full_name = ?, username = ?, email = ?, employee_id = ?, role = ?, is_active = ?,
           status = ?, updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
-    `).run(fullName, username, email, role, isActive ? 1 : 0, isActive ? 'Active' : 'Inactive', userId);
+    `).run(
+      fullName,
+      username,
+      email,
+      employeeId === undefined ? targetUser.employee_id : employeeId,
+      role,
+      isActive ? 1 : 0,
+      isActive ? 'Active' : 'Inactive',
+      userId
+    );
     db.prepare(`
       UPDATE university_staff SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?
     `).run(isActive ? 'Active' : 'Inactive', userId);
@@ -309,7 +356,7 @@ router.put('/:id', authenticateToken, authorizeRoles('admin'), (req, res) => {
     }
     logAudit(req.user.id, 'UPDATE_USER_ACCOUNT', 'users', userId, `Updated account details for ${username}.`);
     const updatedUser = db.prepare(`
-      SELECT id, username, full_name, email, role, is_active, profile_photo_url, created_at
+      SELECT id, username, full_name, email, employee_id, role, is_active, profile_photo_url, created_at
       FROM users WHERE id = ?
     `).get(userId);
     db.exec('COMMIT');
@@ -325,30 +372,136 @@ router.put('/:id', authenticateToken, authorizeRoles('admin'), (req, res) => {
     if (/UNIQUE constraint failed: users\.(username|email)/i.test(error.message)) {
       return res.status(409).json({ error: 'Username or email is already assigned to another user.' });
     }
+    if (/idx_users_employee_id/i.test(error.message)) {
+      return res.status(409).json({ error: 'That employee ID is already assigned to another user.' });
+    }
     return res.status(500).json({ error: `User account could not be updated: ${error.message}` });
   }
-});
+}
+
+router.route('/:id')
+  .put(authenticateToken, authorizeRoles('admin'), updateUserAccount)
+  .patch(authenticateToken, authorizeRoles('admin'), updateUserAccount);
+
+function nextEmployeeId() {
+  const existingEmployeeIds = db.prepare(`
+    SELECT employee_id FROM users WHERE employee_id IS NOT NULL
+    UNION ALL
+    SELECT employee_id FROM university_staff WHERE employee_id IS NOT NULL
+  `).all();
+  let highestNumber = 0;
+  for (const { employee_id: employeeId } of existingEmployeeIds) {
+    const match = typeof employeeId === 'string' && employeeId.trim().match(/^MAU(\d+)$/i);
+    if (match) highestNumber = Math.max(highestNumber, Number(match[1]));
+  }
+  if (!Number.isSafeInteger(highestNumber + 1)) {
+    throw new Error('The next MAU employee ID exceeds the supported numeric range.');
+  }
+
+  let nextNumber = highestNumber + 1;
+  let candidate;
+  const isAssigned = db.prepare(`
+    SELECT 1 FROM users WHERE lower(trim(employee_id)) = lower(trim(?))
+    UNION ALL
+    SELECT 1 FROM university_staff WHERE lower(trim(employee_id)) = lower(trim(?))
+    LIMIT 1
+  `);
+  while (true) {
+    candidate = `MAU${String(nextNumber).padStart(5, '0')}`;
+    if (!isAssigned.get(candidate, candidate)) return candidate;
+    nextNumber += 1;
+    if (!Number.isSafeInteger(nextNumber)) {
+      throw new Error('The next MAU employee ID exceeds the supported numeric range.');
+    }
+  }
+}
 
 router.post('/', authenticateToken, authorizeRoles('admin'), (req, res) => {
-  const { username, password, full_name, role } = req.body;
-  if (!username || !password || !full_name || !ALLOWED_ROLES.includes(role)) {
+  const body = req.body || {};
+  const { username, password, full_name, role } = body;
+  if (
+    typeof username !== 'string' ||
+    typeof password !== 'string' ||
+    typeof full_name !== 'string' ||
+    !username.trim() ||
+    !password ||
+    !full_name.trim() ||
+    !ALLOWED_ROLES.includes(role)
+  ) {
     return res.status(400).json({ error: 'Valid full name, username, password, and role are required.' });
   }
-
-  const existing = db.prepare('SELECT id FROM users WHERE username = ?').get(username.trim());
-  if (existing) {
-    return res.status(409).json({ error: 'Username already exists.' });
+  const cleanUsername = username.trim();
+  const cleanFullName = full_name.trim();
+  const submittedEmployeeId = body.employee_id ?? body.employeeId;
+  if (
+    submittedEmployeeId !== undefined &&
+    (typeof submittedEmployeeId !== 'string' ||
+      submittedEmployeeId.trim().length > 64 ||
+      /[\u0000-\u001f\u007f]/.test(submittedEmployeeId))
+  ) {
+    return res.status(400).json({ error: 'Employee ID must be 64 characters or fewer and contain no control characters.' });
   }
+  const cleanEmployeeId = typeof submittedEmployeeId === 'string' && submittedEmployeeId.trim()
+    ? submittedEmployeeId.trim()
+    : null;
 
-  const hash = bcrypt.hashSync(password, 10);
-  const result = db
-    .prepare('INSERT INTO users (username, password_hash, full_name, role) VALUES (?, ?, ?, ?)')
-    .run(username.trim(), hash, full_name.trim(), role);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const existing = db.prepare(`
+      SELECT id FROM users WHERE lower(trim(username)) = lower(trim(?))
+    `).get(cleanUsername);
+    if (existing) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({ error: 'Username already exists.' });
+    }
 
-  const newId = Number(result.lastInsertRowid);
-  logAudit(req.user.id, 'CREATE_USER', 'users', newId, `Created ${role} user: ${username}`);
+    const employeeId = cleanEmployeeId || nextEmployeeId();
+    const duplicateEmployeeId = db.prepare(`
+      SELECT 1 FROM users WHERE lower(trim(employee_id)) = lower(trim(?))
+      UNION ALL
+      SELECT 1 FROM university_staff WHERE lower(trim(employee_id)) = lower(trim(?))
+      LIMIT 1
+    `).get(employeeId, employeeId);
+    if (duplicateEmployeeId) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({ error: 'That employee ID is already assigned to a user or staff record.' });
+    }
 
-  res.status(201).json({ id: newId, username: username.trim(), full_name: full_name.trim(), role });
+    const hash = bcrypt.hashSync(password, 10);
+    const result = db.prepare(`
+      INSERT INTO users (username, password_hash, full_name, employee_id, role)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(cleanUsername, hash, cleanFullName, employeeId, role);
+    const newId = Number(result.lastInsertRowid);
+    const createdUser = db.prepare(`
+      SELECT id, username, full_name, email, employee_id, role, is_active, profile_photo_url, created_at
+      FROM users WHERE id = ?
+    `).get(newId);
+    const nextEmployeeIdValue = nextEmployeeId();
+    logAudit(req.user.id, 'CREATE_USER', 'users', newId, `Created ${role} user: ${cleanUsername}`);
+    db.exec('COMMIT');
+    return res.status(201).json({
+      message: `User account created with employee ID ${employeeId}.`,
+      user: createdUser,
+      next_employee_id: nextEmployeeIdValue,
+      ...createdUser,
+    });
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch (rollbackError) {
+      return res.status(500).json({
+        error: `User account creation failed and database rollback could not complete: ${rollbackError.message}`,
+      });
+    }
+    if (/UNIQUE constraint failed: users\.username/i.test(error.message)) {
+      return res.status(409).json({ error: 'Username already exists.' });
+    }
+    if (/idx_users_employee_id|idx_university_staff_employee_id/i.test(error.message)) {
+      return res.status(409).json({ error: 'That employee ID is already assigned to a user or staff record.' });
+    }
+    return res.status(500).json({ error: `User account could not be created: ${error.message}` });
+  }
 });
 
 router.patch('/:id/status', authenticateToken, authorizeRoles('admin'), (req, res) => {

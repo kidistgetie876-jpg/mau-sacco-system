@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarDays, Download, Eye, FileText, Trash2, X } from 'lucide-react';
+import { CalendarDays, Download, Eye, FileText, Info, Trash2, X } from 'lucide-react';
 import api from '../../api/client';
 import { useLanguage } from '../../i18n/useLanguage';
 import StoredSlipDocument from '../../components/StoredSlipDocument';
@@ -9,6 +9,54 @@ const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
+
+function getStoredSlipLabels(slip) {
+  const sourceType = String(slip.source_type || '').toLowerCase();
+  const documentType = slip.document_type || (
+    sourceType === 'official_receipt'
+      ? 'official_receipt'
+      : sourceType === 'payroll_deposit_proof'
+        ? 'payroll_slip'
+        : sourceType === 'verified_bank_slip'
+          ? 'bank_slip'
+          : 'stored_document'
+  );
+  const payrollSaving = ['saving', 'both'].includes(
+    String(slip.payroll_deduction_type || '').toLowerCase()
+  );
+  const accountType = String(slip.resolved_account_type || slip.account_type || '').toLowerCase();
+  const description = `${slip.category || ''} ${slip.description || ''}`.toLowerCase();
+  const savingType = accountType === 'regular_saving' || (!accountType && payrollSaving)
+    ? 'Regular Saving'
+    : accountType === 'non_regular_saving' || (!accountType && /non.?regular/.test(description))
+      ? 'Non-Regular Saving'
+      : accountType === 'share' || /share capital|share purchase/.test(description)
+        ? 'Share Capital'
+        : 'Saving type unavailable';
+
+  const transactionType = String(slip.resolved_transaction_type || slip.transaction_type || '').toLowerCase();
+  const isWithdrawal = transactionType === 'withdrawal' ||
+    String(slip.voucher_type || '').toLowerCase() === 'payment' ||
+    /\bwithdrawal\b/.test(description);
+  const isDeposit = transactionType === 'deposit' ||
+    documentType === 'payroll_slip' ||
+    documentType === 'bank_slip' ||
+    String(slip.voucher_type || '').toLowerCase() === 'receipt';
+  const transactionLabel = isWithdrawal
+    ? 'Withdrawal'
+    : isDeposit
+      ? 'Deposit'
+      : 'Transaction type unavailable';
+  const documentLabel = documentType === 'official_receipt'
+    ? 'Official Receipt'
+    : documentType === 'bank_slip'
+      ? 'Bank Slip'
+      : documentType === 'payroll_slip'
+        ? 'Payroll Slip'
+        : 'Stored Document';
+
+  return { documentLabel, savingType, transactionLabel };
+}
 
 export default function StoreSlipPage({ settings = [], user, onNotify }) {
   const { t } = useLanguage();
@@ -21,6 +69,7 @@ export default function StoreSlipPage({ settings = [], user, onNotify }) {
   const [loadingSlips, setLoadingSlips] = useState(false);
   const [pageError, setPageError] = useState('');
   const [documentPreview, setDocumentPreview] = useState(null);
+  const [detailsSlip, setDetailsSlip] = useState(null);
   const [deletingSlipId, setDeletingSlipId] = useState(null);
 
   const years = useMemo(
@@ -253,6 +302,7 @@ export default function StoreSlipPage({ settings = [], user, onNotify }) {
                 {slips.map((slip) => {
                   const isFinanceProof = slip.source_type === 'payroll_deposit_proof';
                   const isPayrollReceipt = slip.source_type === 'official_receipt' && Boolean(slip.payroll_batch_id);
+                  const slipLabels = getStoredSlipLabels(slip);
                   return (
                   <article
                     key={slip.id}
@@ -276,13 +326,19 @@ export default function StoreSlipPage({ settings = [], user, onNotify }) {
                                 ? 'bg-emerald-100 text-emerald-900 ring-1 ring-inset ring-emerald-300'
                                 : 'bg-slate-100 text-slate-700'
                           }`}>
-                            {t(isPayrollReceipt
-                              ? 'Official Receipt (Accountant)'
-                              : isFinanceProof
-                                ? 'Bank Deposit Proof (Finance)'
-                                : slip.source_type === 'official_receipt'
-                                  ? 'Official receipt'
-                                  : 'Verified bank deposit slip')}
+                            {t(slipLabels.documentLabel)}
+                          </span>
+                          <span className="inline-flex rounded-full bg-violet-50 px-2.5 py-1 text-[11px] font-bold text-violet-900 ring-1 ring-inset ring-violet-200">
+                            {t(slipLabels.savingType)}
+                          </span>
+                          <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold ring-1 ring-inset ${
+                            slipLabels.transactionLabel === 'Withdrawal'
+                              ? 'bg-rose-50 text-rose-900 ring-rose-200'
+                              : slipLabels.transactionLabel === 'Deposit'
+                                ? 'bg-teal-50 text-teal-900 ring-teal-200'
+                                : 'bg-slate-100 text-slate-700 ring-slate-200'
+                          }`}>
+                            {t(slipLabels.transactionLabel)}
                           </span>
                           {slip.member_name && <span className="text-sm text-slate-600">{slip.member_name}</span>}
                         </div>
@@ -302,6 +358,14 @@ export default function StoreSlipPage({ settings = [], user, onNotify }) {
                           </span>
                         </div>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => setDetailsSlip(slip)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-sm font-semibold text-violet-900 hover:bg-violet-100"
+                      >
+                        <Info size={16} aria-hidden="true" />
+                        {t('Type & Details')}
+                      </button>
                       {slip.bank_document_filename && (
                         <button
                           type="button"
@@ -394,6 +458,81 @@ export default function StoreSlipPage({ settings = [], user, onNotify }) {
           </div>
         </div>
       )}
+      {detailsSlip && (() => {
+        const detailLabels = getStoredSlipLabels(detailsSlip);
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="stored-slip-details-title"
+            onClick={() => setDetailsSlip(null)}
+          >
+            <section
+              className="w-full max-w-lg rounded-xl bg-white p-6 shadow-2xl"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h2 id="stored-slip-details-title" className="text-lg font-bold text-slate-950">
+                    {t('Stored Slip Type & Details')}
+                  </h2>
+                  <p className="mt-1 break-all text-sm text-slate-600">
+                    {detailsSlip.document_number || detailsSlip.bank_reference || t('Stored Slip')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label={t('Close')}
+                  onClick={() => setDetailsSlip(null)}
+                  className="rounded-lg border border-slate-300 p-2 text-slate-600 hover:bg-slate-50"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <dl className="mt-5 space-y-3 rounded-lg bg-slate-50 p-4 text-sm">
+                <div className="flex flex-wrap justify-between gap-2">
+                  <dt className="font-semibold text-slate-600">{t('File / Document Type')}</dt>
+                  <dd className="font-bold text-slate-900">{t(detailLabels.documentLabel)}</dd>
+                </div>
+                <div className="flex flex-wrap justify-between gap-2">
+                  <dt className="font-semibold text-slate-600">{t('Saving Type')}</dt>
+                  <dd className="font-bold text-slate-900">{t(detailLabels.savingType)}</dd>
+                </div>
+                <div className="flex flex-wrap justify-between gap-2">
+                  <dt className="font-semibold text-slate-600">{t('Transaction Type')}</dt>
+                  <dd className="font-bold text-slate-900">{t(detailLabels.transactionLabel)}</dd>
+                </div>
+                <div className="flex flex-wrap justify-between gap-2">
+                  <dt className="font-semibold text-slate-600">{t('Member')}</dt>
+                  <dd className="font-bold text-slate-900">{detailsSlip.member_name || t('Not recorded')}</dd>
+                </div>
+                <div className="flex flex-wrap justify-between gap-2">
+                  <dt className="font-semibold text-slate-600">{t('Amount')}</dt>
+                  <dd className="font-bold text-slate-900">
+                    {Number(detailsSlip.amount || 0).toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+                  </dd>
+                </div>
+                <div className="flex flex-wrap justify-between gap-2">
+                  <dt className="font-semibold text-slate-600">{t('Reference')}</dt>
+                  <dd className="break-all text-right font-medium text-slate-900">
+                    {detailsSlip.bank_reference || detailsSlip.system_reference || t('Not recorded')}
+                  </dd>
+                </div>
+              </dl>
+              <div className="mt-5 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setDetailsSlip(null)}
+                  className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
+                >
+                  {t('Close')}
+                </button>
+              </div>
+            </section>
+          </div>
+        );
+      })()}
     </div>
   );
 }

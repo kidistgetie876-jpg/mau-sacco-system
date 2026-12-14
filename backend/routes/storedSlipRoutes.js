@@ -82,11 +82,33 @@ router.get(
         batch.deduction_type AS payroll_deduction_type,
         batch.deposit_date AS payroll_deposit_date,
         submitter.full_name AS payroll_submitted_by_name,
-        reviewer.full_name AS payroll_verified_by_name
+        reviewer.full_name AS payroll_verified_by_name,
+        COALESCE(s.account_type, receipt_transaction.account_type, source_bank_slip.account_type,
+          CASE WHEN batch.deduction_type IN ('saving', 'both') THEN 'regular_saving' END
+        ) AS resolved_account_type,
+        COALESCE(s.transaction_type, receipt_transaction.tx_type, source_bank_slip.transaction_type,
+          CASE WHEN receipt_voucher.voucher_type = 'payment' THEN 'withdrawal'
+            WHEN s.source_type = 'payroll_deposit_proof'
+              OR receipt_voucher.voucher_type = 'receipt'
+              OR s.source_type = 'verified_bank_slip'
+            THEN 'deposit' END
+        ) AS resolved_transaction_type,
+        CASE
+          WHEN s.source_type = 'payroll_deposit_proof' THEN 'payroll_slip'
+          WHEN s.source_type = 'official_receipt' THEN 'official_receipt'
+          WHEN s.source_type = 'verified_bank_slip' THEN 'bank_slip'
+          ELSE 'stored_document'
+        END AS document_type
       FROM stored_slips s
       LEFT JOIN payroll_approval_batches batch ON batch.id = s.payroll_batch_id
       LEFT JOIN users submitter ON submitter.id = batch.submitted_by
       LEFT JOIN users reviewer ON reviewer.id = batch.reviewed_by
+      LEFT JOIN financial_vouchers receipt_voucher
+        ON s.source_type = 'official_receipt' AND receipt_voucher.id = s.source_id
+      LEFT JOIN passbook_transactions receipt_transaction
+        ON receipt_transaction.id = receipt_voucher.passbook_transaction_id
+      LEFT JOIN bank_slips source_bank_slip
+        ON s.source_type = 'verified_bank_slip' AND source_bank_slip.id = s.source_id
       WHERE ${scope.sql}
         AND s.archive_year = ? AND s.archive_month = ?
         AND NOT EXISTS (

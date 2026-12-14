@@ -65,7 +65,7 @@ export default function NonRegularSavingDepositSlips({ user, onNotify, refreshKe
             <article key={slip.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3">
               <div>
                 <p className="font-semibold text-slate-900">
-                  {slip.system_reference || `Bank Slip #${slip.id}`}
+                  {slip.system_reference || `Submission #${slip.id}`} · {slip.bank_reference}
                   <span className={`ml-2 rounded-full px-2 py-0.5 text-xs ${
                     slip.status === 'approved'
                       ? 'bg-emerald-100 text-emerald-800'
@@ -77,7 +77,7 @@ export default function NonRegularSavingDepositSlips({ user, onNotify, refreshKe
                   </span>
                 </p>
                 <p className="mt-1 text-sm text-slate-600">
-                  {formatAmount(slip.amount)} ETB · Effective {slip.effective_deposit_date} · Bank ref {slip.bank_reference}
+                  {slip.transaction_type === 'withdrawal' ? 'Withdrawal' : 'Deposit'} · {formatAmount(slip.amount)} ETB · Effective {slip.effective_deposit_date} · Bank ref {slip.bank_reference}
                 </p>
                 {slip.decision_reason && (
                   <p className="mt-1 text-sm text-rose-700">Accountant return reason: {slip.decision_reason}</p>

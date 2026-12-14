@@ -72,7 +72,7 @@ export default function NonRegularSavingDepositReview({ onNotify }) {
         <div>
           <h2 className="text-lg font-bold text-slate-900">Non-Regular Saving Bank Slips — Accountant Approval</h2>
           <p className="text-sm text-slate-600">
-            Approve a submitted slip to post the effective-date passbook deposit, SACCO Ledger inflow, and Official Receipt.
+            Approve a submitted slip to post its effective-date passbook and SACCO Ledger transaction and issue the appropriate official voucher.
           </p>
         </div>
       </div>
@@ -90,7 +90,7 @@ export default function NonRegularSavingDepositReview({ onNotify }) {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h3 className="font-semibold text-slate-900">
-                    {deposit.member_name} ({deposit.member_code}) · {deposit.system_reference || `Bank Slip #${deposit.id}`}
+                    {deposit.member_name} ({deposit.member_code}) · {deposit.transaction_type === 'withdrawal' ? 'Withdrawal' : 'Deposit'} · {deposit.system_reference || `Submission #${deposit.id}`}
                   </h3>
                   <p className="mt-1 text-sm text-slate-600">
                     {Number(deposit.amount).toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB · Effective {deposit.effective_deposit_date}
@@ -120,7 +120,7 @@ export default function NonRegularSavingDepositReview({ onNotify }) {
                   />
                 </label>
                 <button className="self-end rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" type="button" disabled={busyId === deposit.id} onClick={() => void act(deposit, 'approve')}>
-                  {busyId === deposit.id ? 'Processing…' : 'Approve & Issue Official Receipt'}
+                  {busyId === deposit.id ? 'Processing…' : deposit.transaction_type === 'withdrawal' ? 'Approve & Issue Payment Voucher' : 'Approve & Issue Official Receipt'}
                 </button>
                 <button className="self-end rounded-lg border border-rose-300 px-4 py-2 text-sm font-semibold text-rose-700 disabled:opacity-50" type="button" disabled={busyId === deposit.id || !String(reasons[deposit.id] || '').trim()} onClick={() => void act(deposit, 'return')}>
                   Return to Member

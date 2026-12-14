@@ -26,6 +26,7 @@ import BackupPage from './pages/settings/BackupPage';
 import ActivityLogsPage from './pages/settings/ActivityLogsPage';
 import SavingMonthlyManagementPage from './pages/savings/SavingMonthlyManagementPage';
 import ChairpersonApprovalPage from './pages/reports/ChairpersonApprovalPage';
+import WithdrawalRequestsPage from './pages/requests/WithdrawalRequestsPage';
 import ProfilePage from './pages/settings/ProfilePage';
 import StoreSlipPage from './pages/savings/StoreSlipPage';
 import ShareCommitmentsPage from './pages/savings/ShareCommitmentsPage';
@@ -67,7 +68,7 @@ const TAB_ROLES = {
   opening_capital: ['finance'],
   finance_member_salaries: ['finance'],
   saving_monthly_management: ['chairperson'],
-  withdrawal_requests: ['chairperson'],
+  withdrawal_requests: ['chairperson', 'member'],
   withdrawal_disbursements: ['accountant'],
   users: ['admin'],
   system_lockdown: ['admin'],
@@ -694,6 +695,12 @@ export default function App() {
             <ChairpersonApprovalPage user={user} onNotify={notify} />
           )}
 
+          {activeTab === 'withdrawal_requests' && user.role === 'member' && (
+            <WithdrawalRequestsPage
+              onNavigate={setActiveTab}
+            />
+          )}
+
           {activeTab === 'withdrawal_disbursements' && user.role === 'accountant' && (
             <ChairpersonApprovalPage user={user} onNotify={notify} />
           )}
@@ -707,6 +714,19 @@ export default function App() {
               onUsernameSaved={handleUsernameSaved}
               onRecoveryEmailSaved={handleRecoveryEmailSaved}
               onFullNameSaved={handleFullNameSaved}
+              onUserUpdated={(updatedUser) => {
+                setUsersList((accounts) => accounts.map((account) => (
+                  Number(account.id) === Number(updatedUser.id)
+                    ? { ...account, ...updatedUser }
+                    : account
+                )));
+              }}
+              onUserCreated={(createdUser) => {
+                setUsersList((accounts) => [
+                  createdUser,
+                  ...accounts.filter((account) => Number(account.id) !== Number(createdUser.id)),
+                ]);
+              }}
             />
           )}
 

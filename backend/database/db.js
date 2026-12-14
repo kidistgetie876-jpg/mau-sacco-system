@@ -704,6 +704,7 @@ function initializeDatabase() {
     CREATE TABLE IF NOT EXISTS non_regular_saving_deposits (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       member_id INTEGER NOT NULL,
+      transaction_type TEXT NOT NULL DEFAULT 'deposit' CHECK (transaction_type IN ('deposit', 'withdrawal')),
       amount REAL NOT NULL CHECK (amount > 0),
       effective_deposit_date TEXT NOT NULL,
       bank_reference TEXT NOT NULL,
@@ -936,7 +937,8 @@ function initializeDatabase() {
   );
   if (
     !nonRegularDepositDefinition.sql.includes("'pending_accountant'") ||
-    !nonRegularDepositColumns.has('system_reference')
+    !nonRegularDepositColumns.has('system_reference') ||
+    !nonRegularDepositColumns.has('transaction_type')
   ) {
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -944,6 +946,7 @@ function initializeDatabase() {
         CREATE TABLE non_regular_saving_deposits_new (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           member_id INTEGER NOT NULL,
+          transaction_type TEXT NOT NULL DEFAULT 'deposit' CHECK (transaction_type IN ('deposit', 'withdrawal')),
           amount REAL NOT NULL CHECK (amount > 0),
           effective_deposit_date TEXT NOT NULL,
           bank_reference TEXT NOT NULL,
@@ -978,7 +981,7 @@ function initializeDatabase() {
           FOREIGN KEY (approved_by) REFERENCES users(id)
         );
         INSERT INTO non_regular_saving_deposits_new (
-          id, member_id, amount, effective_deposit_date, bank_reference, notes,
+          id, member_id, transaction_type, amount, effective_deposit_date, bank_reference, notes,
           attachment_filename, attachment_original_name, attachment_mime_type,
           attachment_size, status, finance_verified_amount, finance_bank_reference,
           finance_notes, finance_verified_by, finance_verified_at, decision_reason,
@@ -986,7 +989,7 @@ function initializeDatabase() {
           submitted_at, approved_by, approved_at
         )
         SELECT
-          id, member_id, amount, effective_deposit_date, bank_reference, notes,
+          id, member_id, ${nonRegularDepositColumns.has('transaction_type') ? 'transaction_type' : "'deposit'"}, amount, effective_deposit_date, bank_reference, notes,
           attachment_filename, attachment_original_name, attachment_mime_type,
           attachment_size,
           CASE WHEN status IN ('pending_finance', 'finance_verified') THEN 'pending_accountant' ELSE status END,

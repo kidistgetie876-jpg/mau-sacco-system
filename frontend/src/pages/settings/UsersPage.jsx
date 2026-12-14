@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ChevronDown,
   Copy,
@@ -114,6 +114,8 @@ export default function UsersPage({
   onUsernameSaved,
   onRecoveryEmailSaved,
   onFullNameSaved,
+  onUserUpdated,
+  onUserCreated,
 }) {
   const { t } = useLanguage();
   const [roleFilter, setRoleFilter] = useState('all');
@@ -139,6 +141,8 @@ export default function UsersPage({
   const [staffRoleDrafts, setStaffRoleDrafts] = useState({});
   const [assigningStaffId, setAssigningStaffId] = useState(null);
   const [staffCredentials, setStaffCredentials] = useState([]);
+  const [nextEmployeeIdPreview, setNextEmployeeIdPreview] = useState('');
+  const [employeeIdPreviewError, setEmployeeIdPreviewError] = useState('');
   const [newUser, setNewUser] = useState({
     username: '',
     password: '',
@@ -147,6 +151,31 @@ export default function UsersPage({
   });
 
   const isAdmin = user?.role?.trim().toLowerCase() === 'admin';
+  const refreshNextEmployeeId = useCallback(async () => {
+    if (!isAdmin) return;
+    const response = await api.get('/users/next-employee-id', { cache: 'no-store' });
+    return response.data.nextEmployeeId;
+  }, [isAdmin]);
+
+  useEffect(() => {
+    let active = true;
+    refreshNextEmployeeId()
+      .then((employeeId) => {
+        if (active) {
+          setNextEmployeeIdPreview(employeeId);
+          setEmployeeIdPreviewError('');
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setEmployeeIdPreviewError(error.response?.data?.error || 'Could not load the next employee ID.');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [refreshNextEmployeeId]);
+
   const refreshUniversityStaff = useCallback(async () => {
     if (!isAdmin) return;
     setUniversityStaffLoading(true);
@@ -200,10 +229,14 @@ export default function UsersPage({
   const handleCreateUser = async (e) => {
     e.preventDefault();
     try {
-      await api.post('/users', newUser);
-      onNotify('success', `User "${newUser.username}" (${newUser.role}) created successfully.`);
+      const response = await api.post('/users', newUser);
+      onUserCreated?.(response.data.user || response.data);
+      const nextEmployeeId = response.data.next_employee_id || await refreshNextEmployeeId();
+      setNextEmployeeIdPreview(nextEmployeeId);
+      setEmployeeIdPreviewError('');
+      onNotify('success', response.data.message || `User "${newUser.username}" (${newUser.role}) created successfully.`);
       setNewUser({ username: '', password: '', full_name: '', role: 'accountant' });
-      onRefresh();
+      await onRefresh?.();
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Failed to create user.');
     }
@@ -315,6 +348,7 @@ export default function UsersPage({
       full_name: targetUser.full_name || '',
       username: targetUser.username || '',
       email: targetUser.email || '',
+      employee_id: targetUser.employee_id || '',
       role: targetUser.role || 'member',
       status: targetUser.is_active ? 'active' : 'disabled',
     });
@@ -328,6 +362,7 @@ export default function UsersPage({
     const fullName = editUserForm.full_name.trim();
     const username = editUserForm.username.trim().toLowerCase();
     const email = editUserForm.email.trim().toLowerCase();
+    const employeeId = editUserForm.employee_id.trim();
     if (!fullName || fullName.length > 200) {
       setEditUserError('Enter a full name of 200 characters or fewer.');
       return;
@@ -340,6 +375,14 @@ export default function UsersPage({
       setEditUserError('Enter a valid email address ending in @mkau.edu.et or @gmail.com, or leave it blank.');
       return;
     }
+    const hasInvalidEmployeeIdCharacters = Array.from(employeeId).some((character) => {
+      const codePoint = character.charCodeAt(0);
+      return codePoint <= 31 || codePoint === 127;
+    });
+    if (employeeId.length > 64 || hasInvalidEmployeeIdCharacters) {
+      setEditUserError('Employee ID must be 64 characters or fewer and contain no control characters.');
+      return;
+    }
 
     setSavingUserEdit(true);
     setEditUserError('');
@@ -348,10 +391,12 @@ export default function UsersPage({
         full_name: fullName,
         username,
         email,
+        employee_id: employeeId,
         role: editUserForm.role,
         status: editUserForm.status,
       });
       const updatedUser = response.data.user;
+      onUserUpdated?.(updatedUser);
       setUsernameDrafts((drafts) => ({ ...drafts, [updatedUser.id]: updatedUser.username }));
       setEmailDrafts((drafts) => ({ ...drafts, [updatedUser.id]: updatedUser.email || '' }));
       if (Number(updatedUser.id) === Number(user.id)) {
@@ -590,6 +635,15 @@ export default function UsersPage({
           <ShieldCheck size={20} className="text-blue-900" /> {t('Create User Account & Assign Role')}
         </h3>
         <form onSubmit={handleCreateUser} className="space-y-4">
+          <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
+            <p className="text-sm font-semibold text-blue-900">
+              Next Employee ID:{' '}
+              <span className="font-mono">{nextEmployeeIdPreview || 'Loading…'}</span>
+            </p>
+            {employeeIdPreviewError && (
+              <p role="alert" className="mt-1 text-xs text-red-700">{employeeIdPreviewError}</p>
+            )}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Full Name *')}</label>
@@ -720,7 +774,8 @@ export default function UsersPage({
                     }
                   />
                 </th>
-                <th className="px-3 py-3">ID</th>
+                <th className="px-3 py-3">Database ID</th>
+                <th className="px-3 py-3">EMPLOYEE ID</th>
                 <th className="px-3 py-3">{t('Full Name')}</th>
                 <th className="px-3 py-3">{t('Username')}</th>
                 <th className="px-3 py-3">{t('Email')}</th>
@@ -749,6 +804,7 @@ export default function UsersPage({
                     )}
                   </td>
                   <td className="px-3 py-3">{u.id}</td>
+                  <td className="px-3 py-3 font-mono">{u.employee_id || '—'}</td>
                   <td className="px-3 py-3 font-medium">{u.full_name}</td>
                   <td className="px-3 py-3">
                     <form
@@ -919,6 +975,17 @@ export default function UsersPage({
                   spellCheck={false}
                   value={editUserForm.email}
                   onChange={(event) => setEditUserForm((form) => ({ ...form, email: event.target.value }))}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-100"
+                />
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                EMPLOYEE ID
+                <input
+                  type="text"
+                  maxLength={64}
+                  autoCapitalize="characters"
+                  value={editUserForm.employee_id}
+                  onChange={(event) => setEditUserForm((form) => ({ ...form, employee_id: event.target.value }))}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-100"
                 />
               </label>

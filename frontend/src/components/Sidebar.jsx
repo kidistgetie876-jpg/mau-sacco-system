@@ -36,7 +36,7 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
     accessControls.sidebarVisibility?.[user.role]?.[tab] !== false;
   const canSeeDashboard = canShow('dashboard', true);
   const canManageSavingWindows = canShow('saving_monthly_management', isChairperson);
-  const canReviewWithdrawals = canShow('withdrawal_requests', isChairperson);
+  const canReviewWithdrawals = canShow('withdrawal_requests', isChairperson || user.role === 'member');
   const canDisburseWithdrawals = canShow('withdrawal_disbursements', user.role === 'accountant');
   const canSeeUsers = canShow('users', isAdmin);
   const canSeeBackup = canShow('backup', isAdmin);
@@ -86,7 +86,11 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
       icon: ClipboardCheck,
       items: [
         canSeeShareCommitments && { tab: 'share_commitments', label: t('Share Commitment Changes'), icon: FileClock },
-        canReviewWithdrawals && { tab: 'withdrawal_requests', label: t('Membership & Withdrawal Requests'), icon: ClipboardCheck },
+        canReviewWithdrawals && {
+          tab: 'withdrawal_requests',
+          label: t(isChairperson ? 'Membership & Withdrawal Requests' : 'Non-Regular Saving Withdrawals'),
+          icon: ClipboardCheck,
+        },
         canDisburseWithdrawals && { tab: 'withdrawal_disbursements', label: t('Withdrawal Disbursement'), icon: Banknote },
       ].filter(Boolean),
     },
@@ -156,6 +160,7 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
     canSeeStoredSlips,
     canSeeSystemLockdown,
     canSeeUsers,
+    isChairperson,
     t,
   ]);
 

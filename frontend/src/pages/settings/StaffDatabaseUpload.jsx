@@ -79,14 +79,22 @@ export default function StaffDatabaseUpload({ onNotify, onUploadComplete }) {
             {summary.inserted} inserted · {summary.updated} updated · {summary.invalid} invalid · {summary.processed} processed
           </p>
           {summary.errors?.length > 0 && (
-            <div className="mt-3 max-h-52 overflow-auto rounded border border-red-100 bg-white">
-              <ul className="divide-y divide-red-100 text-sm">
-                {summary.errors.map((rowError) => (
-                  <li key={`${rowError.row}-${rowError.employee_id}`} className="px-3 py-2 text-red-800">
-                    <strong>Row {rowError.row}</strong>
-                    {rowError.employee_id && ` (${rowError.employee_id})`}: {rowError.errors.join(' ')}
-                  </li>
-                ))}
+            <div className="mt-3 max-h-52 overflow-auto rounded border border-slate-200 bg-white">
+              <ul className="divide-y divide-slate-100 text-sm">
+                {summary.errors.map((rowError) => {
+                  const alreadyExists = rowError.errors.some((message) =>
+                    message.toLowerCase().includes('already exists')
+                  );
+                  return (
+                    <li
+                      key={`${rowError.row}-${rowError.employee_id}`}
+                      className={`px-3 py-2 ${alreadyExists ? 'bg-green-50 text-green-800' : 'text-red-800'}`}
+                    >
+                      <strong>Row {rowError.row}</strong>
+                      {rowError.employee_id && ` (${rowError.employee_id})`}: {rowError.errors.join(' ')}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           )}

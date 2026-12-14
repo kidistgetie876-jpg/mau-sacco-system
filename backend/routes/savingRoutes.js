@@ -858,8 +858,9 @@ router.post(
   authorizeRoles('member', 'accountant'),
   handleNonRegularDepositUpload,
   async (req, res) => {
-    const amount = roundMoney(Number(req.body.deposit_amount ?? req.body.amount));
-    const effectiveDate = String(req.body.effective_deposit_date || '').trim();
+    const transactionType = String(req.body.transaction_type || 'deposit').trim();
+    const amount = roundMoney(Number(req.body.amount ?? req.body.deposit_amount));
+    const effectiveDate = String(req.body.effective_deposit_date || req.body.effective_date || '').trim();
     const bankReference = String(req.body.bank_reference || '').trim();
     const notes = String(req.body.notes || '').trim();
     const memberId = req.user.role === 'member'
@@ -867,7 +868,9 @@ router.post(
       : Number(req.body.member_id);
 
     if (req.file && !hasValidBankSlipSignature(req.file)) return res.status(400).json({ error: 'The attached file does not match its declared PDF or image format.' });
-    if (!Number.isFinite(amount) || amount < 0.01) return res.status(400).json({ error: 'Enter a deposit amount of at least 0.01.' });
+    if (!['deposit', 'withdrawal'].includes(transactionType)) return res.status(400).json({ error: 'Choose deposit or withdrawal.' });
+    if (!Number.isFinite(amount) || amount < 0.01) return res.status(400).json({ error: 'Enter an amount of at least 0.01.' });
+    if (transactionType === 'deposit' && !req.file) return res.status(400).json({ error: 'Upload the bank slip for this deposit.' });
     if (!parseCalendarTimestamp(effectiveDate)) return res.status(400).json({ error: 'Enter a valid effective deposit date.' });
     if (!bankReference || bankReference.length > 200) return res.status(400).json({ error: 'Enter a bank reference of 200 characters or fewer.' });
     if (notes.length > 1000) return res.status(400).json({ error: 'Notes must be 1,000 characters or fewer.' });
@@ -877,12 +880,15 @@ router.post(
     }
 
     const member = db.prepare(`
-      SELECT id, status, share_count, share_balance FROM members WHERE id = ?
+      SELECT id, status, share_count, share_balance, non_regular_saving_balance FROM members WHERE id = ?
     `).get(memberId);
     if (!member || member.status !== 'active') {
-      return res.status(400).json({ error: 'Deposits can only be submitted for active members.' });
+      return res.status(400).json({ error: 'Transactions can only be submitted for active members.' });
     }
-    if (Number(member.share_count || 0) <= 0 || Number(member.share_balance || 0) <= 0) {
+    if (
+      transactionType === 'deposit' &&
+      (Number(member.share_count || 0) <= 0 || Number(member.share_balance || 0) <= 0)
+    ) {
       return res.status(400).json({ error: 'Purchase at least one share before submitting a saving deposit.' });
     }
 
@@ -894,43 +900,70 @@ router.post(
     };
     const filename = req.file ? `${randomUUID()}${extensionByMime[req.file.mimetype]}` : '';
     const filePath = filename ? path.join(bankSlipDocumentDirectory, filename) : null;
-    let systemReference;
+    let transactionStarted = false;
     try {
       if (req.file) {
         await fs.mkdir(bankSlipDocumentDirectory, { recursive: true });
         await fs.writeFile(filePath, req.file.buffer, { flag: 'wx' });
       }
-      const depositId = db.transaction(() => {
-        systemReference = createSystemBankReference();
-        const result = db.prepare(`
-          INSERT INTO non_regular_saving_deposits (
-            member_id, amount, effective_deposit_date, bank_reference, notes,
-            attachment_filename, attachment_original_name, attachment_mime_type,
-            attachment_size, system_reference, status, submitted_by
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_accountant', ?)
-        `).run(
-          memberId,
-          amount,
-          effectiveDate,
-          bankReference,
-          notes || null,
-          filename,
-          req.file ? path.basename(req.file.originalname || 'bank-slip') : '',
-          req.file?.mimetype || '',
-          req.file?.size || 0,
-          systemReference,
-          req.user.id
+      db.exec('BEGIN IMMEDIATE');
+      transactionStarted = true;
+      if (transactionType === 'withdrawal') {
+        const currentMember = db.prepare(`
+          SELECT non_regular_saving_balance FROM members WHERE id = ?
+        `).get(memberId);
+        const pending = db.prepare(`
+          SELECT COALESCE(SUM(amount), 0) AS amount
+          FROM non_regular_saving_deposits
+          WHERE member_id = ? AND transaction_type = 'withdrawal'
+            AND status IN ('pending_accountant', 'pending_finance', 'finance_verified')
+        `).get(memberId);
+        const available = roundMoney(
+          Number(currentMember?.non_regular_saving_balance || 0) - Number(pending?.amount || 0)
         );
-        logAudit(req.user.id, 'NON_REGULAR_SAVING_DEPOSIT_SUBMITTED', 'non_regular_saving_deposits', result.lastInsertRowid, `Generated Bank Slip ${systemReference} for ${amount}, member ${memberId}`);
-        return Number(result.lastInsertRowid);
-      })();
+        if (amount > available) {
+          const error = new Error(`Requested withdrawal exceeds available Non-Regular Saving balance (${Math.max(0, available).toLocaleString()} ETB).`);
+          error.statusCode = 400;
+          throw error;
+        }
+      }
+      const result = db.prepare(`
+        INSERT INTO non_regular_saving_deposits (
+          member_id, transaction_type, amount, effective_deposit_date, bank_reference, notes,
+          attachment_filename, attachment_original_name, attachment_mime_type,
+          attachment_size, system_reference, status, submitted_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_accountant', ?)
+      `).run(
+        memberId,
+        transactionType,
+        amount,
+        effectiveDate,
+        bankReference,
+        notes || null,
+        filename,
+        req.file ? path.basename(req.file.originalname || 'bank-slip') : '',
+        req.file?.mimetype || '',
+        req.file?.size || 0,
+        null,
+        req.user.id
+      );
+      const depositId = Number(result.lastInsertRowid);
+      logAudit(req.user.id, `NON_REGULAR_SAVING_${transactionType.toUpperCase()}_SUBMITTED`, 'non_regular_saving_deposits', depositId, `Submitted bank slip for ${amount}, member ${memberId}, bank reference ${bankReference}`);
+      db.exec('COMMIT');
+      transactionStarted = false;
       return res.status(201).json({
-        message: `Bank Slip ${systemReference} created and sent to Accountant for approval.`,
+        message: `Non-Regular Saving ${transactionType} submission received and sent directly to the Accountant.`,
         id: depositId,
-        system_reference: systemReference,
         status: 'pending_accountant',
       });
     } catch (error) {
+      if (transactionStarted) {
+        try {
+          db.exec('ROLLBACK');
+        } catch (rollbackError) {
+          console.error('Failed to roll back Non-Regular Saving submission:', rollbackError);
+        }
+      }
       if (filePath) {
         try {
           await fs.unlink(filePath);
@@ -938,8 +971,11 @@ router.post(
           console.error('Unable to remove failed Non-Regular Saving attachment:', cleanupError);
         }
       }
-      console.error('Non-Regular Saving deposit submission failed:', error);
-      return res.status(500).json({ error: 'Unable to submit the Non-Regular Saving deposit.' });
+      if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
+      console.error('Non-Regular Saving transaction submission failed:', error);
+      return res.status(500).json({
+        error: `Unable to submit the Non-Regular Saving ${transactionType}.`,
+      });
     }
   }
 );
@@ -994,23 +1030,43 @@ router.post('/non-regular-deposits/:depositId/return', authenticateToken, author
   const depositId = Number(req.params.depositId);
   const reason = String(req.body.reason || '').trim();
   if (!reason || reason.length > 1000) return res.status(400).json({ error: 'Provide a return reason of 1,000 characters or fewer.' });
-  const returned = db.transaction(() => {
+  let transactionStarted = false;
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    transactionStarted = true;
     const result = db.prepare(`
       UPDATE non_regular_saving_deposits
       SET status = 'returned', decision_reason = ?
       WHERE id = ? AND status IN ('pending_accountant', 'pending_finance', 'finance_verified')
     `).run(reason, depositId);
-    if (!result.changes) return false;
+    if (!result.changes) {
+      db.exec('ROLLBACK');
+      transactionStarted = false;
+      return res.status(409).json({ error: 'This transaction is no longer awaiting Accountant approval.' });
+    }
     logAudit(req.user.id, 'NON_REGULAR_SAVING_DEPOSIT_RETURNED', 'non_regular_saving_deposits', depositId, `Returned Bank Slip: ${reason}`);
-    return true;
-  })();
-  if (!returned) return res.status(409).json({ error: 'This deposit is no longer waiting for Finance review.' });
-  res.json({ message: 'Deposit returned with the recorded reason.' });
+    db.exec('COMMIT');
+    transactionStarted = false;
+    return res.json({ message: 'Bank Slip returned with the recorded reason.' });
+  } catch (error) {
+    if (transactionStarted) {
+      try {
+        db.exec('ROLLBACK');
+      } catch (rollbackError) {
+        console.error('Failed to roll back Non-Regular Saving return:', rollbackError);
+      }
+    }
+    console.error('Non-Regular Saving return failed:', error);
+    return res.status(500).json({ error: 'Unable to return the Non-Regular Saving transaction.' });
+  }
 });
 
 router.post('/non-regular-deposits/:depositId/approve', authenticateToken, authorizeRoles('accountant'), (req, res) => {
   const depositId = Number(req.params.depositId);
-  const approveDeposit = db.transaction(() => {
+  let transactionStarted = false;
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    transactionStarted = true;
     const deposit = db.prepare(`
       SELECT * FROM non_regular_saving_deposits WHERE id = ?
     `).get(depositId);
@@ -1029,18 +1085,29 @@ router.post('/non-regular-deposits/:depositId/approve', authenticateToken, autho
     }
     const amount = roundMoney(Number(deposit.finance_verified_amount ?? deposit.amount));
     const bankReference = deposit.finance_bank_reference || deposit.bank_reference;
-    const balanceAfter = roundMoney(Number(member.non_regular_saving_balance || 0) + amount);
+    const transactionType = deposit.transaction_type || 'deposit';
+    const isWithdrawal = transactionType === 'withdrawal';
+    const balanceAfter = roundMoney(
+      Number(member.non_regular_saving_balance || 0) + (isWithdrawal ? -amount : amount)
+    );
+    if (balanceAfter < 0) {
+      const error = new Error('Insufficient Non-Regular Saving balance to approve this withdrawal.');
+      error.statusCode = 409;
+      throw error;
+    }
     const transactionResult = db.prepare(`
       INSERT INTO passbook_transactions (
         member_id, account_type, tx_type, amount, balance_after, payment_method,
         reference_no, remarks, recorded_by, tx_date
-      ) VALUES (?, 'non_regular_saving', 'deposit', ?, ?, 'bank_transfer', ?, ?, ?, ?)
+      ) VALUES (?, 'non_regular_saving', ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       deposit.member_id,
+      transactionType,
       amount,
       balanceAfter,
+      isWithdrawal ? 'system' : 'bank_transfer',
       bankReference,
-      `Non-Regular Saving deposit approved; effective ${deposit.effective_deposit_date}`,
+      `Non-Regular Saving ${transactionType} approved; effective ${deposit.effective_deposit_date}`,
       req.user.id,
       deposit.effective_deposit_date
     );
@@ -1051,10 +1118,12 @@ router.post('/non-regular-deposits/:depositId/approve', authenticateToken, autho
       INSERT INTO financial_ledger (
         entry_type, category, amount, description, bank_reference,
         affects_treasury, member_id, recorded_by, entry_date
-      ) VALUES ('income', 'Non-Regular Saving Deposit', ?, ?, ?, 1, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
     `).run(
+      isWithdrawal ? 'expense' : 'income',
+      isWithdrawal ? 'Non-Regular Saving Withdrawal' : 'Non-Regular Saving Deposit',
       amount,
-      `Non-Regular Saving deposit — ${member.full_name} (${member.member_code})`,
+      `Non-Regular Saving ${transactionType} — ${member.full_name} (${member.member_code})`,
       bankReference,
       deposit.member_id,
       req.user.id,
@@ -1064,9 +1133,9 @@ router.post('/non-regular-deposits/:depositId/approve', authenticateToken, autho
       transactionId: Number(transactionResult.lastInsertRowid),
       memberId: deposit.member_id,
       accountType: 'non_regular_saving',
-      transactionType: 'deposit',
+      transactionType,
       amount,
-      description: `Non-Regular Saving deposit — effective ${deposit.effective_deposit_date}`,
+      description: `Non-Regular Saving ${transactionType} — effective ${deposit.effective_deposit_date}`,
       bankReference,
       issuedBy: req.user.id,
     });
@@ -1081,16 +1150,33 @@ router.post('/non-regular-deposits/:depositId/approve', authenticateToken, autho
       error.statusCode = 409;
       throw error;
     }
-    logAudit(req.user.id, 'NON_REGULAR_SAVING_DEPOSIT_APPROVED', 'non_regular_saving_deposits', depositId, `Issued Official Receipt ${voucher.voucher_no}`);
-    return { amount, balanceAfter, voucher };
-  });
-  try {
-    const result = approveDeposit();
-    res.json({ message: `Deposit approved. Official Receipt ${result.voucher.voucher_no} issued.`, voucher: result.voucher });
+    logAudit(
+      req.user.id,
+      `NON_REGULAR_SAVING_${transactionType.toUpperCase()}_APPROVED`,
+      'non_regular_saving_deposits',
+      depositId,
+      `Issued ${voucher.voucher_type === 'receipt' ? 'Official Receipt' : 'Payment Voucher'} ${voucher.voucher_no}`
+    );
+    const result = { amount, balanceAfter, voucher, transactionType };
+    db.exec('COMMIT');
+    transactionStarted = false;
+    res.json({
+      message: transactionType === 'withdrawal'
+        ? `Withdrawal approved. Payment Voucher ${result.voucher.voucher_no} issued.`
+        : `Deposit approved. Official Receipt ${result.voucher.voucher_no} issued.`,
+      voucher: result.voucher,
+    });
   } catch (error) {
+    if (transactionStarted) {
+      try {
+        db.exec('ROLLBACK');
+      } catch (rollbackError) {
+        console.error('Failed to roll back Non-Regular Saving approval:', rollbackError);
+      }
+    }
     if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
-    console.error('Non-Regular Saving deposit approval failed:', error);
-    res.status(500).json({ error: 'Unable to approve the Non-Regular Saving deposit.' });
+    console.error('Non-Regular Saving approval failed:', error);
+    res.status(500).json({ error: 'Unable to approve the Non-Regular Saving transaction.' });
   }
 });
 
@@ -1921,7 +2007,7 @@ const processSavingsTransaction = (
   }
   if (account_type === 'regular_saving' && tx_type === 'withdrawal') {
     return res.status(403).json({
-      error: 'Regular savings withdrawals require a member request, Chairperson approval, and Accountant disbursement.',
+      error: 'Withdrawals from Regular Saving are not permitted. Submit a withdrawal from Non-Regular Saving instead.',
     });
   }
   if (reference_no != null && typeof reference_no !== 'string') {
@@ -2685,87 +2771,9 @@ router.post(
   '/withdrawal-requests',
   authenticateToken,
   authorizeRoles('member'),
-  (req, res) => {
-    const amount = Number(req.body.amount);
-    const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
-    const requestedDate = typeof req.body.requested_date === 'string'
-      ? req.body.requested_date.trim()
-      : '';
-    if (!Number.isFinite(amount) || amount <= 0) {
-      return res.status(400).json({ error: 'Withdrawal amount must be greater than zero.' });
-    }
-    if (!reason || reason.length > 1000) {
-      return res.status(400).json({ error: 'A reason of 1 to 1000 characters is required.' });
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ||
-      Number.isNaN(Date.parse(`${requestedDate}T00:00:00Z`)) ||
-      new Date(`${requestedDate}T00:00:00Z`).toISOString().slice(0, 10) !== requestedDate) {
-      return res.status(400).json({ error: 'A valid request date in YYYY-MM-DD format is required.' });
-    }
-
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const member = db.prepare(`
-        SELECT id, status, regular_saving_balance, non_regular_saving_balance
-        FROM members WHERE user_id = ?
-      `).get(req.user.id);
-      if (!member || member.status !== 'active') {
-        db.exec('ROLLBACK');
-        return res.status(403).json({ error: 'Only active members may request a savings withdrawal.' });
-      }
-      if (getSetting('enable_regular_saving') !== 1) {
-        db.exec('ROLLBACK');
-        return res.status(400).json({ error: 'Regular saving is disabled in system settings.' });
-      }
-      const committed = db.prepare(`
-        SELECT COALESCE(SUM(amount), 0) AS amount
-        FROM saving_withdrawal_requests
-        WHERE member_id = ? AND (
-          status = 'Pending' OR (status = 'Approved' AND disbursed_at IS NULL)
-        )
-      `).get(member.id);
-      const available = Number((
-        Number(member.regular_saving_balance || 0) - Number(committed.amount || 0)
-      ).toFixed(2));
-      const txAmount = Number(amount.toFixed(2));
-      if (txAmount <= 0 || txAmount > available) {
-        db.exec('ROLLBACK');
-        return res.status(400).json({
-          error: `Requested amount exceeds available regular savings (${Math.max(0, available).toLocaleString()} ETB).`,
-        });
-      }
-
-      const threshold = getSetting('withdrawal_saving_limit_threshold');
-      const remainingCombinedSavings = Number((
-        Number(member.regular_saving_balance || 0) +
-        Number(member.non_regular_saving_balance || 0) - txAmount
-        - Number(committed.amount || 0)
-      ).toFixed(2));
-      const thresholdException = remainingCombinedSavings < threshold ? 1 : 0;
-      const result = db.prepare(`
-        INSERT INTO saving_withdrawal_requests (
-          member_id, amount, reason, requested_date, threshold_exception
-        ) VALUES (?, ?, ?, ?, ?)
-      `).run(member.id, txAmount, reason, requestedDate, thresholdException);
-      logAudit(
-        req.user.id,
-        'SAVING_WITHDRAWAL_REQUESTED',
-        'saving_withdrawal_requests',
-        Number(result.lastInsertRowid),
-        `Member ${member.id} requested ${txAmount} ETB from regular savings${thresholdException ? ' (below configured savings threshold)' : ''}`
-      );
-      db.exec('COMMIT');
-      return res.status(201).json({
-        request_id: Number(result.lastInsertRowid),
-        status: 'Pending',
-        threshold_exception: Boolean(thresholdException),
-        message: 'Withdrawal request submitted for Chairperson review.',
-      });
-    } catch (error) {
-      db.exec('ROLLBACK');
-      return res.status(500).json({ error: error.message });
-    }
-  }
+  (req, res) => res.status(403).json({
+    error: 'Withdrawals from Regular Saving are not permitted. Submit a withdrawal from Non-Regular Saving instead.',
+  })
 );
 
 router.post(
@@ -2790,6 +2798,11 @@ router.post(
     if (decision === 'reject' && !rejectionReason) {
       return res.status(400).json({ error: 'A reason is required when rejecting a withdrawal request.' });
     }
+    if (decision === 'approve') {
+      return res.status(403).json({
+        error: 'Withdrawals from Regular Saving are not permitted. Submit a withdrawal from Non-Regular Saving instead.',
+      });
+    }
 
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -2805,35 +2818,6 @@ router.post(
         return res.status(409).json({ error: 'This withdrawal request is no longer pending.' });
       }
       let thresholdException = Boolean(request.threshold_exception);
-      if (decision === 'approve') {
-        if (request.member_status !== 'active') {
-          db.exec('ROLLBACK');
-          return res.status(400).json({ error: 'Only active members may have withdrawal requests approved.' });
-        }
-        const otherApprovedCommitments = db.prepare(`
-          SELECT COALESCE(SUM(amount), 0) AS amount
-          FROM saving_withdrawal_requests
-          WHERE member_id = ? AND status = 'Approved'
-            AND disbursed_at IS NULL AND id != ?
-        `).get(request.member_id, requestId);
-        const currentThreshold = getSetting('withdrawal_saving_limit_threshold');
-        thresholdException =
-          Number(request.regular_saving_balance || 0) +
-          Number(request.non_regular_saving_balance || 0) -
-          Number(otherApprovedCommitments.amount || 0) -
-          Number(request.amount) < currentThreshold;
-        if (thresholdException && !reviewNote) {
-          db.exec('ROLLBACK');
-          return res.status(400).json({ error: 'A Chairperson review note is required to approve a threshold exception.' });
-        }
-        const available = Number((
-          Number(request.regular_saving_balance || 0) - Number(otherApprovedCommitments.amount || 0)
-        ).toFixed(2));
-        if (Number(request.amount) > available) {
-          db.exec('ROLLBACK');
-          return res.status(409).json({ error: 'Insufficient uncommitted regular savings to approve this request.' });
-        }
-      }
       const nextStatus = decision === 'approve' ? 'Approved' : 'Rejected';
       db.prepare(`
         UPDATE saving_withdrawal_requests
@@ -2881,97 +2865,9 @@ router.post(
     if (!Number.isInteger(requestId) || requestId <= 0) {
       return res.status(400).json({ error: 'A valid withdrawal request ID is required.' });
     }
-
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const request = db.prepare(`
-        SELECT r.*, m.full_name, m.member_code, m.regular_saving_balance
-        FROM saving_withdrawal_requests r
-        JOIN members m ON r.member_id = m.id
-        WHERE r.id = ? AND r.status = 'Approved' AND r.disbursed_at IS NULL
-      `).get(requestId);
-      if (!request) {
-        db.exec('ROLLBACK');
-        return res.status(409).json({ error: 'Only an approved, undistributed request can be paid.' });
-      }
-      const amount = Number(Number(request.amount).toFixed(2));
-      const balanceAfter = Number((Number(request.regular_saving_balance || 0) - amount).toFixed(2));
-      if (balanceAfter < 0) {
-        db.exec('ROLLBACK');
-        return res.status(409).json({ error: 'Insufficient regular savings balance to disburse this request.' });
-      }
-      db.prepare(`
-        UPDATE members SET regular_saving_balance = ? WHERE id = ?
-      `).run(balanceAfter, request.member_id);
-      const transaction = db.prepare(`
-        INSERT INTO passbook_transactions (
-          member_id, account_type, tx_type, amount, balance_after,
-          payment_method, reference_no, remarks, recorded_by
-        ) VALUES (?, 'regular_saving', 'withdrawal', ?, ?, 'system', ?, ?, ?)
-      `).run(
-        request.member_id,
-        amount,
-        balanceAfter,
-        `WR-${String(requestId).padStart(6, '0')}`,
-        `Chairperson-approved withdrawal request #${requestId}: ${request.reason}`,
-        req.user.id
-      );
-      const voucher = issueVoucher({
-        transactionId: Number(transaction.lastInsertRowid),
-        memberId: request.member_id,
-        accountType: 'regular_saving',
-        transactionType: 'withdrawal',
-        amount,
-        description: `Regular savings withdrawal for ${request.full_name} (${request.member_code}); request #${requestId}`,
-        bankReference: `WR-${String(requestId).padStart(6, '0')}`,
-        issuedBy: req.user.id,
-        category: 'መደበኛ ቁጠባ',
-      });
-      const systemReference = createSystemBankReference();
-      const bankSlipResult = db.prepare(`
-        INSERT INTO bank_slips (
-          system_reference, bank_name, member_id, account_type, transaction_type,
-          expected_amount, amount, previous_balance, new_balance, status, verified_by, verified_at,
-          passbook_transaction_id, voucher_id
-        ) VALUES (?, ?, ?, 'regular_saving', 'withdrawal', ?, ?, ?, ?, 'vouchered', ?, CURRENT_TIMESTAMP, ?, ?)
-      `).run(
-        systemReference,
-        getOfficialBankName(),
-        request.member_id,
-        amount,
-        amount,
-        Number(request.regular_saving_balance || 0),
-        balanceAfter,
-        req.user.id,
-        Number(transaction.lastInsertRowid),
-        Number(voucher.id)
-      );
-      const bankSlip = db.prepare('SELECT * FROM bank_slips WHERE id = ?').get(bankSlipResult.lastInsertRowid);
-      db.prepare(`
-        UPDATE saving_withdrawal_requests
-        SET disbursed_by = ?, disbursed_at = CURRENT_TIMESTAMP, voucher_id = ?
-        WHERE id = ? AND status = 'Approved' AND disbursed_at IS NULL
-      `).run(req.user.id, voucher.id, requestId);
-      logAudit(
-        req.user.id,
-        'SAVING_WITHDRAWAL_DISBURSED',
-        'saving_withdrawal_requests',
-        requestId,
-        `Disbursed ${amount} ETB to member ${request.member_id} using Payment Voucher ${voucher.voucher_no}`
-      );
-      db.exec('COMMIT');
-      return res.status(201).json({
-        message: 'Withdrawal disbursed and Payment Voucher generated.',
-        request_id: requestId,
-        amount,
-        balance_after: balanceAfter,
-        voucher,
-        bank_slip: bankSlip,
-      });
-    } catch (error) {
-      db.exec('ROLLBACK');
-      return res.status(500).json({ error: error.message });
-    }
+    return res.status(403).json({
+      error: 'Withdrawals from Regular Saving are not permitted. Submit a withdrawal from Non-Regular Saving instead.',
+    });
   }
 );
 
@@ -3035,7 +2931,7 @@ router.post(
     }
     if (request.account_type === 'regular_saving' && request.tx_type === 'withdrawal') {
       return res.status(403).json({
-        error: 'Regular savings withdrawals must use the Chairperson-approved withdrawal request workflow.',
+        error: 'Withdrawals from Regular Saving are not permitted. Submit a withdrawal from Non-Regular Saving instead.',
       });
     }
     if (request.request_type === 'saving_plan' && req.user.role !== 'chairperson') {

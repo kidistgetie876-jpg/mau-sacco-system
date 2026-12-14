@@ -11,7 +11,7 @@ const SYSTEM_ROLES = [
 const SIDEBAR_ITEM_DEFINITIONS = [
   { key: 'dashboard', roles: SYSTEM_ROLES },
   { key: 'saving_monthly_management', roles: ['chairperson'] },
-  { key: 'withdrawal_requests', roles: ['chairperson'] },
+  { key: 'withdrawal_requests', roles: ['chairperson', 'member'] },
   { key: 'withdrawal_disbursements', roles: ['accountant'] },
   { key: 'users', roles: ['admin'] },
   { key: 'backup', roles: ['admin'] },
@@ -94,6 +94,29 @@ function initializeSystemAccessControls(db) {
         INSERT INTO system_access_control_migrations (migration_key)
         VALUES (?)
       `).run(migrationKey);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  const memberWithdrawalRequestsMigrationKey = 'member-withdrawal-requests-page';
+  const memberWithdrawalRequestsMigrationApplied = db.prepare(`
+    SELECT 1 FROM system_access_control_migrations WHERE migration_key = ?
+  `).get(memberWithdrawalRequestsMigrationKey);
+  if (!memberWithdrawalRequestsMigrationApplied) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare(`
+        UPDATE system_role_sidebar_visibility
+        SET is_visible = 1
+        WHERE role = 'member' AND item_key = 'withdrawal_requests'
+      `).run();
+      db.prepare(`
+        INSERT INTO system_access_control_migrations (migration_key)
+        VALUES (?)
+      `).run(memberWithdrawalRequestsMigrationKey);
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');

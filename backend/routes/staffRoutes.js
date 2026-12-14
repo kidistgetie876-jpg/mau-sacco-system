@@ -62,9 +62,9 @@ router.post('/:id/account', authenticateToken, authorizeRoles('admin'), (req, re
     }
 
     const existingAccount = staff.user_id
-      ? db.prepare('SELECT id, username, email, role, is_active FROM users WHERE id = ?').get(staff.user_id)
+      ? db.prepare('SELECT id, username, email, employee_id, role, is_active FROM users WHERE id = ?').get(staff.user_id)
       : db.prepare(`
-        SELECT id, username, email, role, is_active FROM users
+        SELECT id, username, email, employee_id, role, is_active FROM users
         WHERE lower(trim(employee_id)) = lower(trim(?))
         LIMIT 1
       `).get(staff.employee_id);
@@ -98,6 +98,7 @@ router.post('/:id/account', authenticateToken, authorizeRoles('admin'), (req, re
         id: existingAccount.id,
         username: existingAccount.username,
         email: existingAccount.email,
+        employee_id: staff.employee_id,
         role,
         is_active: existingAccount.is_active,
       };
@@ -147,7 +148,14 @@ router.post('/:id/account', authenticateToken, authorizeRoles('admin'), (req, re
       );
       const userId = Number(result.lastInsertRowid);
       db.prepare('UPDATE university_staff SET user_id = ? WHERE id = ?').run(userId, staff.id);
-      account = { id: userId, username, email, role, is_active: accountActive ? 1 : 0 };
+      account = {
+        id: userId,
+        username,
+        email,
+        employee_id: staff.employee_id,
+        role,
+        is_active: accountActive ? 1 : 0,
+      };
       credentials = {
         employee_id: staff.employee_id,
         full_name: staff.full_name,
@@ -210,7 +218,7 @@ router.post(
       }
       if (!validation.errors.length) {
         seenEmployeeIds.add(employeeKey);
-        validRows.push(validation.record);
+        validRows.push({ rowNumber, record: validation.record });
       } else {
         errors.push({ row: rowNumber, employee_id: validation.record.employee_id, errors: validation.errors });
       }
@@ -224,12 +232,10 @@ router.post(
         SELECT id, user_id, status FROM university_staff
         WHERE lower(trim(employee_id)) = lower(trim(?))
       `);
-      const updateStaff = db.prepare(`
-        UPDATE university_staff SET
-          employee_id = ?, full_name = ?, gender = ?, phone_number = ?, field_of_study = ?,
-          qualification_level = ?, staff_type = ?, status = ?, nationality = ?,
-          joining_date = ?, monthly_salary = ?, updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
+      const findUser = db.prepare(`
+        SELECT id FROM users
+        WHERE lower(trim(employee_id)) = lower(trim(?))
+        LIMIT 1
       `);
       const insertStaff = db.prepare(`
         INSERT INTO university_staff (
@@ -237,63 +243,31 @@ router.post(
           qualification_level, staff_type, status, nationality, joining_date, monthly_salary
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
-      const updateLinkedUser = db.prepare(`
-        UPDATE users SET
-          full_name = ?, employee_id = ?, gender = ?, phone_number = ?, field_of_study = ?,
-          qualification_level = ?, staff_type = ?, nationality = ?, joining_date = ?,
-          monthly_salary = ?, updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `);
-      for (const staff of validRows) {
+      for (const { rowNumber, record: staff } of validRows) {
         const existing = findStaff.get(staff.employee_id);
-        const staffStatus = existing?.status ?? staff.status;
-        if (existing) {
-          updateStaff.run(
-            staff.employee_id,
-            staff.full_name,
-            staff.gender,
-            staff.phone_number,
-            staff.field_of_study,
-            staff.qualification_level,
-            staff.staff_type,
-            staffStatus,
-            staff.nationality,
-            staff.joining_date,
-            staff.monthly_salary,
-            existing.id
-          );
-          updated += 1;
-          if (existing.user_id) {
-            updateLinkedUser.run(
-              staff.full_name,
-              staff.employee_id,
-              staff.gender,
-              staff.phone_number,
-              staff.field_of_study,
-              staff.qualification_level,
-              staff.staff_type,
-              staff.nationality,
-              staff.joining_date,
-              staff.monthly_salary,
-              existing.user_id
-            );
-          }
-        } else {
-          insertStaff.run(
-            staff.employee_id,
-            staff.full_name,
-            staff.gender,
-            staff.phone_number,
-            staff.field_of_study,
-            staff.qualification_level,
-            staff.staff_type,
-            staffStatus,
-            staff.nationality,
-            staff.joining_date,
-            staff.monthly_salary
-          );
-          inserted += 1;
+        const existingUser = findUser.get(staff.employee_id);
+        if (existing || existingUser) {
+          errors.push({
+            row: rowNumber,
+            employee_id: staff.employee_id,
+            errors: [`Employee ID ${staff.employee_id} already exists.`],
+          });
+          continue;
         }
+        insertStaff.run(
+          staff.employee_id,
+          staff.full_name,
+          staff.gender,
+          staff.phone_number,
+          staff.field_of_study,
+          staff.qualification_level,
+          staff.staff_type,
+          staff.status,
+          staff.nationality,
+          staff.joining_date,
+          staff.monthly_salary
+        );
+        inserted += 1;
       }
       db.exec('COMMIT');
     } catch (error) {
