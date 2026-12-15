@@ -1,0 +1,350 @@
+{
+  "roles": [
+    { "key": "admin", "label": "Admin" },
+    { "key": "chairperson", "label": "Chairperson" },
+    { "key": "accountant", "label": "Accountant" },
+    { "key": "finance", "label": "Finance" },
+    { "key": "auditor", "label": "Auditor" },
+    { "key": "member", "label": "Member" },
+    { "key": "loan_committee", "label": "Loan Committee" }
+  ],
+  "groups": [
+    { "id": "members", "label": "Members", "icon": "Users" },
+    { "id": "savings-shares", "label": "Savings", "icon": "PiggyBank" },
+    { "id": "requests-approvals", "label": "Requests & Approvals", "icon": "ClipboardCheck" },
+    { "id": "loans", "label": "Loans", "icon": "Banknote" },
+    { "id": "ledger-reports", "label": "Ledger & Reports", "icon": "FileSpreadsheet" },
+    { "id": "finance-operations", "label": "Finance Operations", "icon": "Landmark" },
+    { "id": "settings", "label": "Settings", "icon": "Settings" }
+  ],
+  "items": [
+    {
+      "key": "dashboard",
+      "label": "Dashboard",
+      "group": null,
+      "icon": "LayoutDashboard",
+      "route": "/dashboard",
+      "roles": ["admin", "chairperson", "accountant", "finance", "auditor", "member", "loan_committee"]
+    },
+    {
+      "key": "members",
+      "label": "Member Directory",
+      "group": "members",
+      "icon": "Users",
+      "route": "/members",
+      "roles": ["chairperson"]
+    },
+    {
+      "key": "accountant_member_records",
+      "label": "Member Accounting Records",
+      "group": "members",
+      "icon": "Users",
+      "route": "/accountant/member-records",
+      "roles": ["accountant"]
+    },
+    {
+      "key": "finance_member_records",
+      "label": "Member Finance Records",
+      "group": "members",
+      "icon": "Users",
+      "route": "/finance/member-records",
+      "roles": ["finance"]
+    },
+    {
+      "key": "loan_eligible_members",
+      "label": "Loan Eligibility Review",
+      "group": "members",
+      "icon": "Users",
+      "route": "/loan-committee/eligible-members",
+      "roles": ["loan_committee"]
+    },
+    {
+      "key": "saving_monthly_management",
+      "label": "Saving Monthly Management",
+      "group": "savings-shares",
+      "icon": "CalendarDays",
+      "route": "/saving-monthly-management",
+      "roles": ["chairperson"]
+    },
+    {
+      "key": "savings",
+      "label": "Savings & Deposits",
+      "group": "savings-shares",
+      "icon": "PiggyBank",
+      "route": "/savings",
+      "roles": ["member"]
+    },
+    {
+      "key": "accountant_savings",
+      "label": "Savings Administration",
+      "group": "savings-shares",
+      "icon": "PiggyBank",
+      "route": "/accountant/savings",
+      "roles": ["accountant"]
+    },
+    {
+      "key": "bank_slips",
+      "label": "Bank Slips / My Receipts",
+      "group": "savings-shares",
+      "icon": "Receipt",
+      "route": "/bank-slips",
+      "roles": ["member"]
+    },
+    {
+      "key": "passbook",
+      "label": "Passbook",
+      "group": "savings-shares",
+      "icon": "BookOpen",
+      "route": "/passbook",
+      "roles": ["member"]
+    },
+    {
+      "key": "stored_slips",
+      "label": "Store Slip",
+      "group": "savings-shares",
+      "icon": "Archive",
+      "route": "/store-slip",
+      "roles": ["accountant"]
+    },
+    {
+      "key": "share_commitments",
+      "label": "Share Commitment Changes",
+      "group": "requests-approvals",
+      "icon": "FileClock",
+      "route": "/share-commitments",
+      "roles": ["member"]
+    },
+    {
+      "key": "chairperson_share_commitments",
+      "label": "Share Commitment Approvals",
+      "group": "requests-approvals",
+      "icon": "FileClock",
+      "route": "/chairperson/share-commitments",
+      "roles": ["chairperson"]
+    },
+    {
+      "key": "finance_share_commitments",
+      "label": "Finance Share Commitments",
+      "group": "requests-approvals",
+      "icon": "FileClock",
+      "route": "/finance/share-commitments",
+      "roles": ["finance"]
+    },
+    {
+      "key": "withdrawal_requests",
+      "label": "Non-Regular Saving Withdrawals",
+      "group": "requests-approvals",
+      "icon": "ClipboardCheck",
+      "route": "/withdrawal-requests",
+      "roles": ["member"]
+    },
+    {
+      "key": "chairperson_withdrawal_approvals",
+      "label": "Membership & Withdrawal Approvals",
+      "group": "requests-approvals",
+      "icon": "ClipboardCheck",
+      "route": "/chairperson/withdrawal-approvals",
+      "roles": ["chairperson"]
+    },
+    {
+      "key": "withdrawal_disbursements",
+      "label": "Withdrawal Disbursement",
+      "group": "requests-approvals",
+      "icon": "Banknote",
+      "route": "/withdrawal-disbursements",
+      "roles": ["accountant"]
+    },
+    {
+      "key": "loans",
+      "label": "Loans & Schedule",
+      "group": "loans",
+      "icon": "Banknote",
+      "route": "/loans",
+      "roles": ["member"]
+    },
+    {
+      "key": "accountant_loans",
+      "label": "Loan Applications & Disbursement",
+      "group": "loans",
+      "icon": "Banknote",
+      "route": "/accountant/loans",
+      "roles": ["accountant"]
+    },
+    {
+      "key": "chairperson_loans",
+      "label": "Loan Decisions",
+      "group": "loans",
+      "icon": "Banknote",
+      "route": "/chairperson/loans",
+      "roles": ["chairperson"]
+    },
+    {
+      "key": "loan_committee_loans",
+      "label": "Loan Committee Reviews",
+      "group": "loans",
+      "icon": "Banknote",
+      "route": "/loan-committee/reviews",
+      "roles": ["loan_committee"]
+    },
+    {
+      "key": "payroll",
+      "label": "Monthly Payroll",
+      "group": "ledger-reports",
+      "icon": "CalendarCheck",
+      "route": "/payroll",
+      "roles": ["finance"]
+    },
+    {
+      "key": "accountant_payroll",
+      "label": "Payroll Records & Verification",
+      "group": "ledger-reports",
+      "icon": "CalendarCheck",
+      "route": "/accountant/payroll",
+      "roles": ["accountant"]
+    },
+    {
+      "key": "chairperson_payroll",
+      "label": "Payroll Approval",
+      "group": "ledger-reports",
+      "icon": "CalendarCheck",
+      "route": "/chairperson/payroll-approval",
+      "roles": ["chairperson"]
+    },
+    {
+      "key": "auditor_payroll",
+      "label": "Payroll Audit Review",
+      "group": "ledger-reports",
+      "icon": "CalendarCheck",
+      "route": "/auditor/payroll-review",
+      "roles": ["auditor"]
+    },
+    {
+      "key": "sacco_ledger",
+      "label": "SACCO Ledger / Financial Activity Book",
+      "group": "ledger-reports",
+      "icon": "BookOpen",
+      "route": "/sacco-ledger",
+      "roles": ["accountant", "auditor", "chairperson"]
+    },
+    {
+      "key": "ledger",
+      "label": "Ledger & Audit",
+      "group": "ledger-reports",
+      "icon": "FileSpreadsheet",
+      "route": "/ledger",
+      "roles": ["auditor"]
+    },
+    {
+      "key": "accountant_ledger",
+      "label": "Accounting Ledger",
+      "group": "ledger-reports",
+      "icon": "FileSpreadsheet",
+      "route": "/accountant/ledger",
+      "roles": ["accountant"]
+    },
+    {
+      "key": "chairperson_ledger",
+      "label": "Chairperson Ledger Oversight",
+      "group": "ledger-reports",
+      "icon": "FileSpreadsheet",
+      "route": "/chairperson/ledger",
+      "roles": ["chairperson"]
+    },
+    {
+      "key": "accountant_bank_slips",
+      "label": "Bank Slip / Payroll Verification",
+      "group": "ledger-reports",
+      "icon": "ClipboardCheck",
+      "route": "/accountant/bank-slip-verification",
+      "roles": ["accountant"]
+    },
+    {
+      "key": "accountant_vouchers",
+      "label": "Official Vouchers",
+      "group": "ledger-reports",
+      "icon": "FileCheck2",
+      "route": "/accountant/official-vouchers",
+      "roles": ["accountant"]
+    },
+    {
+      "key": "opening_capital",
+      "label": "Opening / Seed Capital",
+      "group": "finance-operations",
+      "icon": "Landmark",
+      "route": "/opening-capital",
+      "roles": ["finance"]
+    },
+    {
+      "key": "finance_member_salaries",
+      "label": "Member Salaries & Deductions",
+      "group": "finance-operations",
+      "icon": "Users",
+      "route": "/member-salaries",
+      "roles": ["finance"]
+    },
+    {
+      "key": "users",
+      "label": "User Management",
+      "group": "settings",
+      "icon": "ShieldCheck",
+      "route": "/users",
+      "roles": ["admin"]
+    },
+    {
+      "key": "backup",
+      "label": "Backup & Recovery",
+      "group": "settings",
+      "icon": "HardDriveDownload",
+      "route": "/backup",
+      "roles": ["admin"]
+    },
+    {
+      "key": "admin_logs",
+      "label": "Activity & Security Logs",
+      "group": "settings",
+      "icon": "Activity",
+      "route": "/admin-logs",
+      "roles": ["admin"]
+    },
+    {
+      "key": "site_content",
+      "label": "Site Content",
+      "group": "settings",
+      "icon": "Settings",
+      "route": "/site-content",
+      "roles": ["admin"]
+    },
+    {
+      "key": "contact_messages",
+      "label": "Contact Messages",
+      "group": "settings",
+      "icon": "FileClock",
+      "route": "/contact-messages",
+      "roles": ["admin"]
+    },
+    {
+      "key": "system_lockdown",
+      "label": "System Lockdown",
+      "group": "settings",
+      "icon": "Settings",
+      "route": "/system-lockdown",
+      "roles": ["admin"]
+    },
+    {
+      "key": "policy_settings",
+      "label": "Policy Settings",
+      "group": "settings",
+      "icon": "Settings",
+      "route": "/policy-settings",
+      "roles": ["chairperson"]
+    },
+    {
+      "key": "bank_account_configuration",
+      "label": "Bank Account Configuration",
+      "group": "settings",
+      "icon": "Landmark",
+      "route": "/bank-account-configuration",
+      "roles": ["chairperson"]
+    }
+  ]
+}

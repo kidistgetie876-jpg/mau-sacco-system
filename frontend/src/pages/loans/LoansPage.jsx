@@ -36,12 +36,12 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
   });
 
   const isMember = user.role === 'member';
-  const canApply = ['member', 'accountant'].includes(user.role);
+  const canApply = isMember;
   const isCommittee = user.role === 'loan_committee';
   const isChairperson = user.role === 'chairperson';
-  const canDeleteLoans = isCommittee || isChairperson;
+  const canDeleteLoans = isChairperson;
   const isAccountant = user.role === 'accountant';
-  const canFollowup = ['loan_committee', 'accountant', 'chairperson'].includes(user.role);
+  const canFollowup = isCommittee;
 
   const getSettingNum = (key) => {
     const found = settings.find((s) => s.setting_key === key);

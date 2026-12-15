@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import api from '../../api/client';
 import { useSystemStatus } from '../../contexts/SystemStatusContext';
+import { useLanguage } from '../../i18n/useLanguage';
+import sidebarRegistry from '../../navigation/sidebarRegistry.json';
 import DataResetPanel from './DataResetPanel';
 import { ADMIN_DATA_RESET_TARGETS } from './dataResetTargets';
 
@@ -21,45 +23,25 @@ const REASON_OPTIONS = [
   'Fiscal Year-End Closing',
   'Emergency Security / Incident',
 ];
-const ROLE_LABELS = {
-  admin: 'Admin',
-  chairperson: 'Chairperson',
-  loan_committee: 'Loan Committee',
-  accountant: 'Accountant',
-  finance: 'Finance',
-  auditor: 'Auditor',
-  member: 'Member',
-};
 const MODULE_LABELS = {
   home: 'Home',
   services: 'Services',
   about: 'About Us',
   loan_policy: 'Loan Policy',
   contact: 'Contact',
-  dashboard: 'Dashboard',
-  saving_monthly_management: 'Saving Monthly Management',
-  withdrawal_requests: 'Withdrawal Requests',
-  withdrawal_disbursements: 'Withdrawal Disbursement',
-  users: 'Users & Roles',
-  backup: 'Backup & Recovery',
-  admin_logs: 'Activity & Security Logs',
-  system_lockdown: 'System Lockdown',
-  policy_settings: 'Policy Settings',
-  bank_account_configuration: 'Bank Account Configuration',
-  members: 'Members',
-  share_commitments: 'Share Commitment Changes',
-  savings: 'Savings & Deposits',
-  bank_slips: 'Bank Slips / My Receipts',
-  passbook: 'Passbook',
-  loans: 'Loans & Schedule',
-  payroll: 'Monthly Payroll',
-  sacco_ledger: 'SACCO Ledger / Financial Activity Book',
-  ledger: 'Ledger & Audit',
-  accountant_bank_slips: 'Bank Slip / Payroll Verification',
-  accountant_vouchers: 'Official Vouchers',
-  reports: 'Cooperative Reports',
-  stored_slips: 'Store Slip',
 };
+const ROLE_LABELS = Object.fromEntries(
+  sidebarRegistry.roles.map(({ key, label }) => [key, label])
+);
+const SIDEBAR_ITEM_LABELS = Object.fromEntries(
+  sidebarRegistry.items.map(({ key, label }) => [key, label])
+);
+const SIDEBAR_ITEMS_BY_ROLE = Object.fromEntries(
+  sidebarRegistry.roles.map(({ key: role }) => [
+    role,
+    sidebarRegistry.items.filter((item) => item.roles.includes(role)).map(({ key }) => key),
+  ])
+);
 
 const cardClass = 'rounded-xl border border-slate-200 bg-white p-6 shadow-sm';
 const inputClass = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-100';
@@ -76,6 +58,7 @@ function StatusPill({ open }) {
 }
 
 export default function SystemAccessPage({ onNotify, onRefresh }) {
+  const { t } = useLanguage();
   const { systemStatus, refreshSystemStatus, refreshAccessControls } = useSystemStatus();
   const [closureChoiceOverride, setClosureChoiceOverride] = useState(null);
   const [customReasonOverride, setCustomReasonOverride] = useState(null);
@@ -93,7 +76,9 @@ export default function SystemAccessPage({ onNotify, onRefresh }) {
         if (active) setAccessControls(data);
       })
       .catch((error) => {
-        if (active) onNotify('error', error.response?.data?.error || 'Unable to load system access controls.');
+        if (active) {
+          onNotify('error', t(error.response?.data?.error || 'Unable to load system access controls.'));
+        }
       })
       .finally(() => {
         if (active) setLoadingControls(false);
@@ -101,22 +86,27 @@ export default function SystemAccessPage({ onNotify, onRefresh }) {
     return () => {
       active = false;
     };
-  }, [onNotify]);
+  }, [onNotify, t]);
 
   const moduleKeys = useMemo(() => Object.keys(accessControls.modules || {}), [accessControls.modules]);
-  const roles = useMemo(() => Object.keys(accessControls.sidebarVisibility || {}), [accessControls.sidebarVisibility]);
+  const roles = sidebarRegistry.roles.map(({ key }) => key);
   const activeRole = roles.includes(selectedRole) ? selectedRole : roles[0] || 'admin';
-  const allowedItems = accessControls.sidebarItemsByRole?.[activeRole] ||
-    Object.keys(accessControls.sidebarVisibility[activeRole] || {});
+  const allowedItems = SIDEBAR_ITEMS_BY_ROLE[activeRole] || [];
   const selectedRoleItems = allowedItems.map((key) => [
     key,
-    accessControls.sidebarVisibility[activeRole]?.[key] === true,
+    activeRole === 'admin' && key === 'system_lockdown'
+      ? true
+      : accessControls.sidebarVisibility[activeRole]?.[key] !== false,
   ]);
   const visibleItemsCount = (role) => {
-    const items = accessControls.sidebarItemsByRole?.[role] ||
-      Object.keys(accessControls.sidebarVisibility[role] || {});
-    return items.filter((key) => accessControls.sidebarVisibility[role]?.[key] === true).length;
+    const items = SIDEBAR_ITEMS_BY_ROLE[role] || [];
+    return items.filter((key) => (
+      (role === 'admin' && key === 'system_lockdown') ||
+      accessControls.sidebarVisibility[role]?.[key] !== false
+    )).length;
   };
+  const getRoleLabel = (role) => t(ROLE_LABELS[role] || role);
+  const getControlLabel = (key) => t(SIDEBAR_ITEM_LABELS[key] || MODULE_LABELS[key] || key);
   const closureChoice = closureChoiceOverride ?? (
     REASON_OPTIONS.includes(systemStatus.reason)
       ? systemStatus.reason
@@ -139,7 +129,7 @@ export default function SystemAccessPage({ onNotify, onRefresh }) {
       ...current,
       sidebarVisibility: {
         ...current.sidebarVisibility,
-        [role]: { ...current.sidebarVisibility[role], [key]: isVisible },
+        [role]: { ...(current.sidebarVisibility[role] || {}), [key]: isVisible },
       },
     }));
   };
@@ -150,9 +140,9 @@ export default function SystemAccessPage({ onNotify, onRefresh }) {
       const { data } = await api.put('/system/access-controls', accessControls);
       setAccessControls(data.accessControls);
       await refreshAccessControls();
-      onNotify('success', 'System modules and sidebar visibility saved.');
+      onNotify('success', t('System modules and sidebar visibility saved.'));
     } catch (error) {
-      onNotify('error', error.response?.data?.error || 'Failed to save system access controls.');
+      onNotify('error', t(error.response?.data?.error || 'Failed to save system access controls.'));
     } finally {
       setSavingControls(false);
     }
@@ -283,12 +273,14 @@ export default function SystemAccessPage({ onNotify, onRefresh }) {
                   return (
                     <div key={key} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-3">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-slate-800">{MODULE_LABELS[key] || key}</p>
+                        <p className="truncate text-sm font-semibold text-slate-800">{getControlLabel(key)}</p>
                         <StatusPill open={isOpen} />
                       </div>
                       <button
                         type="button"
-                        aria-label={`${isOpen ? 'Close' : 'Open'} ${MODULE_LABELS[key] || key}`}
+                        aria-label={t(isOpen ? 'Close {{module}}' : 'Open {{module}}', {
+                          module: getControlLabel(key),
+                        })}
                         onClick={() => updateModule(key, !isOpen)}
                         className={`rounded-lg p-2 ${isOpen ? 'text-rose-700 hover:bg-rose-50' : 'text-emerald-700 hover:bg-emerald-50'}`}
                       >
@@ -300,7 +292,7 @@ export default function SystemAccessPage({ onNotify, onRefresh }) {
               </div>
             )}
             <button type="button" onClick={saveControls} disabled={loadingControls || savingControls} className="mt-5 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50">
-              <Save size={16} /> {savingControls ? 'Saving…' : 'Save Access Controls'}
+              <Save size={16} /> {savingControls ? t('Saving…') : t('Save Access Controls')}
             </button>
           </div>
         )}
@@ -308,10 +300,10 @@ export default function SystemAccessPage({ onNotify, onRefresh }) {
 
       <section className={cardClass}>
         <div className="mb-5">
-          <h2 className="text-lg font-bold text-slate-900">RBAC Sidebar Visibility</h2>
-          <p className="mt-1 text-sm text-slate-600">Control which navigation items are rendered for each role. Admin lockdown access cannot be hidden.</p>
+          <h2 className="text-lg font-bold text-slate-900">{t('RBAC Sidebar Visibility')}</h2>
+          <p className="mt-1 text-sm text-slate-600">{t('Control which navigation items are rendered for each role. Admin lockdown access cannot be hidden.')}</p>
           {!loadingControls && (
-            <div role="tablist" aria-label="Sidebar visibility by role" className="mt-4 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+            <div role="tablist" aria-label={t('Sidebar visibility by role')} className="mt-4 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
               {roles.map((role) => {
                 const isSelected = role === activeRole;
                 return (
@@ -329,7 +321,7 @@ export default function SystemAccessPage({ onNotify, onRefresh }) {
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                     }`}
                   >
-                    {ROLE_LABELS[role] || role}
+                    {getRoleLabel(role)}
                     <span className={`rounded-full px-1.5 py-0.5 text-xs ${
                       isSelected ? 'bg-white/15 text-white' : 'bg-white text-slate-600'
                     }`}>
@@ -342,7 +334,7 @@ export default function SystemAccessPage({ onNotify, onRefresh }) {
           )}
         </div>
         {loadingControls ? (
-          <p role="status" className="text-sm text-slate-500">Loading role visibility…</p>
+          <p role="status" className="text-sm text-slate-500">{t('Loading role visibility…')}</p>
         ) : (
           <div
             id="role-visibility-panel"
@@ -352,20 +344,25 @@ export default function SystemAccessPage({ onNotify, onRefresh }) {
           >
             {selectedRoleItems.map(([key, isVisible]) => {
               const locked = activeRole === 'admin' && key === 'system_lockdown';
+              const itemLabel = getControlLabel(key);
+              const activeRoleLabel = getRoleLabel(activeRole);
               return (
                 <div key={key} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-4 py-3">
-                  <span className="text-sm text-slate-700">{MODULE_LABELS[key] || key}</span>
+                  <span className="text-sm text-slate-700">{itemLabel}</span>
                   <button
                     type="button"
                     disabled={locked}
-                    aria-label={`${isVisible ? 'Hide' : 'Show'} ${MODULE_LABELS[key] || key} for ${ROLE_LABELS[activeRole] || activeRole}`}
+                    aria-label={t(isVisible ? 'Hide {{item}} for {{role}}' : 'Show {{item}} for {{role}}', {
+                      item: itemLabel,
+                      role: activeRoleLabel,
+                    })}
                     onClick={() => updateRoleItem(activeRole, key, !isVisible)}
                     className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
                       isVisible ? 'text-emerald-700 hover:bg-emerald-50' : 'text-slate-500 hover:bg-slate-100'
                     }`}
                   >
                     {isVisible ? <Eye size={14} /> : <EyeOff size={14} />}
-                    {isVisible ? 'Show' : 'Hidden'}
+                    {t(isVisible ? 'Hide' : 'Show')}
                   </button>
                 </div>
               );
@@ -373,7 +370,7 @@ export default function SystemAccessPage({ onNotify, onRefresh }) {
           </div>
         )}
         <button type="button" onClick={saveControls} disabled={loadingControls || savingControls} className="mt-5 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50">
-          <Save size={16} /> {savingControls ? 'Saving…' : 'Save Access Controls'}
+          <Save size={16} /> {savingControls ? t('Saving…') : t('Save Access Controls')}
         </button>
       </section>
 

@@ -4,40 +4,6 @@ const englishContent = {
   home: {
     universityName: 'Mekdela Amba University',
     cooperativeName: 'Staff Saving and Credit Cooperative (MAU SACCO)',
-    heroSlides: [
-      {
-        badge: 'SECURE PAYROLL SAVINGS',
-        headlineLead: 'Empowering ',
-        headlineAccent: 'Financial Growth',
-        headlineTail: ' for Mekdela Amba University Staff',
-        subtitle: 'Automated monthly payroll deductions with interest and complete passbook transparency.',
-        alt: 'University campus building surrounded by greenery',
-      },
-      {
-        badge: 'AFFORDABLE CREDIT SOLUTIONS',
-        headlineLead: 'Medium-Term Loans Designed for ',
-        headlineAccent: 'Your Life Goals',
-        headlineTail: '',
-        subtitle: 'Loan eligibility, rates, caps, and repayment periods follow the active SACCO policy settings.',
-        alt: 'University students gathering on a campus lawn',
-      },
-      {
-        badge: 'MEMBER-OWNED COOPERATIVE',
-        headlineLead: 'Build Your Wealth with ',
-        headlineAccent: 'Shared Ownership & Annual Dividends',
-        headlineTail: '',
-        subtitle: 'Purchase cooperative shares at the current unit price and receive proportional annual profit distributions.',
-        alt: 'Quiet university library with study tables and bookshelves',
-      },
-      {
-        badge: 'TRANSPARENT GOVERNANCE',
-        headlineLead: '',
-        headlineAccent: 'Digital Integrity',
-        headlineTail: ' Across Six Dedicated Cooperative Roles',
-        subtitle: 'From Chairperson approvals to automated Auditor reconciliation checks—your funds are protected.',
-        alt: 'Modern academic and administrative campus buildings',
-      },
-    ],
     metrics: [
       { value: '7%', label: 'Annual savings interest' },
       { value: 'Up to 500K ETB', label: 'Loan cap · up to 6× own capital' },

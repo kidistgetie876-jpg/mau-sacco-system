@@ -91,42 +91,10 @@ const services = [
 ];
 
 const heroSlides = [
-  {
-    badge: 'SECURE PAYROLL SAVINGS',
-    headlineLead: 'Empowering ',
-    headlineAccent: 'Financial Growth',
-    headlineTail: ' for Mekdela Amba University Staff',
-    subtitle: 'Automated monthly payroll deductions with interest and complete passbook transparency.',
-    sources: ['/images/mau1.webp'],
-    alt: 'University campus building surrounded by greenery',
-  },
-  {
-    badge: 'AFFORDABLE CREDIT SOLUTIONS',
-    headlineLead: 'Medium-Term Loans Designed for ',
-    headlineAccent: 'Your Life Goals',
-    headlineTail: '',
-    subtitle: 'Loan eligibility, rates, caps, and repayment periods follow the active SACCO policy settings.',
-    sources: ['/images/mau2.webp'],
-    alt: 'University students gathering on a campus lawn',
-  },
-  {
-    badge: 'MEMBER-OWNED COOPERATIVE',
-    headlineLead: 'Build Your Wealth with ',
-    headlineAccent: 'Shared Ownership & Annual Dividends',
-    headlineTail: '',
-    subtitle: 'Purchase cooperative shares at the current unit price and receive proportional annual profit distributions.',
-    sources: ['/images/mau3.webp'],
-    alt: 'Quiet university library with study tables and bookshelves',
-  },
-  {
-    badge: 'TRANSPARENT GOVERNANCE',
-    headlineLead: '',
-    headlineAccent: 'Digital Integrity',
-    headlineTail: ' Across Six Dedicated Cooperative Roles',
-    subtitle: 'From Chairperson approvals to automated Auditor reconciliation checks—your funds are protected.',
-    sources: ['/images/mau4.webp'],
-    alt: 'Modern academic and administrative campus buildings',
-  },
+  { sources: ['/images/mau1.webp'] },
+  { sources: ['/images/mau2.webp'] },
+  { sources: ['/images/mau3.webp'] },
+  { sources: ['/images/mau4.webp'] },
 ];
 
 const galleryImages = [
@@ -319,10 +287,6 @@ export default function LandingPage({ accessControls }) {
   const contactContent = activeSiteContent.contact;
   const supportPhone = contactContent.phone;
   const supportEmail = contactContent.email;
-  const localizedHeroSlides = homeContent.heroSlides.map((slide, index) => ({
-    ...heroSlides[index],
-    ...slide,
-  }));
   const localizedGalleryImages = servicesContent.gallery.map((image, index) => ({
     ...galleryImages[index],
     ...image,
@@ -335,8 +299,7 @@ export default function LandingPage({ accessControls }) {
     ...loanChecks[index],
     ...check,
   }));
-  const slideCount = localizedHeroSlides.length;
-  const activeHeroSlide = localizedHeroSlides[activeSlide] || localizedHeroSlides[0];
+  const slideCount = heroSlides.length;
   const contactDraftHref = contactDraft
     ? `mailto:${contactDraft.to}?subject=${encodeURIComponent(contactDraft.subject)}&body=${encodeURIComponent(`${t('Name')}: ${contactDraft.name}\n${t('Email')}: ${contactDraft.email}\n\n${contactDraft.message}`)}`
     : '';
@@ -1060,9 +1023,9 @@ export default function LandingPage({ accessControls }) {
       <main>
         <section id="home" hidden={!isModuleOpen('home')} className="relative isolate min-h-[calc(100svh-5.75rem)] overflow-hidden bg-blue-950">
           <div className="absolute inset-0">
-            {localizedHeroSlides.map((slide, index) => (
+            {heroSlides.map((slide, index) => (
               <div
-                key={slide.badge}
+                key={slide.sources[0]}
                 className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${
                   index === activeSlide ? 'opacity-100' : 'pointer-events-none opacity-0'
                 }`}
@@ -1081,14 +1044,12 @@ export default function LandingPage({ accessControls }) {
           </div>
 
           <div className="absolute inset-x-0 bottom-12 z-10 bg-sky-600/80 px-5 py-5 text-center backdrop-blur-sm sm:px-8 sm:py-6">
-            <p className="text-xs font-bold tracking-[0.18em] text-sky-100 sm:text-sm">{activeHeroSlide.badge}</p>
-            <h1 className="mx-auto mt-2 max-w-5xl text-2xl font-semibold tracking-wide text-white sm:text-3xl md:text-5xl">
-              {activeHeroSlide.headlineLead}<span className="text-amber-200">{activeHeroSlide.headlineAccent}</span>{activeHeroSlide.headlineTail}
+            <h1 className="mx-auto max-w-5xl text-3xl font-extrabold leading-tight tracking-wide text-white sm:text-4xl md:text-5xl">
+              {homeContent.universityName}
             </h1>
-            <p className="mx-auto mt-2 max-w-3xl text-sm text-white/90 sm:text-base">{activeHeroSlide.subtitle}</p>
-            <p className="mt-2 text-xs text-white/75 sm:text-sm">
-              {homeContent.universityName} · {homeContent.cooperativeName}
-            </p>
+            <h2 className="mx-auto mt-2 max-w-5xl text-base font-semibold leading-snug text-white/95 sm:text-lg md:text-xl">
+              {homeContent.cooperativeName}
+            </h2>
           </div>
 
           <button
@@ -1109,11 +1070,11 @@ export default function LandingPage({ accessControls }) {
           </button>
 
           <div className="absolute inset-x-0 bottom-5 z-20 flex justify-center gap-2" aria-label={t('Choose hero slide')}>
-            {localizedHeroSlides.map((slide, index) => (
+            {heroSlides.map((slide, index) => (
               <button
-                key={slide.badge}
+                key={slide.sources[0]}
                 type="button"
-                aria-label={t('Show slide {{number}}: {{badge}}', { number: index + 1, badge: slide.badge })}
+                aria-label={t('Show slide {{number}}', { number: index + 1 })}
                 aria-current={index === activeSlide ? 'true' : undefined}
                 onClick={() => selectSlide(index)}
                 className={`h-2.5 rounded-full border border-white/30 shadow transition-all duration-300 ${

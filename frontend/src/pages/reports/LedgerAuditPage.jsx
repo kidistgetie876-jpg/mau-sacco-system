@@ -117,25 +117,33 @@ export default function LedgerAuditPage({
 
   const canViewLedger = ['accountant', 'chairperson', 'auditor', 'admin'].includes(user.role);
   const canPostLedger = ['accountant', 'admin'].includes(user.role);
-  const canDistributeDiv = ['accountant', 'chairperson', 'admin'].includes(user.role);
-  const canViewAudit = ['auditor', 'admin', 'chairperson', 'accountant'].includes(user.role);
-  const canManageAuditLogs = ['admin', 'auditor'].includes(user.role);
-  const canPostFinding = ['auditor', 'admin'].includes(user.role);
-  const canResolveFinding = ['auditor', 'chairperson', 'admin'].includes(user.role);
+  const canDistributeDiv = ['accountant', 'admin'].includes(user.role);
+  const canViewAudit = user.role === 'auditor';
+  const canViewFindings = ['auditor', 'chairperson'].includes(user.role);
+  const canManageAuditLogs = user.role === 'auditor';
+  const canPostFinding = user.role === 'auditor';
+  const canResolveFinding = user.role === 'chairperson';
   const canViewVouchers = ['accountant', 'chairperson', 'auditor'].includes(user.role);
   const canGenerateVoucher = user.role === 'accountant';
+  const pageTitle = user.role === 'auditor'
+    ? 'Ledger & Audit'
+    : user.role === 'chairperson'
+      ? 'Chairperson Ledger Oversight'
+      : 'Accounting Ledger';
 
   const loadAll = async () => {
     try {
       if (isLedgerView && canViewLedger) {
-        const [lRes, fRes, dRes] = await Promise.all([
+        const [lRes, dRes] = await Promise.all([
           api.get('/ledger'),
-          api.get('/audit-findings'),
           api.get('/dividends'),
         ]);
         setLedger(lRes.data);
-        setFindings(fRes.data);
         setDividends(dRes.data);
+      }
+      if (isLedgerView && canViewFindings) {
+        const response = await api.get('/audit-findings');
+        setFindings(response.data);
       }
       if (isVouchersView && canViewVouchers) {
         const [voucherResponse, memberResponse, bankSlipResponse] = await Promise.all([
@@ -389,7 +397,7 @@ export default function LedgerAuditPage({
       {(isBankSlipsView || isVouchersView) && <OfficialBankAccount settings={settings} />}
       {isLedgerView && (
         <header className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h1 className="text-2xl font-bold text-slate-900">{t('Ledger & Audit')}</h1>
+          <h1 className="text-2xl font-bold text-slate-900">{t(pageTitle)}</h1>
           <p className="mt-1 text-sm text-slate-600">
             Financial summaries, dividend distribution, daily transactions, and ledger records.
           </p>
@@ -521,7 +529,7 @@ export default function LedgerAuditPage({
       )}
 
       {/* Audit Findings List */}
-      {isLedgerView && findings.length > 0 && (
+      {isLedgerView && canViewFindings && findings.length > 0 && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
           <h3 className="text-lg font-bold text-slate-800 mb-4">{t('Audit Inspection Findings')}</h3>
           <div className="overflow-x-auto">

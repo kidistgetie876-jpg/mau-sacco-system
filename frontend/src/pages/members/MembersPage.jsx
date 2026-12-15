@@ -112,10 +112,10 @@ export default function MembersPage({ user, membersList, settings = [], onRefres
 
   const canRegister = user.role === 'chairperson';
   const canApprove = user.role === 'chairperson';
-  const canWarn = ['chairperson', 'accountant'].includes(user.role);
+  const canWarn = user.role === 'accountant';
   const canSettle = user.role === 'chairperson';
-  const canRecordInitialShares = ['finance', 'accountant', 'chairperson'].includes(user.role);
-  const canEdit = ['chairperson', 'accountant', 'finance'].includes(user.role);
+  const canRecordInitialShares = user.role === 'finance';
+  const canEdit = user.role === 'chairperson';
   const canEditSalary = user.role === 'chairperson';
   const canDelete = ['chairperson', 'admin'].includes(user.role);
   const pendingApplications = membersList.filter((member) => member.status === 'pending');

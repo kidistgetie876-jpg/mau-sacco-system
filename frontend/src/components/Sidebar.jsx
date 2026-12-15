@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
   Activity,
   Archive,
@@ -23,154 +23,59 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../i18n/useLanguage';
 import { useSystemStatus } from '../contexts/SystemStatusContext';
+import sidebarRegistry from '../navigation/sidebarRegistry.json';
+
+const ICONS = {
+  Activity,
+  Archive,
+  Banknote,
+  BookOpen,
+  CalendarCheck,
+  CalendarDays,
+  ClipboardCheck,
+  FileCheck2,
+  FileClock,
+  FileSpreadsheet,
+  HardDriveDownload,
+  Landmark,
+  LayoutDashboard,
+  PiggyBank,
+  Receipt,
+  Settings,
+  ShieldCheck,
+  Users,
+};
 
 export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose }) {
   const { t } = useLanguage();
   const { systemStatus, accessControls } = useSystemStatus();
   const isAdmin = user.role === 'admin';
-  const isChairperson = user.role === 'chairperson';
   const isNonAdminClosed = systemStatus.isSystemClosed && !isAdmin;
-  const isFinance = user.role === 'finance';
-  const canShow = (tab, roleAllows) => roleAllows &&
-    (isAdmin || accessControls.modules?.[tab] !== false) &&
-    accessControls.sidebarVisibility?.[user.role]?.[tab] !== false;
-  const canSeeDashboard = canShow('dashboard', true);
-  const canManageSavingWindows = canShow('saving_monthly_management', isChairperson);
-  const canReviewWithdrawals = canShow('withdrawal_requests', isChairperson || user.role === 'member');
-  const canDisburseWithdrawals = canShow('withdrawal_disbursements', user.role === 'accountant');
-  const canSeeUsers = canShow('users', isAdmin);
-  const canSeeBackup = canShow('backup', isAdmin);
-  const canSeeAdminLogs = canShow('admin_logs', isAdmin);
-  const canSeeSiteContent = canShow('site_content', isAdmin);
-  const canSeeContactMessages = canShow('contact_messages', isAdmin);
-  const canSeeSystemLockdown = canShow('system_lockdown', isAdmin);
-  const canSeePolicySettings = canShow('policy_settings', isChairperson);
-  const canSeeBankAccount = canShow('bank_account_configuration', isChairperson);
-  const canSeeMembers = canShow('members', ['chairperson', 'accountant', 'finance', 'loan_committee', 'auditor'].includes(user.role));
-  const canSeeSavings = canShow('savings', !isAdmin && !isFinance && !isChairperson);
-  const canSeeBankSlips = canShow('bank_slips', user.role === 'member');
-  const canSeePassbook = canShow('passbook', !isAdmin && !isFinance);
-  const canSeeLoans = canShow('loans', !isAdmin && !isFinance);
-  const canSeePayroll = canShow('payroll', ['finance', 'accountant', 'chairperson', 'auditor'].includes(user.role));
-  const canSeeLedger = canShow('ledger', ['accountant', 'chairperson', 'auditor'].includes(user.role));
-  const canSeeSaccoLedger = canShow('sacco_ledger', ['finance', 'accountant', 'chairperson', 'auditor'].includes(user.role));
-  const canVerifyBankSlips = canShow('accountant_bank_slips', user.role === 'accountant');
-  const canSeeOfficialVouchers = canShow('accountant_vouchers', ['accountant', 'chairperson', 'auditor'].includes(user.role));
-  const canSeeStoredSlips = canShow('stored_slips', ['member', 'finance', 'accountant', 'chairperson'].includes(user.role));
-  const canSeeShareCommitments = canShow('share_commitments', ['member', 'chairperson', 'finance'].includes(user.role));
-  const canSeeOpeningCapital = canShow('opening_capital', isFinance);
-  const canSeeFinanceMemberSalaries = canShow('finance_member_salaries', isFinance);
+  const visibleItems = sidebarRegistry.items
+    .filter(({ key, roles }) => (
+      roles.includes(user.role) &&
+      (isAdmin || accessControls.modules?.[key] !== false) &&
+      (
+        accessControls.sidebarVisibility?.[user.role]?.[key] !== false ||
+        (isAdmin && key === 'system_lockdown')
+      )
+    ))
+    .map((item) => ({
+      ...item,
+      label: t(item.roleLabels?.[user.role] || item.label),
+      icon: ICONS[item.icon] || LayoutDashboard,
+    }));
+  const standaloneItems = visibleItems.filter((item) => !item.group);
+  const groups = sidebarRegistry.groups
+    .map((group) => ({
+      ...group,
+      label: t(group.label),
+      icon: ICONS[group.icon] || Settings,
+      items: visibleItems.filter((item) => item.group === group.id),
+    }))
+    .filter((group) => group.items.length > 0);
 
-  const groups = useMemo(() => [
-    {
-      id: 'members',
-      label: t('Members'),
-      icon: Users,
-      items: [
-        canSeeMembers && { tab: 'members', label: t('Member Directory'), icon: Users },
-      ].filter(Boolean),
-    },
-    {
-      id: 'savings-shares',
-      label: t('Savings'),
-      icon: PiggyBank,
-      items: [
-        canManageSavingWindows && { tab: 'saving_monthly_management', label: t('Saving Monthly Management'), icon: CalendarDays },
-        canSeeSavings && { tab: 'savings', label: t('Savings & Deposits'), icon: PiggyBank },
-        canSeeBankSlips && { tab: 'bank_slips', label: t('Bank Slips / My Receipts'), icon: Receipt },
-        canSeePassbook && { tab: 'passbook', label: t('Passbook'), icon: BookOpen },
-        canSeeStoredSlips && { tab: 'stored_slips', label: t('Store Slip'), icon: Archive },
-      ].filter(Boolean),
-    },
-    {
-      id: 'requests-approvals',
-      label: t('Requests & Approvals'),
-      icon: ClipboardCheck,
-      items: [
-        canSeeShareCommitments && { tab: 'share_commitments', label: t('Share Commitment Changes'), icon: FileClock },
-        canReviewWithdrawals && {
-          tab: 'withdrawal_requests',
-          label: t(isChairperson ? 'Membership & Withdrawal Requests' : 'Non-Regular Saving Withdrawals'),
-          icon: ClipboardCheck,
-        },
-        canDisburseWithdrawals && { tab: 'withdrawal_disbursements', label: t('Withdrawal Disbursement'), icon: Banknote },
-      ].filter(Boolean),
-    },
-    {
-      id: 'loans',
-      label: t('Loans'),
-      icon: Banknote,
-      items: [
-        canSeeLoans && { tab: 'loans', label: t('Loans & Schedule'), icon: Banknote },
-      ].filter(Boolean),
-    },
-    {
-      id: 'ledger-reports',
-      label: t('Ledger & Reports'),
-      icon: FileSpreadsheet,
-      items: [
-        canSeePayroll && { tab: 'payroll', label: t('Monthly Payroll'), icon: CalendarCheck },
-        canSeeSaccoLedger && { tab: 'sacco_ledger', label: t('SACCO Ledger / Financial Activity Book'), icon: BookOpen },
-        canSeeLedger && { tab: 'ledger', label: t('Ledger & Audit'), icon: FileSpreadsheet },
-        canVerifyBankSlips && { tab: 'accountant_bank_slips', label: t('Bank Slip / Payroll Verification'), icon: ClipboardCheck },
-        canSeeOfficialVouchers && { tab: 'accountant_vouchers', label: t('Official Vouchers'), icon: FileCheck2 },
-      ].filter(Boolean),
-    },
-    {
-      id: 'finance-operations',
-      label: t('Finance Operations'),
-      icon: Landmark,
-      items: [
-        canSeeOpeningCapital && { tab: 'opening_capital', label: t('Opening / Seed Capital'), icon: Landmark },
-        canSeeFinanceMemberSalaries && { tab: 'finance_member_salaries', label: t('Member Salaries & Deductions'), icon: Users },
-      ].filter(Boolean),
-    },
-    {
-      id: 'settings',
-      label: t('Settings'),
-      icon: Settings,
-      items: [
-        canSeeUsers && { tab: 'users', label: t('User Management'), icon: ShieldCheck },
-        canSeeBackup && { tab: 'backup', label: t('Backup & Recovery'), icon: HardDriveDownload },
-        canSeeAdminLogs && { tab: 'admin_logs', label: t('Activity & Security Logs'), icon: Activity },
-        canSeeSiteContent && { tab: 'site_content', label: t('Site Content'), icon: Settings },
-        canSeeContactMessages && { tab: 'contact_messages', label: t('Contact Messages'), icon: FileClock },
-        canSeeSystemLockdown && { tab: 'system_lockdown', label: t('System Lockdown'), icon: Settings },
-        canSeePolicySettings && { tab: 'policy_settings', label: t('Policy Settings'), icon: Settings },
-        canSeeBankAccount && { tab: 'bank_account_configuration', label: t('Bank Account Configuration'), icon: Landmark },
-      ].filter(Boolean),
-    },
-  ].filter((group) => group.items.length > 0), [
-    canDisburseWithdrawals,
-    canManageSavingWindows,
-    canReviewWithdrawals,
-    canSeeAdminLogs,
-    canSeeBackup,
-    canSeeContactMessages,
-    canSeeSiteContent,
-    canSeeBankAccount,
-    canSeeBankSlips,
-    canVerifyBankSlips,
-    canSeeLedger,
-    canSeeLoans,
-    canSeeMembers,
-    canSeeOfficialVouchers,
-    canSeeOpeningCapital,
-    canSeeFinanceMemberSalaries,
-    canSeePassbook,
-    canSeePayroll,
-    canSeePolicySettings,
-    canSeeSavings,
-    canSeeSaccoLedger,
-    canSeeShareCommitments,
-    canSeeStoredSlips,
-    canSeeSystemLockdown,
-    canSeeUsers,
-    isChairperson,
-    t,
-  ]);
-
-  const activeGroup = groups.find((group) => group.items.some((item) => item.tab === activeTab));
+  const activeGroup = groups.find((group) => group.items.some((item) => item.key === activeTab));
   const [expandedGroups, setExpandedGroups] = useState(() => (
     activeGroup ? { [activeGroup.id]: true } : {}
   ));
@@ -178,7 +83,7 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
   if (isNonAdminClosed) return null;
 
   const handleSelect = (tab) => {
-    const group = groups.find((entry) => entry.items.some((item) => item.tab === tab));
+    const group = groups.find((entry) => entry.items.some((item) => item.key === tab));
     if (group) {
       setExpandedGroups((current) => ({ ...current, [group.id]: true }));
     }
@@ -217,16 +122,24 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
         </div>
 
         <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain pb-4 pr-1">
-          {canSeeDashboard && (
-            <button onClick={() => handleSelect('dashboard')} className={navClass(activeTab === 'dashboard')}>
-              <LayoutDashboard size={18} /> {t('Dashboard')}
-            </button>
-          )}
+          {standaloneItems.map((item) => {
+            const ItemIcon = item.icon;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => handleSelect(item.key)}
+                className={navClass(activeTab === item.key)}
+              >
+                <ItemIcon size={18} /> {item.label}
+              </button>
+            );
+          })}
 
           {groups.map((group) => {
             const GroupIcon = group.icon;
             const isExpanded = Boolean(expandedGroups[group.id]);
-            const containsActiveTab = group.items.some((item) => item.tab === activeTab);
+            const containsActiveTab = group.items.some((item) => item.key === activeTab);
 
             return (
               <section key={group.id}>
@@ -260,10 +173,10 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
                         const ItemIcon = item.icon;
                         return (
                           <button
-                            key={item.tab}
+                            key={item.key}
                             type="button"
-                            onClick={() => handleSelect(item.tab)}
-                            className={navClass(activeTab === item.tab)}
+                            onClick={() => handleSelect(item.key)}
+                            className={navClass(activeTab === item.key)}
                           >
                             <ItemIcon size={17} />
                             {item.label}

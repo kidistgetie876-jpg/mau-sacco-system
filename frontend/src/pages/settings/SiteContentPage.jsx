@@ -42,6 +42,14 @@ function formatFieldLabel(key) {
     .replace(/^./, (character) => character.toUpperCase());
 }
 
+function getFieldLabel(section, path) {
+  if (section === 'home' && path.length === 1) {
+    if (path[0] === 'universityName') return 'Large Main Title';
+    if (path[0] === 'cooperativeName') return 'Subtitle';
+  }
+  return formatFieldLabel(path[path.length - 1]);
+}
+
 export default function SiteContentPage({ onNotify }) {
   const { t } = useLanguage();
   const [content, setContent] = useState(DEFAULT_SITE_CONTENT);
@@ -113,7 +121,7 @@ export default function SiteContentPage({ onNotify }) {
       return (
         <label key={fieldId} htmlFor={fieldId} className="block space-y-1.5">
           <span className="text-sm font-semibold text-slate-700">
-            {formatFieldLabel(path[path.length - 1])}
+            {getFieldLabel(activeSection, path)}
           </span>
           {isLongText ? (
             <textarea

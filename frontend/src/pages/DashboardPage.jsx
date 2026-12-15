@@ -79,9 +79,14 @@ export default function DashboardPage({
   const [warningsError, setWarningsError] = useState('');
   const [warningsRetry, setWarningsRetry] = useState(0);
   const isChairperson = user.role === 'chairperson';
-  const canViewActivitySummary = ['finance', 'accountant', 'chairperson', 'auditor'].includes(user.role);
-  const canOpenActivityBook = ['finance', 'accountant', 'chairperson', 'auditor'].includes(user.role);
+  const canViewActivitySummary = ['accountant', 'chairperson', 'auditor'].includes(user.role);
+  const canOpenActivityBook = canViewActivitySummary;
   const canReviewApprovals = isChairperson || user.role === 'accountant';
+  const activityBookTab = {
+    accountant: 'accountant_ledger',
+    chairperson: 'chairperson_ledger',
+    auditor: 'ledger',
+  }[user.role];
   const officialBankDetails = [
     ['Bank', settings.find((setting) => setting.setting_key === 'official_bank_name')?.setting_value],
     ['Account Number', settings.find((setting) => setting.setting_key === 'official_bank_account_number')?.setting_value],
@@ -236,7 +241,7 @@ export default function DashboardPage({
   const navigateToPayrollQueue = () => {
     navigate(user.role === 'accountant'
       ? '/accountant/bank-slip-verification'
-      : '/payroll');
+      : '/chairperson/payroll-approval');
   };
 
   const handleApprovalReview = async (item, decision) => {
@@ -394,11 +399,11 @@ export default function DashboardPage({
               <p className="text-xs font-medium text-amber-700 uppercase">{t('Pending Member Applications')}</p>
               <h3 className="text-2xl font-bold text-amber-700 mt-1">{reportSummary.members.pending_members}</h3>
             </ClickableSummaryCard>
-            <ClickableSummaryCard onClick={() => navigate('/loans')}>
+            <ClickableSummaryCard onClick={() => navigate('/chairperson/loans')}>
               <p className="text-xs font-medium text-amber-700 uppercase">{t('Pending Loan Decisions')}</p>
               <h3 className="text-2xl font-bold text-amber-700 mt-1">{reportSummary.loans.pending_chairperson_loans}</h3>
             </ClickableSummaryCard>
-            <ClickableSummaryCard onClick={() => navigate('/loans')}>
+            <ClickableSummaryCard onClick={() => navigate('/chairperson/loans')}>
               <p className="text-xs font-medium text-sky-700 uppercase">{t('Approved / Rejected Loans')}</p>
               <h3 className="text-2xl font-bold text-sky-700 mt-1">
                 {reportSummary.loans.approved_loans} <span className="text-sm text-red-600">/ {reportSummary.loans.rejected_loans} Rej</span>
@@ -410,7 +415,7 @@ export default function DashboardPage({
                 {(reportSummary.members.total_regular_saving + reportSummary.members.total_non_regular_saving).toLocaleString()} ETB
               </h3>
             </ClickableSummaryCard>
-            <ClickableSummaryCard onClick={() => navigate('/loans')}>
+            <ClickableSummaryCard onClick={() => navigate('/chairperson/loans')}>
               <p className="text-xs font-medium text-slate-500 uppercase">{t('Total Outstanding Loans')}</p>
               <h3 className="text-2xl font-bold text-indigo-700 mt-1">
                 {reportSummary.loans.total_outstanding_balance.toLocaleString()} ETB
@@ -481,7 +486,7 @@ export default function DashboardPage({
               <button onClick={() => onNavigate('members')} className="px-3.5 py-2 bg-amber-600 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 {t('Member Applications')} ({reportSummary.members.pending_members})
               </button>
-              <button onClick={() => onNavigate('loans')} className="px-3.5 py-2 bg-blue-900 text-white text-xs font-semibold rounded-lg cursor-pointer">
+              <button onClick={() => onNavigate('chairperson_loans')} className="px-3.5 py-2 bg-blue-900 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 {t('Loan Decisions')} ({reportSummary.loans.pending_chairperson_loans})
               </button>
               <button onClick={() => onNavigate('reports')} className="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
@@ -642,33 +647,33 @@ export default function DashboardPage({
       {user.role === 'loan_committee' && (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <ClickableSummaryCard onClick={() => navigate('/loans')}>
+            <ClickableSummaryCard onClick={() => navigate('/loan-committee/reviews')}>
               <p className="text-xs font-medium text-blue-700 uppercase">{t('New Loan Applications')}</p>
               <h3 className="text-2xl font-bold text-blue-900 mt-1">{newLoanAppsCount}</h3>
             </ClickableSummaryCard>
-            <ClickableSummaryCard onClick={() => navigate('/loans')}>
+            <ClickableSummaryCard onClick={() => navigate('/loan-committee/reviews')}>
               <p className="text-xs font-medium text-amber-700 uppercase">{t('Pending Loan Reviews')}</p>
               <h3 className="text-2xl font-bold text-amber-700 mt-1">{pendingCommitteeLoans.length}</h3>
             </ClickableSummaryCard>
-            <ClickableSummaryCard onClick={() => navigate('/members')}>
+            <ClickableSummaryCard onClick={() => navigate('/loan-committee/eligible-members')}>
               <p className="text-xs font-medium text-slate-500 uppercase">{t('Eligible Members')}</p>
               <h3 className="text-2xl font-bold text-sky-700 mt-1">
                 {eligibleMembersCount} <span className="text-sm text-slate-400">/ {membersList.length}</span>
               </h3>
             </ClickableSummaryCard>
-            <ClickableSummaryCard onClick={() => navigate('/loans')}>
+            <ClickableSummaryCard onClick={() => navigate('/loan-committee/reviews')}>
               <p className="text-xs font-medium text-sky-700 uppercase">{t('Recommended Loans')}</p>
               <h3 className="text-2xl font-bold text-sky-700 mt-1">{recommendedLoansCount}</h3>
             </ClickableSummaryCard>
-            <ClickableSummaryCard onClick={() => navigate('/loans')}>
+            <ClickableSummaryCard onClick={() => navigate('/loan-committee/reviews')}>
               <p className="text-xs font-medium text-red-700 uppercase">{t('Rejected Applications')}</p>
               <h3 className="text-2xl font-bold text-red-600 mt-1">{rejectedLoansCount}</h3>
             </ClickableSummaryCard>
-            <ClickableSummaryCard onClick={() => navigate('/loans')}>
+            <ClickableSummaryCard onClick={() => navigate('/loan-committee/reviews')}>
               <p className="text-xs font-medium text-slate-500 uppercase">{t('Loan History (Total)')}</p>
               <h3 className="text-2xl font-bold text-slate-800 mt-1">{loansList.length}</h3>
             </ClickableSummaryCard>
-            <ClickableSummaryCard onClick={() => navigate('/loans')} className="sm:col-span-2">
+            <ClickableSummaryCard onClick={() => navigate('/loan-committee/reviews')} className="sm:col-span-2">
               <p className="text-xs font-medium text-indigo-700 uppercase">{t('Outstanding Loan Overview')}</p>
               <h3 className="text-xl font-bold text-indigo-800 mt-1">
                 {activeLoans.length} Active ({totalOutstanding.toLocaleString()} ETB)
@@ -682,10 +687,10 @@ export default function DashboardPage({
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 flex flex-wrap gap-3 items-center justify-between">
             <span className="text-sm font-semibold text-slate-700">{t('Loan Committee Evaluation Workbench')}</span>
             <div className="flex flex-wrap gap-2">
-              <button onClick={() => onNavigate('loans')} className="px-4 py-2 bg-blue-900 text-white text-xs font-semibold rounded-lg cursor-pointer">
+              <button onClick={() => onNavigate('loan_committee_loans')} className="px-4 py-2 bg-blue-900 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 {t('Loan Evaluation')} ({pendingCommitteeLoans.length} {t('Pending')})
               </button>
-              <button onClick={() => onNavigate('members')} className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
+              <button onClick={() => onNavigate('loan_eligible_members')} className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 {t('Verify Eligible Members')}
               </button>
             </div>
@@ -764,13 +769,13 @@ export default function DashboardPage({
               [
                 t('MAU SACCO Bank Account / Total Treasury Balance'),
                 treasurySummary?.net_balance ?? reportSummary?.ledger?.net_balance ?? 0,
-                'ledger',
+                '/accountant/ledger',
               ],
-              [t('Total Savings'), financialDashboard.total_savings, '/savings'],
-              [`${t('Share Capital')} (${financialDashboard.total_share_count} ${t('shares')} × ${financialDashboard.share_unit_price} ETB)`, financialDashboard.total_share_capital, '/savings'],
-              [t('Total Loan Disbursed'), financialDashboard.total_loan_disbursed, '/loans'],
-              [t('Total Loan Repaid'), financialDashboard.total_loan_repaid, '/loans'],
-              [t('Outstanding Loan Balance'), financialDashboard.outstanding_loan_balance, '/loans'],
+              [t('Total Savings'), financialDashboard.total_savings, '/accountant/savings'],
+              [`${t('Share Capital')} (${financialDashboard.total_share_count} ${t('shares')} × ${financialDashboard.share_unit_price} ETB)`, financialDashboard.total_share_capital, '/accountant/savings'],
+              [t('Total Loan Disbursed'), financialDashboard.total_loan_disbursed, '/accountant/loans'],
+              [t('Total Loan Repaid'), financialDashboard.total_loan_repaid, '/accountant/loans'],
+              [t('Outstanding Loan Balance'), financialDashboard.outstanding_loan_balance, '/accountant/loans'],
               [t('Pending Transactions'), financialDashboard.pending_transactions, null],
             ].map(([label, value, route]) => (
               <ClickableSummaryCard
@@ -790,13 +795,13 @@ export default function DashboardPage({
               <button onClick={() => onNavigate('reports')} className="px-3.5 py-2 bg-blue-900 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 {t('Financial Reports')}
               </button>
-              <button onClick={() => onNavigate('ledger')} className="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
+              <button onClick={() => onNavigate('accountant_ledger')} className="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 {t('Daily Transactions')}
               </button>
-              <button onClick={() => onNavigate('savings')} className="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
+              <button onClick={() => onNavigate('accountant_savings')} className="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 {t('Savings & Deposits')}
               </button>
-              <button onClick={() => onNavigate('payroll')} className="px-3.5 py-2 bg-slate-800 text-white text-xs font-semibold rounded-lg cursor-pointer">
+              <button onClick={() => onNavigate('accountant_payroll')} className="px-3.5 py-2 bg-slate-800 text-white text-xs font-semibold rounded-lg cursor-pointer">
                 {t('Process Payroll')}
               </button>
             </div>
@@ -835,23 +840,23 @@ export default function DashboardPage({
       {/* 5. AUDITOR OVERVIEW */}
       {user.role === 'auditor' && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <ClickableSummaryCard onClick={() => navigate('/members')}>
+          <ClickableSummaryCard onClick={() => navigate('/ledger')}>
             <p className="text-xs font-medium text-slate-500 uppercase">{t('Registered Members')}</p>
             <h3 className="text-2xl font-bold text-blue-900 mt-1">{membersList.length}</h3>
           </ClickableSummaryCard>
-          <ClickableSummaryCard onClick={() => navigate('/savings')}>
+          <ClickableSummaryCard onClick={() => navigate('/ledger')}>
             <p className="text-xs font-medium text-slate-500 uppercase">{t('Total Regular Savings')}</p>
             <h3 className="text-2xl font-bold text-sky-700 mt-1">
               {totalRegularSavings.toLocaleString()} ETB
             </h3>
           </ClickableSummaryCard>
-          <ClickableSummaryCard onClick={() => navigate('/savings')}>
+          <ClickableSummaryCard onClick={() => navigate('/ledger')}>
             <p className="text-xs font-medium text-slate-500 uppercase">{t('Total Share Capital')}</p>
             <h3 className="text-2xl font-bold text-sky-700 mt-1">
               {totalShares.toLocaleString()} ETB
             </h3>
           </ClickableSummaryCard>
-          <ClickableSummaryCard onClick={() => navigate('/loans')}>
+          <ClickableSummaryCard onClick={() => navigate('/ledger')}>
             <p className="text-xs font-medium text-slate-500 uppercase">{t('Active Disbursed Loans')}</p>
             <h3 className="text-2xl font-bold text-slate-800 mt-1">{activeLoans.length}</h3>
           </ClickableSummaryCard>
@@ -880,7 +885,7 @@ export default function DashboardPage({
               {canOpenActivityBook && (
                 <button
                   type="button"
-                  onClick={() => onNavigate('sacco_ledger')}
+                  onClick={() => onNavigate(activityBookTab)}
                   className="rounded-lg bg-blue-900 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800"
                 >
                   {t('Open Financial Activity Book')}

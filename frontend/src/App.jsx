@@ -34,66 +34,49 @@ import StoreSlipPage from './pages/savings/StoreSlipPage';
 import ShareCommitmentsPage from './pages/savings/ShareCommitmentsPage';
 import { useLanguage } from './i18n/useLanguage';
 import { SystemStatusContext } from './contexts/SystemStatusContext';
+import sidebarRegistry from './navigation/sidebarRegistry.json';
 
 const TAB_ROUTES = {
-  dashboard: '/dashboard',
-  opening_capital: '/opening-capital',
-  finance_member_salaries: '/member-salaries',
+  ...Object.fromEntries(sidebarRegistry.items.map(({ key, route }) => [key, route])),
   profile: '/profile',
-  saving_monthly_management: '/saving-monthly-management',
-  withdrawal_requests: '/withdrawal-requests',
-  withdrawal_disbursements: '/withdrawal-disbursements',
-  users: '/users',
-  backup: '/backup',
-  admin_logs: '/admin-logs',
-  site_content: '/site-content',
-  contact_messages: '/contact-messages',
-  members: '/members',
-  savings: '/savings',
-  bank_slips: '/bank-slips',
-  passbook: '/passbook',
-  loans: '/loans',
-  payroll: '/payroll',
-  ledger: '/ledger',
-  sacco_ledger: '/sacco-ledger',
-  accountant_bank_slips: '/accountant/bank-slip-verification',
-  accountant_vouchers: '/accountant/official-vouchers',
   reports: '/reports',
-  stored_slips: '/store-slip',
-  share_commitments: '/share-commitments',
-  system_lockdown: '/system-lockdown',
-  policy_settings: '/policy-settings',
-  bank_account_configuration: '/bank-account-configuration',
 };
 const ROUTE_TABS = Object.fromEntries(
   Object.entries(TAB_ROUTES).map(([tab, route]) => [route, tab])
 );
-const TAB_ROLES = {
-  opening_capital: ['finance'],
-  finance_member_salaries: ['finance'],
-  saving_monthly_management: ['chairperson'],
-  withdrawal_requests: ['chairperson', 'member'],
-  withdrawal_disbursements: ['accountant'],
-  users: ['admin'],
-  system_lockdown: ['admin'],
-  policy_settings: ['chairperson'],
-  bank_account_configuration: ['chairperson'],
-  backup: ['admin'],
-  admin_logs: ['admin'],
-  site_content: ['admin'],
-  contact_messages: ['admin'],
-  members: ['chairperson', 'accountant', 'finance', 'loan_committee', 'auditor'],
-  savings: ['member', 'accountant', 'loan_committee', 'auditor'],
-  bank_slips: ['member'],
-  passbook: ['member', 'chairperson', 'accountant', 'loan_committee', 'auditor'],
-  loans: ['member', 'chairperson', 'accountant', 'loan_committee', 'auditor'],
-  payroll: ['finance', 'accountant', 'chairperson', 'auditor'],
-  ledger: ['accountant', 'chairperson', 'auditor'],
-  sacco_ledger: ['finance', 'accountant', 'chairperson', 'auditor'],
-  accountant_bank_slips: ['accountant'],
-  accountant_vouchers: ['accountant', 'chairperson', 'auditor'],
-  stored_slips: ['member', 'finance', 'accountant', 'chairperson'],
-  share_commitments: ['member', 'chairperson', 'finance'],
+const TAB_ROLES = Object.fromEntries(
+  sidebarRegistry.items.map(({ key, roles }) => [key, roles])
+);
+const MEMBER_DIRECTORY_TABS = [
+  'members',
+  'accountant_member_records',
+  'finance_member_records',
+  'loan_eligible_members',
+];
+const SAVINGS_TABS = ['savings', 'accountant_savings'];
+const SHARE_COMMITMENT_TABS = [
+  'share_commitments',
+  'chairperson_share_commitments',
+  'finance_share_commitments',
+];
+const LOAN_WORKFLOW_TABS = [
+  'loans',
+  'accountant_loans',
+  'chairperson_loans',
+  'loan_committee_loans',
+];
+const PAYROLL_TABS = [
+  'payroll',
+  'accountant_payroll',
+  'chairperson_payroll',
+  'auditor_payroll',
+];
+const LEDGER_TABS = ['ledger', 'accountant_ledger', 'chairperson_ledger'];
+const REPORT_TAB_BY_ROLE = {
+  accountant: 'accountant_ledger',
+  chairperson: 'chairperson_ledger',
+  auditor: 'ledger',
+  finance: 'dashboard',
 };
 
 export default function App() {
@@ -155,12 +138,12 @@ export default function App() {
       setAccessControlsError('');
       return true;
     } catch (error) {
-      setAccessControlsError(
+      setAccessControlsError(t(
         error.response?.data?.error || 'Unable to load current portal access controls.'
-      );
+      ));
       return false;
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void refreshSystemStatus();
@@ -332,12 +315,13 @@ export default function App() {
 
   const setActiveTab = useCallback((tab) => {
     if (systemStatus.isSystemClosed && user && user.role !== 'admin') return;
+    const adminLockdownAccess = user?.role === 'admin' && tab === 'system_lockdown';
     if (
       user &&
       ((user.role !== 'admin' && accessControls.modules?.[tab] === false) ||
-        accessControls.sidebarVisibility?.[user.role]?.[tab] === false)
+        (accessControls.sidebarVisibility?.[user.role]?.[tab] === false && !adminLockdownAccess))
     ) {
-      notify('error', 'This portal section is currently unavailable for your role.');
+      notify('error', t('This portal section is currently unavailable for your role.'));
       return;
     }
     const targetRoute = TAB_ROUTES[tab] || TAB_ROUTES.dashboard;
@@ -347,7 +331,7 @@ export default function App() {
       navigate(targetRoute);
     }
     setSidebarOpen(false);
-  }, [accessControls, location.pathname, loadData, navigate, notify, systemStatus.isSystemClosed, user]);
+  }, [accessControls, location.pathname, loadData, navigate, notify, systemStatus.isSystemClosed, t, user]);
 
   useEffect(() => {
     if (user && (!systemStatus.isSystemClosed || user.role === 'admin')) void loadData(user);
@@ -428,7 +412,8 @@ export default function App() {
     }
 
     if (location.pathname === TAB_ROUTES.reports) {
-      navigate(TAB_ROUTES.ledger, { replace: true });
+      const reportTab = REPORT_TAB_BY_ROLE[user.role] || 'ledger';
+      navigate(TAB_ROUTES[reportTab], { replace: true });
       return;
     }
 
@@ -439,12 +424,13 @@ export default function App() {
     }
 
     const allowedRoles = TAB_ROLES[requestedTab];
+    const adminLockdownAccess = user.role === 'admin' && requestedTab === 'system_lockdown';
     const accessBlocked = requestedTab && (
       (user.role !== 'admin' && (
         systemStatus.isSystemClosed ||
         accessControls.modules?.[requestedTab] === false
       )) ||
-      accessControls.sidebarVisibility?.[user.role]?.[requestedTab] === false
+      (accessControls.sidebarVisibility?.[user.role]?.[requestedTab] === false && !adminLockdownAccess)
     );
     if (
       !requestedTab ||
@@ -460,7 +446,7 @@ export default function App() {
   }, [accessControls, sessionError, sessionLoading, systemStatus.isSystemClosed, user, location.pathname, navigate]);
 
   useEffect(() => {
-    if (!user || activeTab !== 'members') return undefined;
+    if (!user || !MEMBER_DIRECTORY_TABS.includes(activeTab)) return undefined;
 
     let isCurrent = true;
     api.get('/settings')
@@ -552,13 +538,24 @@ export default function App() {
   const isNonAdminClosed = systemStatus.isSystemClosed && !isAdmin;
   const isActiveTabBlocked = !isNonAdminClosed && (
     (!isAdmin && accessControls.modules?.[activeTab] === false) ||
-    accessControls.sidebarVisibility?.[user.role]?.[activeTab] === false
+    (accessControls.sidebarVisibility?.[user.role]?.[activeTab] === false &&
+      !(isAdmin && activeTab === 'system_lockdown'))
   );
-  const canSeeMembers = ['chairperson', 'accountant', 'finance', 'loan_committee', 'auditor'].includes(user.role);
-  const canSeePayroll = ['finance', 'accountant', 'chairperson', 'auditor'].includes(user.role);
-  const canSeeLedger = ['accountant', 'chairperson', 'auditor'].includes(user.role);
-  const canSeeSaccoLedger = ['finance', 'accountant', 'chairperson', 'auditor'].includes(user.role);
-  const canManageMonthlyWindows = user.role === 'chairperson';
+  const canSeeMembers = MEMBER_DIRECTORY_TABS.includes(activeTab) &&
+    TAB_ROLES[activeTab]?.includes(user.role);
+  const canSeeSavings = SAVINGS_TABS.includes(activeTab) &&
+    TAB_ROLES[activeTab]?.includes(user.role);
+  const canSeeShareCommitments = SHARE_COMMITMENT_TABS.includes(activeTab) &&
+    TAB_ROLES[activeTab]?.includes(user.role);
+  const canSeeLoans = LOAN_WORKFLOW_TABS.includes(activeTab) &&
+    TAB_ROLES[activeTab]?.includes(user.role);
+  const canSeePayroll = PAYROLL_TABS.includes(activeTab) &&
+    TAB_ROLES[activeTab]?.includes(user.role);
+  const canSeeLedger = LEDGER_TABS.includes(activeTab) &&
+    TAB_ROLES[activeTab]?.includes(user.role);
+  const canSeeSaccoLedger = activeTab === 'sacco_ledger' &&
+    TAB_ROLES.sacco_ledger.includes(user.role);
+  const canManageMonthlyWindows = TAB_ROLES.saving_monthly_management.includes(user.role);
 
   return (
     <SystemStatusContext.Provider value={{
@@ -697,7 +694,7 @@ export default function App() {
             <SavingMonthlyManagementPage onNotify={notify} />
           )}
 
-          {activeTab === 'withdrawal_requests' && user.role === 'chairperson' && (
+          {activeTab === 'chairperson_withdrawal_approvals' && user.role === 'chairperson' && (
             <ChairpersonApprovalPage user={user} onNotify={notify} />
           )}
 
@@ -756,7 +753,7 @@ export default function App() {
 
           {activeTab === 'contact_messages' && isAdmin && <ContactMessagesPage onNotify={notify} />}
 
-          {activeTab === 'members' && canSeeMembers && (
+          {canSeeMembers && (
             <MembersPage
               user={user}
               membersList={membersList}
@@ -766,11 +763,11 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'share_commitments' && TAB_ROLES.share_commitments.includes(user.role) && (
+          {canSeeShareCommitments && (
             <ShareCommitmentsPage user={user} memberProfile={memberProfile} onNotify={notify} />
           )}
 
-          {activeTab === 'savings' && !isAdmin && (
+          {canSeeSavings && (
             <SavingsManagementPage
               user={user}
               memberProfile={memberProfile}
@@ -785,7 +782,7 @@ export default function App() {
             <BankSlipsPage user={user} memberProfile={memberProfile} settings={settings} onNotify={notify} />
           )}
 
-          {activeTab === 'passbook' && !isAdmin && (
+          {activeTab === 'passbook' && user.role === 'member' && (
             <PassbookPage
               user={user}
               memberProfile={memberProfile}
@@ -794,7 +791,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'loans' && !isAdmin && (
+          {canSeeLoans && (
             <LoansPage
               user={user}
               memberProfile={memberProfile}
@@ -805,11 +802,11 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'payroll' && canSeePayroll && (
+          {canSeePayroll && (
             <PayrollPage user={user} settings={settings} onRefresh={() => loadData(user)} onNotify={notify} />
           )}
 
-          {activeTab === 'ledger' && canSeeLedger && (
+          {canSeeLedger && (
             <LedgerAuditPage
               user={user}
               view="ledger"

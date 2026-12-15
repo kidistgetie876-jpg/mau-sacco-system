@@ -1,47 +1,18 @@
-const SYSTEM_ROLES = [
-  'admin',
-  'chairperson',
-  'accountant',
-  'finance',
-  'auditor',
-  'member',
-  'loan_committee',
-];
-
-const SIDEBAR_ITEM_DEFINITIONS = [
-  { key: 'dashboard', roles: SYSTEM_ROLES },
-  { key: 'saving_monthly_management', roles: ['chairperson'] },
-  { key: 'withdrawal_requests', roles: ['chairperson', 'member'] },
-  { key: 'withdrawal_disbursements', roles: ['accountant'] },
-  { key: 'users', roles: ['admin'] },
-  { key: 'backup', roles: ['admin'] },
-  { key: 'admin_logs', roles: ['admin'] },
-  { key: 'system_lockdown', roles: ['admin'] },
-  { key: 'policy_settings', roles: ['chairperson'] },
-  { key: 'bank_account_configuration', roles: ['chairperson'] },
-  { key: 'members', roles: ['chairperson', 'accountant', 'loan_committee', 'auditor'] },
-  { key: 'share_commitments', roles: ['member', 'chairperson', 'finance', 'admin'] },
-  { key: 'savings', roles: ['member', 'chairperson', 'accountant', 'loan_committee', 'auditor'] },
-  { key: 'bank_slips', roles: ['member'] },
-  { key: 'passbook', roles: ['member', 'chairperson', 'accountant', 'loan_committee', 'auditor'] },
-  { key: 'loans', roles: ['member', 'chairperson', 'accountant', 'loan_committee', 'auditor'] },
-  { key: 'payroll', roles: ['finance', 'accountant', 'chairperson', 'auditor'] },
-  { key: 'sacco_ledger', roles: ['finance', 'accountant', 'chairperson', 'auditor'] },
-  { key: 'ledger', roles: ['accountant', 'chairperson', 'auditor'] },
-  { key: 'accountant_bank_slips', roles: ['accountant'] },
-  { key: 'accountant_vouchers', roles: ['accountant', 'chairperson', 'auditor'] },
-  { key: 'reports', roles: ['chairperson', 'accountant', 'auditor'] },
-  { key: 'stored_slips', roles: ['member', 'finance', 'accountant', 'chairperson'] },
-];
-
-const SYSTEM_MODULE_KEYS = [
+const sidebarRegistry = require('../../frontend/src/navigation/sidebarRegistry.json');
+const SYSTEM_ROLES = sidebarRegistry.roles.map(({ key }) => key);
+const SIDEBAR_ITEM_DEFINITIONS = sidebarRegistry.items;
+const BASE_SYSTEM_MODULE_KEYS = [
   'home',
   'services',
   'about',
   'loan_policy',
   'contact',
-  ...SIDEBAR_ITEM_DEFINITIONS.map(({ key }) => key),
 ];
+
+const SYSTEM_MODULE_KEYS = [...new Set([
+  ...BASE_SYSTEM_MODULE_KEYS,
+  ...SIDEBAR_ITEM_DEFINITIONS.map(({ key }) => key),
+])];
 
 const sidebarItemKeys = new Set(SIDEBAR_ITEM_DEFINITIONS.map(({ key }) => key));
 const systemModuleKeys = new Set(SYSTEM_MODULE_KEYS);
@@ -62,16 +33,38 @@ function initializeSystemAccessControls(db) {
     VALUES (?, 1)
   `);
   for (const key of SYSTEM_MODULE_KEYS) insertModule.run(key);
+  db.prepare(`
+    DELETE FROM system_module_controls
+    WHERE module_key NOT IN (${SYSTEM_MODULE_KEYS.map(() => '?').join(', ')})
+  `).run(...SYSTEM_MODULE_KEYS);
 
   const insertVisibility = db.prepare(`
     INSERT OR IGNORE INTO system_role_sidebar_visibility (role, item_key, is_visible)
     VALUES (?, ?, ?)
   `);
   for (const role of SYSTEM_ROLES) {
-    for (const { key } of SIDEBAR_ITEM_DEFINITIONS) {
-      insertVisibility.run(role, key, sidebarDefaults.get(key).has(role) ? 1 : 0);
+    for (const { key, roles } of SIDEBAR_ITEM_DEFINITIONS) {
+      if (roles.includes(role)) insertVisibility.run(role, key, 1);
     }
   }
+  for (const role of SYSTEM_ROLES) {
+    const allowedKeys = SIDEBAR_ITEM_DEFINITIONS
+      .filter(({ roles }) => roles.includes(role))
+      .map(({ key }) => key);
+    db.prepare(`
+      DELETE FROM system_role_sidebar_visibility
+      WHERE role = ? AND item_key NOT IN (${allowedKeys.map(() => '?').join(', ')})
+    `).run(role, ...allowedKeys);
+  }
+  db.prepare(`
+    DELETE FROM system_role_sidebar_visibility
+    WHERE role NOT IN (${SYSTEM_ROLES.map(() => '?').join(', ')})
+  `).run(...SYSTEM_ROLES);
+  db.prepare(`
+    UPDATE system_role_sidebar_visibility
+    SET is_visible = 1
+    WHERE role = 'admin' AND item_key = 'system_lockdown'
+  `).run();
 
   const migrationKey = 'saving-monthly-management-chairperson';
   const migrationApplied = db.prepare(`
@@ -124,33 +117,6 @@ function initializeSystemAccessControls(db) {
     }
   }
 
-  const payrollMigrationKey = 'monthly-payroll-chairperson';
-  const payrollMigrationApplied = db.prepare(`
-    SELECT 1 FROM system_access_control_migrations WHERE migration_key = ?
-  `).get(payrollMigrationKey);
-  if (!payrollMigrationApplied) {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      db.prepare(`
-        UPDATE system_role_sidebar_visibility
-        SET is_visible = 0
-        WHERE role = 'admin' AND item_key = 'payroll'
-      `).run();
-      db.prepare(`
-        UPDATE system_role_sidebar_visibility
-        SET is_visible = 1
-        WHERE role = 'chairperson' AND item_key = 'payroll'
-      `).run();
-      db.prepare(`
-        INSERT INTO system_access_control_migrations (migration_key)
-        VALUES (?)
-      `).run(payrollMigrationKey);
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
-  }
 }
 
 function getSystemAccessControls(db) {
@@ -210,6 +176,9 @@ function validateAccessControlUpdate(update) {
     }
     for (const [itemKey, isVisible] of Object.entries(items)) {
       if (!sidebarItemKeys.has(itemKey)) return `Unknown sidebar item: ${itemKey}.`;
+      if (!sidebarDefaults.get(itemKey).has(role)) {
+        return `${itemKey} is not assigned to ${role}.`;
+      }
       if (typeof isVisible !== 'boolean') return `${itemKey} visibility must be true or false.`;
       if (role === 'admin' && itemKey === 'system_lockdown' && !isVisible) {
         return 'The Admin System Lockdown control must remain visible.';
