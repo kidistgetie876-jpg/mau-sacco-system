@@ -1,7 +1,7 @@
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '');
 const AUTH_TOKEN_KEY = 'mau_token';
 
-for (const key of ['mau_sacco_offline_data_v1', 'mau_user', 'mau_sacco_theme', 'mau_sacco_language']) {
+for (const key of ['mau_sacco_offline_data_v1', 'mau_user', 'mau_sacco_theme']) {
   localStorage.removeItem(key);
 }
 

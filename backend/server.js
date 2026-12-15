@@ -38,6 +38,8 @@ const reportRoutes = require('./routes/reportRoutes');
 const accountantRoutes = require('./routes/accountantRoutes');
 const storedSlipRoutes = require('./routes/storedSlipRoutes');
 const staffRoutes = require('./routes/staffRoutes');
+const siteContentRoutes = require('./routes/siteContentRoutes');
+const contactRoutes = require('./routes/contactRoutes');
 
 const app = express();
 
@@ -78,6 +80,8 @@ app.use('/api/loans', loanRoutes);
 app.use('/api/payroll', payrollRoutes);
 app.use('/api/accountant', accountantRoutes);
 app.use('/api/stored-slips', storedSlipRoutes);
+app.use('/api', siteContentRoutes);
+app.use('/api', contactRoutes);
 app.use('/api', reportRoutes);
 
 app.use((error, req, res, next) => {

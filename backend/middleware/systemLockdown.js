@@ -15,7 +15,9 @@ function systemLockdownMiddleware(req, res, next) {
     (req.method === 'POST' && req.path === '/api/auth/login') ||
     (req.method === 'POST' && req.path === '/api/auth/admin/forgot-password') ||
     (req.method === 'POST' && req.path === '/api/auth/admin/reset-password') ||
-    (req.method === 'GET' && req.path === '/api/auth/me')
+    (req.method === 'GET' && req.path === '/api/auth/me') ||
+    (req.method === 'GET' && req.path === '/api/site-content') ||
+    (req.method === 'POST' && req.path === '/api/contact')
   ) {
     return next();
   }

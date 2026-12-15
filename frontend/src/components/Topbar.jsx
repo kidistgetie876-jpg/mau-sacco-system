@@ -16,6 +16,7 @@ import api from '../api/client';
 import PasswordInput from './PasswordInput';
 import { getProfilePhotoUrl } from '../utils/profilePhoto';
 import { useLanguage } from '../i18n/useLanguage';
+import LanguageToggle from '../i18n/LanguageToggle';
 import { useSystemStatus } from '../contexts/SystemStatusContext';
 
 export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenProfile, onNavigate, onLogout, onNotify }) {
@@ -276,6 +277,7 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            <LanguageToggle />
             {!isNonAdminClosed && <div className="relative" ref={notificationsRef}>
               <button
                 type="button"

@@ -41,6 +41,8 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
   const canSeeUsers = canShow('users', isAdmin);
   const canSeeBackup = canShow('backup', isAdmin);
   const canSeeAdminLogs = canShow('admin_logs', isAdmin);
+  const canSeeSiteContent = canShow('site_content', isAdmin);
+  const canSeeContactMessages = canShow('contact_messages', isAdmin);
   const canSeeSystemLockdown = canShow('system_lockdown', isAdmin);
   const canSeePolicySettings = canShow('policy_settings', isChairperson);
   const canSeeBankAccount = canShow('bank_account_configuration', isChairperson);
@@ -131,6 +133,8 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
         canSeeUsers && { tab: 'users', label: t('User Management'), icon: ShieldCheck },
         canSeeBackup && { tab: 'backup', label: t('Backup & Recovery'), icon: HardDriveDownload },
         canSeeAdminLogs && { tab: 'admin_logs', label: t('Activity & Security Logs'), icon: Activity },
+        canSeeSiteContent && { tab: 'site_content', label: t('Site Content'), icon: Settings },
+        canSeeContactMessages && { tab: 'contact_messages', label: t('Contact Messages'), icon: FileClock },
         canSeeSystemLockdown && { tab: 'system_lockdown', label: t('System Lockdown'), icon: Settings },
         canSeePolicySettings && { tab: 'policy_settings', label: t('Policy Settings'), icon: Settings },
         canSeeBankAccount && { tab: 'bank_account_configuration', label: t('Bank Account Configuration'), icon: Landmark },
@@ -142,6 +146,8 @@ export default function Sidebar({ user, activeTab, setActiveTab, isOpen, onClose
     canReviewWithdrawals,
     canSeeAdminLogs,
     canSeeBackup,
+    canSeeContactMessages,
+    canSeeSiteContent,
     canSeeBankAccount,
     canSeeBankSlips,
     canVerifyBankSlips,

@@ -30,6 +30,8 @@ import {
 import api from '../api/client';
 import PasswordInput from '../components/PasswordInput';
 import { useLanguage } from '../i18n/useLanguage';
+import LanguageToggle from '../i18n/LanguageToggle';
+import { DEFAULT_SITE_CONTENT, mergeBilingualSiteContent } from '../i18n/siteContent';
 
 function normalizeEthiopianMobilePhone(value) {
   const digits = String(value ?? '').replace(/\D/g, '');
@@ -177,12 +179,8 @@ const loanChecks = [
   },
 ];
 
-const roles = ['Admin', 'Chairperson', 'Loan Committee', 'Accountant', 'Auditor', 'Member'];
-const values = ['Transparency', 'Self-reliance', 'Democratic governance', 'Digital efficiency'];
 const currentYear = new Date().getFullYear();
 const currentDateLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date());
-const supportPhone = '0995015403';
-const supportEmail = 'kidistgetie876@gmail.com';
 const initialApplicationForm = {
   full_name: '',
   employee_id: '',
@@ -209,10 +207,12 @@ const modalInputClass = 'mt-1.5 h-11 w-full rounded-lg border border-slate-300 b
 const applicationSectionClass = 'rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5';
 
 function ApplicationField({ label, amharic, children, className = '' }) {
+  const { language, t } = useLanguage();
+
   return (
     <label className={`block min-w-0 ${className}`}>
-      <span className="block text-sm font-semibold leading-5 text-slate-800">{label}</span>
-      {amharic && <span className="mt-0.5 block text-xs font-normal leading-4 text-slate-500">{amharic}</span>}
+      <span className="block text-sm font-semibold leading-5 text-slate-800">{t(label)}</span>
+      {amharic && language === 'en' && <span className="mt-0.5 block text-xs font-normal leading-4 text-slate-500">{amharic}</span>}
       {children}
     </label>
   );
@@ -270,11 +270,16 @@ function SafeImage({ sources, alt, className, loading = 'lazy' }) {
 }
 
 export default function LandingPage({ accessControls }) {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const location = useLocation();
   const navigate = useNavigate();
+  const [siteContent, setSiteContent] = useState(DEFAULT_SITE_CONTENT);
+  const [siteContentLoadError, setSiteContentLoadError] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [formMessage, setFormMessage] = useState('');
+  const [contactErrors, setContactErrors] = useState({});
+  const [contactFeedback, setContactFeedback] = useState({ type: '', message: '' });
+  const [contactSubmitting, setContactSubmitting] = useState(false);
+  const [contactDraft, setContactDraft] = useState(null);
   const [applicationModalOpen, setApplicationModalOpen] = useState(false);
   const [applicationForm, setApplicationForm] = useState(initialApplicationForm);
   const [applicationPhotos, setApplicationPhotos] = useState({ front: '', back: '', selfie: '' });
@@ -306,7 +311,35 @@ export default function LandingPage({ accessControls }) {
   const [statusLoading, setStatusLoading] = useState(false);
   const [activeSlide, setActiveSlide] = useState(0);
   const [carouselTimerReset, setCarouselTimerReset] = useState(0);
-  const slideCount = heroSlides.length;
+  const activeSiteContent = siteContent[language] || DEFAULT_SITE_CONTENT[language];
+  const homeContent = activeSiteContent.home;
+  const servicesContent = activeSiteContent.services;
+  const aboutContent = activeSiteContent.about;
+  const loanPolicyContent = activeSiteContent.loanPolicy;
+  const contactContent = activeSiteContent.contact;
+  const supportPhone = contactContent.phone;
+  const supportEmail = contactContent.email;
+  const localizedHeroSlides = homeContent.heroSlides.map((slide, index) => ({
+    ...heroSlides[index],
+    ...slide,
+  }));
+  const localizedGalleryImages = servicesContent.gallery.map((image, index) => ({
+    ...galleryImages[index],
+    ...image,
+  }));
+  const localizedServices = servicesContent.cards.map((service, index) => ({
+    ...services[index],
+    ...service,
+  }));
+  const localizedLoanChecks = loanPolicyContent.cards.map((check, index) => ({
+    ...loanChecks[index],
+    ...check,
+  }));
+  const slideCount = localizedHeroSlides.length;
+  const activeHeroSlide = localizedHeroSlides[activeSlide] || localizedHeroSlides[0];
+  const contactDraftHref = contactDraft
+    ? `mailto:${contactDraft.to}?subject=${encodeURIComponent(contactDraft.subject)}&body=${encodeURIComponent(`${t('Name')}: ${contactDraft.name}\n${t('Email')}: ${contactDraft.email}\n\n${contactDraft.message}`)}`
+    : '';
   const applicationShareCount = Number(applicationForm.requested_share_count || 0);
   const requestedShareAmount = applicationShareCount * Number(applicationShareUnitPrice || 0);
   const applicationMonthlySalary = Number(applicationForm.monthly_salary);
@@ -376,6 +409,32 @@ export default function LandingPage({ accessControls }) {
     applicationRegistrationFee !== null &&
     !selfieCameraActive &&
     !applicationSubmitting;
+
+  useEffect(() => {
+    let active = true;
+    const loadSiteContent = async () => {
+      try {
+        const response = await api.get('/site-content');
+        if (!active) return;
+        setSiteContent(mergeBilingualSiteContent(response.data?.content));
+        setSiteContentLoadError(false);
+      } catch (error) {
+        if (!active) return;
+        console.error('Unable to load customized landing page content:', error);
+        setSiteContentLoadError(true);
+      }
+    };
+
+    const refreshSiteContent = () => {
+      void loadSiteContent();
+    };
+    refreshSiteContent();
+    window.addEventListener('mau-site-content-updated', refreshSiteContent);
+    return () => {
+      active = false;
+      window.removeEventListener('mau-site-content-updated', refreshSiteContent);
+    };
+  }, []);
 
   const handleSectionNavigation = (event, href) => {
     event.preventDefault();
@@ -837,15 +896,71 @@ export default function LandingPage({ accessControls }) {
     }
   };
 
-  const handleContactSubmit = (event) => {
+  const handleContactSubmit = async (event) => {
     event.preventDefault();
-    const formData = new FormData(event.currentTarget);
-    const subject = encodeURIComponent(formData.get('subject'));
-    const body = encodeURIComponent(
-      `Name: ${formData.get('name')}\nEmail: ${formData.get('email')}\n\n${formData.get('message')}`,
-    );
-    setFormMessage(`Your email app will open with a draft addressed to ${supportEmail}. Review and send it there.`);
-    window.location.href = `mailto:${supportEmail}?subject=${subject}&body=${body}`;
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    const name = String(formData.get('name') || '').trim();
+    const email = String(formData.get('email') || '').trim();
+    const subject = String(formData.get('subject') || '').trim();
+    const message = String(formData.get('message') || '').trim();
+    const errors = {};
+
+    if (!name) errors.name = t('Please enter your name.');
+    else if (name.length > 120) errors.name = t('Your name must be 120 characters or fewer.');
+
+    if (!email) errors.email = t('Please enter your email address.');
+    else if (
+      email.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    ) errors.email = t('Enter a valid email address.');
+
+    if (!subject) errors.subject = t('Please enter a subject.');
+    else if (subject.length > 200) errors.subject = t('Your subject must be 200 characters or fewer.');
+
+    if (!message) errors.message = t('Please enter a message.');
+    else if (message.length > 5000) errors.message = t('Your message must be 5000 characters or fewer.');
+
+    setContactErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      setContactFeedback({ type: 'error', message: t('Please correct the highlighted fields and try again.') });
+      form.elements.namedItem(Object.keys(errors)[0])?.focus();
+      return;
+    }
+
+    setContactSubmitting(true);
+    setContactFeedback({ type: '', message: '' });
+    setContactDraft(null);
+    try {
+      await api.post('/contact', { name, email, subject, message });
+      setContactDraft({ name, email, subject, message, to: supportEmail });
+      setContactFeedback({
+        type: 'success',
+        message: t('Your message has been received. You can also open an email draft below.'),
+      });
+      setContactErrors({});
+      form.reset();
+    } catch (error) {
+      console.error('Unable to save contact inquiry:', error);
+      setContactFeedback({
+        type: 'error',
+        message: t('Unable to save your message. Please try again.'),
+      });
+    } finally {
+      setContactSubmitting(false);
+    }
+  };
+
+  const handleContactFieldChange = (event) => {
+    const { name } = event.target;
+    setContactDraft(null);
+    setContactErrors((current) => {
+      if (!current[name]) return current;
+      const next = { ...current };
+      delete next[name];
+      return next;
+    });
+    setContactFeedback({ type: '', message: '' });
   };
 
   return (
@@ -890,16 +1005,19 @@ export default function LandingPage({ accessControls }) {
             ))}
           </nav>
 
-          <div className="hidden items-center gap-1.5 sm:flex xl:gap-2">
-            <Link to="/login" className="rounded-lg border border-sky-200 px-2.5 py-2 text-xs font-semibold text-sky-700 transition-all hover:border-sky-300 hover:bg-sky-50 hover:shadow-sm xl:px-3 xl:text-sm">
-              {t('Staff Portal Login')}
-            </Link>
-            <button type="button" onClick={openStatusModal} className="hidden rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-sky-700 lg:inline-flex xl:px-3 xl:text-sm">
-              {t('Track Status')}
-            </button>
-            <button type="button" onClick={openApplicationModal} className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-sky-700 hover:shadow-lg xl:px-3.5 xl:text-sm">
-              {t('Join SACCO')} <ArrowUpRight className="ml-1 inline" size={16} />
-            </button>
+          <div className="flex items-center gap-1.5 xl:gap-2">
+            <LanguageToggle />
+            <div className="hidden items-center gap-1.5 sm:flex xl:gap-2">
+              <Link to="/login" className="rounded-lg border border-sky-200 px-2.5 py-2 text-xs font-semibold text-sky-700 transition-all hover:border-sky-300 hover:bg-sky-50 hover:shadow-sm xl:px-3 xl:text-sm">
+                {t('Staff Portal Login')}
+              </Link>
+              <button type="button" onClick={openStatusModal} className="hidden rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-sky-700 lg:inline-flex xl:px-3 xl:text-sm">
+                {t('Track Status')}
+              </button>
+              <button type="button" onClick={openApplicationModal} className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-sky-700 hover:shadow-lg xl:px-3.5 xl:text-sm">
+                {t('Join SACCO')} <ArrowUpRight className="ml-1 inline" size={16} />
+              </button>
+            </div>
           </div>
 
           <button
@@ -942,7 +1060,7 @@ export default function LandingPage({ accessControls }) {
       <main>
         <section id="home" hidden={!isModuleOpen('home')} className="relative isolate min-h-[calc(100svh-5.75rem)] overflow-hidden bg-blue-950">
           <div className="absolute inset-0">
-            {heroSlides.map((slide, index) => (
+            {localizedHeroSlides.map((slide, index) => (
               <div
                 key={slide.badge}
                 className={`absolute inset-0 transition-opacity duration-700 ease-in-out ${
@@ -963,17 +1081,19 @@ export default function LandingPage({ accessControls }) {
           </div>
 
           <div className="absolute inset-x-0 bottom-12 z-10 bg-sky-600/80 px-5 py-5 text-center backdrop-blur-sm sm:px-8 sm:py-6">
-            <h1 className="text-2xl font-light tracking-wide text-white sm:text-3xl md:text-5xl">
-              {t('Mekdela Amba University')}
+            <p className="text-xs font-bold tracking-[0.18em] text-sky-100 sm:text-sm">{activeHeroSlide.badge}</p>
+            <h1 className="mx-auto mt-2 max-w-5xl text-2xl font-semibold tracking-wide text-white sm:text-3xl md:text-5xl">
+              {activeHeroSlide.headlineLead}<span className="text-amber-200">{activeHeroSlide.headlineAccent}</span>{activeHeroSlide.headlineTail}
             </h1>
-            <p className="mt-1 text-sm text-white/90 sm:text-base md:text-xl">
-              {t('Staff Saving and Credit Cooperative (MAU SACCO)')}
+            <p className="mx-auto mt-2 max-w-3xl text-sm text-white/90 sm:text-base">{activeHeroSlide.subtitle}</p>
+            <p className="mt-2 text-xs text-white/75 sm:text-sm">
+              {homeContent.universityName} · {homeContent.cooperativeName}
             </p>
           </div>
 
           <button
             type="button"
-            aria-label="Previous hero slide"
+            aria-label={t('Previous hero slide')}
             onClick={() => moveSlide(-1)}
             className="absolute left-1 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/30 bg-blue-950/35 text-white shadow-lg backdrop-blur-md transition hover:bg-white/20 sm:left-5 sm:h-12 sm:w-12"
           >
@@ -981,19 +1101,19 @@ export default function LandingPage({ accessControls }) {
           </button>
           <button
             type="button"
-            aria-label="Next hero slide"
+            aria-label={t('Next hero slide')}
             onClick={() => moveSlide(1)}
             className="absolute right-1 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/30 bg-blue-950/35 text-white shadow-lg backdrop-blur-md transition hover:bg-white/20 sm:right-5 sm:h-12 sm:w-12"
           >
             <ChevronRight size={22} />
           </button>
 
-          <div className="absolute inset-x-0 bottom-5 z-20 flex justify-center gap-2" aria-label="Choose hero slide">
-            {heroSlides.map((slide, index) => (
+          <div className="absolute inset-x-0 bottom-5 z-20 flex justify-center gap-2" aria-label={t('Choose hero slide')}>
+            {localizedHeroSlides.map((slide, index) => (
               <button
                 key={slide.badge}
                 type="button"
-                aria-label={`Show slide ${index + 1}: ${slide.badge}`}
+                aria-label={t('Show slide {{number}}: {{badge}}', { number: index + 1, badge: slide.badge })}
                 aria-current={index === activeSlide ? 'true' : undefined}
                 onClick={() => selectSlide(index)}
                 className={`h-2.5 rounded-full border border-white/30 shadow transition-all duration-300 ${
@@ -1004,32 +1124,41 @@ export default function LandingPage({ accessControls }) {
           </div>
         </section>
 
+        {siteContentLoadError && (
+          <p role="alert" className="mx-auto max-w-7xl px-5 pt-4 text-sm text-amber-800 sm:px-8 lg:px-10">
+            {t('Customized landing content could not be loaded. Showing default content.')}
+          </p>
+        )}
+
         <section hidden={!isModuleOpen('home')} className="relative z-10 mx-auto -mt-1 max-w-7xl px-5 sm:px-8 lg:px-10">
           <div className="grid gap-4 rounded-3xl border border-slate-100 bg-white p-6 shadow-[0_20px_60px_-35px_rgba(15,23,42,0.28)] sm:grid-cols-3 sm:p-8">
-            <div className="animate-fadeInUp flex items-center gap-4 sm:border-r sm:border-slate-100">
-              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-800"><Wallet size={22} /></span>
-              <div><p className="text-2xl font-bold text-blue-950">7%</p><p className="text-sm text-slate-500">Annual savings interest</p></div>
-            </div>
-            <div className="animate-fadeInUp flex items-center gap-4 sm:justify-center sm:border-r sm:border-slate-100" style={{ animationDelay: '100ms' }}>
-              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-50 text-sky-800"><HandCoins size={22} /></span>
-              <div><p className="text-2xl font-bold text-blue-950">Up to 500K ETB</p><p className="text-sm text-slate-500">Loan cap · up to 6× own capital</p></div>
-            </div>
-            <div className="animate-fadeInUp flex items-center gap-4 sm:justify-end" style={{ animationDelay: '200ms' }}>
-              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-amber-700"><ShieldCheck size={22} /></span>
-              <div><p className="text-2xl font-bold text-blue-950">1–60 months</p><p className="text-sm text-slate-500">Loan term range in current settings</p></div>
-            </div>
+            {homeContent.metrics.map((metric, index) => {
+              const MetricIcon = [Wallet, HandCoins, ShieldCheck][index] || Wallet;
+              return (
+                <div
+                  key={metric.label}
+                  className={`animate-fadeInUp flex items-center gap-4 ${index === 1 ? 'sm:justify-center sm:border-r' : index === 2 ? 'sm:justify-end' : 'sm:border-r'} sm:border-slate-100`}
+                  style={{ animationDelay: `${index * 100}ms` }}
+                >
+                  <span className={`flex h-12 w-12 items-center justify-center rounded-2xl ${index === 2 ? 'bg-amber-50 text-amber-700' : index === 1 ? 'bg-sky-50 text-sky-800' : 'bg-blue-50 text-blue-800'}`}>
+                    <MetricIcon size={22} />
+                  </span>
+                  <div><p className="text-2xl font-bold text-blue-950">{metric.value}</p><p className="text-sm text-slate-500">{metric.label}</p></div>
+                </div>
+              );
+            })}
           </div>
         </section>
 
         <section id="services" hidden={!isModuleOpen('services')} className="scroll-mt-20 bg-slate-50 px-5 py-24 sm:px-8 lg:px-10 lg:py-28">
           <div className="mx-auto max-w-7xl">
             <div className="mx-auto mb-14 max-w-2xl text-center">
-              <span className="text-xs font-bold uppercase tracking-[0.2em] text-sky-800">Core services</span>
-              <h2 className="mt-4 text-3xl font-semibold tracking-tight text-blue-950 sm:text-4xl">The tools members use to save, borrow, and stay informed</h2>
-              <p className="mt-4 text-base leading-7 text-slate-600">Services represented in the MAU SACCO management system, from passbook transactions to payroll batches and exit settlement.</p>
+              <span className="text-xs font-bold uppercase tracking-[0.2em] text-sky-800">{servicesContent.eyebrow}</span>
+              <h2 className="mt-4 text-3xl font-semibold tracking-tight text-blue-950 sm:text-4xl">{servicesContent.heading}</h2>
+              <p className="mt-4 text-base leading-7 text-slate-600">{servicesContent.description}</p>
             </div>
             <div className="mb-8 grid gap-4 sm:grid-cols-3">
-              {galleryImages.map((image, index) => (
+              {localizedGalleryImages.map((image, index) => (
                 <article
                   key={image.title}
                   className="group relative isolate h-44 overflow-hidden rounded-2xl bg-blue-950 shadow-lg sm:h-52"
@@ -1050,7 +1179,7 @@ export default function LandingPage({ accessControls }) {
               ))}
             </div>
             <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-              {services.map((service) => {
+              {localizedServices.map((service) => {
                 const Icon = service.icon;
                 return (
                   <article
@@ -1072,7 +1201,7 @@ export default function LandingPage({ accessControls }) {
                 );
               })}
             </div>
-            <p className="mx-auto mt-6 max-w-3xl text-center text-xs leading-5 text-slate-500">Rates and limits reflect the system’s configured defaults and may be changed by SACCO administrators. Eligibility and collateral are assessed during the application and review process.</p>
+            <p className="mx-auto mt-6 max-w-3xl text-center text-xs leading-5 text-slate-500">{servicesContent.note}</p>
           </div>
         </section>
 
@@ -1085,40 +1214,40 @@ export default function LandingPage({ accessControls }) {
                   '/images/hero-5.jpg',
                   'https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=1200&q=85',
                 ]}
-                alt="A community sharing ideas together outdoors"
+                alt={t('A community sharing ideas together outdoors')}
                 className="relative h-[360px] w-full rounded-[2rem] object-cover shadow-xl sm:h-[440px]"
               />
               <div className="animate-floatDelayed absolute -bottom-6 right-4 max-w-[250px] rounded-2xl bg-blue-950 p-5 text-white shadow-xl sm:-right-5">
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-sky-300">Since 2011 E.C.</p>
-                <p className="mt-2 text-sm leading-6 text-blue-50/90">Rooted in the MAU community at Tulu Awuliya.</p>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-sky-300">{aboutContent.since}</p>
+                <p className="mt-2 text-sm leading-6 text-blue-50/90">{aboutContent.rooted}</p>
               </div>
             </div>
             <div className="pt-4 lg:pl-5">
-              <span className="text-xs font-bold uppercase tracking-[0.2em] text-sky-800">About our cooperative</span>
-              <h2 className="mt-4 text-3xl font-semibold leading-tight tracking-tight text-blue-950 sm:text-4xl">When we grow together, everyone moves forward.</h2>
+              <span className="text-xs font-bold uppercase tracking-[0.2em] text-sky-800">{aboutContent.eyebrow}</span>
+              <h2 className="mt-4 text-3xl font-semibold leading-tight tracking-tight text-blue-950 sm:text-4xl">{aboutContent.heading}</h2>
               <p className="mt-5 text-base leading-7 text-slate-600">
-                Established in 2011 E.C. at Tulu Awuliya, Mekdela Amba University Employees SACCO serves the university’s academic and administrative staff, including permanent and contract employees.
+                {aboutContent.introduction}
               </p>
               <div className="mt-8 grid gap-5 sm:grid-cols-2">
                 <div className="animate-fadeInUp rounded-2xl border border-sky-100 bg-slate-50 p-5 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl hover:shadow-sky-900/10">
-                  <h3 className="font-bold text-blue-950">Our mission</h3>
-                  <p className="mt-2 text-sm leading-6 text-slate-600">To support members through cooperative savings, responsible credit, and shared financial participation.</p>
+                  <h3 className="font-bold text-blue-950">{aboutContent.missionTitle}</h3>
+                  <p className="mt-2 text-sm leading-6 text-slate-600">{aboutContent.mission}</p>
                 </div>
                 <div className="animate-fadeInUp rounded-2xl border border-sky-100 bg-slate-50 p-5 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl hover:shadow-sky-900/10" style={{ animationDelay: '120ms' }}>
-                  <h3 className="font-bold text-blue-950">Our vision</h3>
-                  <p className="mt-2 text-sm leading-6 text-slate-600">A transparent, self-reliant staff cooperative supported by accountable governance and efficient digital services.</p>
+                  <h3 className="font-bold text-blue-950">{aboutContent.visionTitle}</h3>
+                  <p className="mt-2 text-sm leading-6 text-slate-600">{aboutContent.vision}</p>
                 </div>
               </div>
               <div className="mt-7">
-                <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">Our values</p>
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">{aboutContent.valuesHeading}</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {values.map((value) => <span key={value} className="rounded-full border border-sky-100 bg-sky-50 px-4 py-2 text-sm font-semibold text-sky-900">{value}</span>)}
+                  {aboutContent.values.map((value) => <span key={value} className="rounded-full border border-sky-100 bg-sky-50 px-4 py-2 text-sm font-semibold text-sky-900">{value}</span>)}
                 </div>
               </div>
               <div className="mt-7">
-                <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">Six system roles</p>
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">{aboutContent.rolesHeading}</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {roles.map((role) => <span key={role} className="rounded-full border border-blue-100 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-900">{role}</span>)}
+                  {aboutContent.roles.map((role) => <span key={role} className="rounded-full border border-blue-100 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-900">{role}</span>)}
                 </div>
               </div>
             </div>
@@ -1129,13 +1258,13 @@ export default function LandingPage({ accessControls }) {
           <div className="mx-auto max-w-7xl">
             <div className="grid gap-12 lg:grid-cols-[0.8fr_1.2fr] lg:items-end">
               <div>
-                <span className="text-xs font-bold uppercase tracking-[0.2em] text-sky-300">Loan policy highlights</span>
-                <h2 className="mt-4 text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">Clear checks. Accountable decisions. Tracked repayment.</h2>
-                <p className="mt-5 max-w-lg text-base leading-7 text-blue-100/75">Loan applications follow system-configured eligibility and collateral rules, then move through role-based review before disbursement.</p>
-                <Link to="/login" className="mt-7 inline-flex items-center gap-2 text-sm font-bold text-sky-300 transition hover:text-sky-200">Access the staff portal <ArrowRight size={17} /></Link>
+                <span className="text-xs font-bold uppercase tracking-[0.2em] text-sky-300">{loanPolicyContent.eyebrow}</span>
+                <h2 className="mt-4 text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">{loanPolicyContent.heading}</h2>
+                <p className="mt-5 max-w-lg text-base leading-7 text-blue-100/75">{loanPolicyContent.description}</p>
+                <Link to="/login" className="mt-7 inline-flex items-center gap-2 text-sm font-bold text-sky-300 transition hover:text-sky-200">{loanPolicyContent.portalLink} <ArrowRight size={17} /></Link>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
-                {loanChecks.map((check, index) => {
+                {localizedLoanChecks.map((check, index) => {
                   const Icon = check.icon;
                   return (
                     <article
@@ -1151,7 +1280,7 @@ export default function LandingPage({ accessControls }) {
                 })}
               </div>
             </div>
-            <p className="mt-7 text-xs leading-5 text-blue-100/55">The salary-capacity label is a review indicator; the backend does not automatically reject a loan based on a HIGH RATIO result. Loan terms are controlled by current settings.</p>
+            <p className="mt-7 text-xs leading-5 text-blue-100/55">{loanPolicyContent.note}</p>
           </div>
         </section>
 
@@ -1159,41 +1288,54 @@ export default function LandingPage({ accessControls }) {
           <div className="mx-auto max-w-7xl">
             <div className="grid overflow-hidden rounded-[2rem] bg-white shadow-xl shadow-blue-950/5 lg:grid-cols-[0.8fr_1.2fr]">
               <div className="bg-gradient-to-br from-blue-950 to-blue-900 p-8 text-white sm:p-10 lg:p-12">
-                <span className="text-xs font-bold uppercase tracking-[0.2em] text-sky-300">We’re here to help</span>
-                <h2 className="mt-4 text-3xl font-semibold tracking-tight">Let’s make your next step count.</h2>
-                <p className="mt-4 text-sm leading-6 text-blue-100/75">Have a question about membership, savings, or a loan? Send us a message or visit the SACCO office.</p>
+                <span className="text-xs font-bold uppercase tracking-[0.2em] text-sky-300">{contactContent.eyebrow}</span>
+                <h2 className="mt-4 text-3xl font-semibold tracking-tight">{contactContent.heading}</h2>
+                <p className="mt-4 text-sm leading-6 text-blue-100/75">{contactContent.description}</p>
                 <div className="mt-9 space-y-5">
-                  <div className="flex gap-4"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sky-300"><MapPin size={19} /></span><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-100/60">Visit us</p><p className="mt-1 text-sm leading-6 text-white">Tulu Awuliya, Legambo<br />South Wollo, Ethiopia</p></div></div>
-                  <div className="flex gap-4"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sky-300"><Phone size={19} /></span><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-100/60">Phone support</p><a href={`tel:${supportPhone}`} className="mt-1 block text-sm leading-6 text-white transition hover:text-sky-300">{supportPhone}</a></div></div>
-                  <div className="flex gap-4"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sky-300"><Mail size={19} /></span><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-100/60">Email support</p><a href={`mailto:${supportEmail}`} className="mt-1 block break-all text-sm leading-6 text-white transition hover:text-sky-300">{supportEmail}</a></div></div>
+                  <div className="flex gap-4"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sky-300"><MapPin size={19} /></span><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-100/60">{contactContent.visitLabel}</p><p className="mt-1 text-sm leading-6 text-white">{contactContent.addressLines.map((line, index) => <span key={line}>{index > 0 && <br />}{line}</span>)}</p></div></div>
+                  <div className="flex gap-4"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sky-300"><Phone size={19} /></span><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-100/60">{contactContent.phoneLabel}</p><a href={`tel:${supportPhone}`} className="mt-1 block text-sm leading-6 text-white transition hover:text-sky-300">{supportPhone}</a></div></div>
+                  <div className="flex gap-4"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sky-300"><Mail size={19} /></span><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-100/60">{contactContent.emailLabel}</p><a href={`mailto:${supportEmail}`} className="mt-1 block break-all text-sm leading-6 text-white transition hover:text-sky-300">{supportEmail}</a></div></div>
                 </div>
                 <div className="mt-10 flex gap-3 border-t border-white/10 pt-6">
-                  <Link to="#contact" onClick={(event) => handleSectionNavigation(event, '#contact')} aria-label="Ask the office about social channels" title="Ask the office about social channels" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"><MessageCircle size={17} /></Link>
-                  <Link to="#contact" onClick={(event) => handleSectionNavigation(event, '#contact')} aria-label="Share our contact details" title="Share our contact details" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"><Share2 size={17} /></Link>
+                  <Link to="#contact" onClick={(event) => handleSectionNavigation(event, '#contact')} aria-label={t('Ask the office about social channels')} title={t('Ask the office about social channels')} className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"><MessageCircle size={17} /></Link>
+                  <Link to="#contact" onClick={(event) => handleSectionNavigation(event, '#contact')} aria-label={t('Share our contact details')} title={t('Share our contact details')} className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"><Share2 size={17} /></Link>
                 </div>
               </div>
 
               <div className="p-8 sm:p-10 lg:p-12">
-                <h3 className="text-xl font-bold text-blue-950">Send us a message</h3>
-                <p className="mt-2 text-sm text-slate-500">Fill in the form to open a ready-to-review email draft to {supportEmail}.</p>
-                <form onSubmit={handleContactSubmit} className="mt-7 space-y-5">
+                <h3 className="text-xl font-bold text-blue-950">{contactContent.formHeading}</h3>
+                <p className="mt-2 text-sm text-slate-500">{contactContent.formDescription.replaceAll('{{email}}', supportEmail)}</p>
+                <form noValidate onSubmit={handleContactSubmit} className="mt-7 space-y-5">
                   <div className="grid gap-5 sm:grid-cols-2">
-                    <label className="block text-sm font-semibold text-slate-700">Your name
-                      <input name="name" required autoComplete="name" className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-600 focus:bg-white focus:ring-4 focus:ring-sky-600/10" placeholder="Name" />
+                    <label htmlFor="contact-name" className="block text-sm font-semibold text-slate-700">{contactContent.nameLabel}
+                      <input id="contact-name" name="name" required maxLength={120} autoComplete="name" aria-invalid={Boolean(contactErrors.name)} aria-describedby={contactErrors.name ? 'contact-name-error' : undefined} onChange={handleContactFieldChange} className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-600 focus:bg-white focus:ring-4 focus:ring-sky-600/10" placeholder={contactContent.namePlaceholder} />
+                      {contactErrors.name && <span id="contact-name-error" className="mt-1 block text-xs font-medium text-red-700">{contactErrors.name}</span>}
                     </label>
-                    <label className="block text-sm font-semibold text-slate-700">Email address
-                      <input name="email" type="email" required autoComplete="email" className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-600 focus:bg-white focus:ring-4 focus:ring-sky-600/10" placeholder="you@example.com" />
+                    <label htmlFor="contact-email" className="block text-sm font-semibold text-slate-700">{contactContent.emailFieldLabel}
+                      <input id="contact-email" name="email" type="email" required maxLength={254} autoComplete="email" aria-invalid={Boolean(contactErrors.email)} aria-describedby={contactErrors.email ? 'contact-email-error' : undefined} onChange={handleContactFieldChange} className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-600 focus:bg-white focus:ring-4 focus:ring-sky-600/10" placeholder={contactContent.emailPlaceholder} />
+                      {contactErrors.email && <span id="contact-email-error" className="mt-1 block text-xs font-medium text-red-700">{contactErrors.email}</span>}
                     </label>
                   </div>
-                  <label className="block text-sm font-semibold text-slate-700">Subject
-                    <input name="subject" required className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-600 focus:bg-white focus:ring-4 focus:ring-sky-600/10" placeholder="How can we help?" />
+                  <label htmlFor="contact-subject" className="block text-sm font-semibold text-slate-700">{contactContent.subjectLabel}
+                    <input id="contact-subject" name="subject" required maxLength={200} aria-invalid={Boolean(contactErrors.subject)} aria-describedby={contactErrors.subject ? 'contact-subject-error' : undefined} onChange={handleContactFieldChange} className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-600 focus:bg-white focus:ring-4 focus:ring-sky-600/10" placeholder={contactContent.subjectPlaceholder} />
+                    {contactErrors.subject && <span id="contact-subject-error" className="mt-1 block text-xs font-medium text-red-700">{contactErrors.subject}</span>}
                   </label>
-                  <label className="block text-sm font-semibold text-slate-700">Message
-                    <textarea name="message" required rows={4} className="mt-2 w-full resize-y rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-600 focus:bg-white focus:ring-4 focus:ring-sky-600/10" placeholder="Write your message..." />
+                  <label htmlFor="contact-message" className="block text-sm font-semibold text-slate-700">{contactContent.messageLabel}
+                    <textarea id="contact-message" name="message" required maxLength={5000} rows={4} aria-invalid={Boolean(contactErrors.message)} aria-describedby={contactErrors.message ? 'contact-message-error' : undefined} onChange={handleContactFieldChange} className="mt-2 w-full resize-y rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-sky-600 focus:bg-white focus:ring-4 focus:ring-sky-600/10" placeholder={contactContent.messagePlaceholder} />
+                    {contactErrors.message && <span id="contact-message-error" className="mt-1 block text-xs font-medium text-red-700">{contactErrors.message}</span>}
                   </label>
-                  {formMessage && <p role="status" className="text-sm leading-6 text-sky-800">{formMessage}</p>}
-                  <button type="submit" className="inline-flex items-center justify-center gap-2 rounded-full bg-blue-950 px-6 py-3.5 text-sm font-bold text-white transition hover:bg-blue-900">
-                    Open email draft <ArrowUpRight size={17} />
+                  {contactFeedback.message && (
+                    <p role={contactFeedback.type === 'error' ? 'alert' : 'status'} className={`text-sm leading-6 ${contactFeedback.type === 'error' ? 'text-red-700' : 'text-sky-800'}`}>
+                      {contactFeedback.message}
+                    </p>
+                  )}
+                  {contactDraft && (
+                    <a href={contactDraftHref} className="inline-flex items-center justify-center gap-2 rounded-full border border-blue-950 px-6 py-3 text-sm font-bold text-blue-950 transition hover:bg-blue-50">
+                      {t('Open email draft')} <ArrowUpRight size={17} />
+                    </a>
+                  )}
+                  <button type="submit" disabled={contactSubmitting} className="inline-flex items-center justify-center gap-2 rounded-full bg-blue-950 px-6 py-3.5 text-sm font-bold text-white transition hover:bg-blue-900 disabled:cursor-not-allowed disabled:opacity-60">
+                    {contactSubmitting ? t('Sending...') : contactContent.submitLabel} <ArrowUpRight size={17} />
                   </button>
                 </form>
               </div>
@@ -1207,21 +1349,21 @@ export default function LandingPage({ accessControls }) {
           <div className="flex flex-col gap-8 border-b border-white/10 pb-8 md:flex-row md:items-center md:justify-between">
             <Link to="#home" onClick={(event) => handleSectionNavigation(event, '#home')} className="flex items-center gap-3">
               <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-sky-300"><Landmark size={21} /></span>
-              <span><span className="block text-sm font-extrabold tracking-[0.12em]">MAU SACCO</span><span className="mt-1 block text-[10px] tracking-[0.12em] text-blue-100/60">GROWING TOGETHER</span></span>
+              <span><span className="block text-sm font-extrabold tracking-[0.12em]">MAU SACCO</span><span className="mt-1 block text-[10px] tracking-[0.12em] text-blue-100/60">{t('Growing Together').toUpperCase()}</span></span>
             </Link>
             <nav className="flex flex-wrap gap-x-6 gap-y-3 text-sm text-blue-100/70" aria-label="Footer navigation">
-              {visibleNavigation.map((item) => <Link key={item.label} to={item.href} onClick={(event) => handleSectionNavigation(event, item.href)} className="transition hover:text-sky-300">{item.label}</Link>)}
+              {visibleNavigation.map((item) => <Link key={item.label} to={item.href} onClick={(event) => handleSectionNavigation(event, item.href)} className="transition hover:text-sky-300">{t(item.label)}</Link>)}
             </nav>
-            <Link to="/login" className="inline-flex items-center gap-2 text-sm font-semibold text-sky-300 transition hover:text-sky-200">Staff Portal Login <ArrowUpRight size={15} /></Link>
+            <Link to="/login" className="inline-flex items-center gap-2 text-sm font-semibold text-sky-300 transition hover:text-sky-200">{t('Staff Portal Login')} <ArrowUpRight size={15} /></Link>
           </div>
           <div className="flex flex-col gap-5 pt-6 text-xs text-blue-100/50">
             <div className="flex flex-wrap gap-3">
-              <span className="inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-2 text-blue-100/70"><ShieldCheck size={14} className="text-sky-300" /> JWT authentication</span>
-              <span className="inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-2 text-blue-100/70"><BadgeCheck size={14} className="text-sky-300" /> Role-based access</span>
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-2 text-blue-100/70"><ShieldCheck size={14} className="text-sky-300" /> {t('JWT authentication')}</span>
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-2 text-blue-100/70"><BadgeCheck size={14} className="text-sky-300" /> {t('Role-based access')}</span>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <p>© {currentYear} Mekdela Amba University SACCO. All rights reserved.</p>
-              <p className="inline-flex items-center gap-2"><Phone size={13} /> Member support: <a href={`tel:${supportPhone}`} className="transition hover:text-sky-300">{supportPhone}</a></p>
+              <p>© {currentYear} {t('Mekdela Amba University')} SACCO. {t('All rights reserved.')}</p>
+              <p className="inline-flex items-center gap-2"><Phone size={13} /> {t('Member support:')} <a href={`tel:${supportPhone}`} className="transition hover:text-sky-300">{supportPhone}</a></p>
             </div>
           </div>
         </div>
@@ -1233,9 +1375,9 @@ export default function LandingPage({ accessControls }) {
             <div className="shrink-0 px-4 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8">
               <div className="mb-5 flex items-start justify-between border-b border-slate-200 pb-4">
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-sky-800">Mekdela Amba University</p>
-                  <h2 id="membership-application-title" className="mt-1 text-xl font-bold text-blue-950 sm:text-2xl">MAU Staff Membership Application</h2>
-                  <p className="mt-1 text-sm text-slate-500">Submit your staff details for Chairperson verification.</p>
+                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-sky-800">{t('Mekdela Amba University')}</p>
+                  <h2 id="membership-application-title" className="mt-1 text-xl font-bold text-blue-950 sm:text-2xl">{t('MAU Staff Membership Application')}</h2>
+                  <p className="mt-1 text-sm text-slate-500">{t('Submit your staff details for Chairperson verification.')}</p>
                 </div>
                 <button type="button" aria-label="Close membership application" onClick={closeApplicationModal} className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700">
                   <X size={20} />
@@ -1247,32 +1389,32 @@ export default function LandingPage({ accessControls }) {
               <div role="status" aria-live="polite" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 sm:px-6 sm:pb-6 lg:px-8 lg:pb-8">
                 <div className="rounded-2xl border border-sky-200 bg-sky-50 p-6 text-center">
                   <CheckCircle size={42} className="mx-auto text-sky-700" />
-                  <h3 className="mt-3 text-xl font-bold text-sky-950">Application submitted</h3>
+                  <h3 className="mt-3 text-xl font-bold text-sky-950">{t('Application submitted')}</h3>
                   <p className="mt-2 text-sm text-sky-900">{applicationResult.message}</p>
                   <div className="mx-auto mt-5 grid max-w-md gap-3 sm:grid-cols-2">
                     <div className="rounded-xl bg-white p-4">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Member code</p>
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Member code')}</p>
                       <p className="mt-1 text-lg font-bold text-blue-950">{applicationResult.member_code}</p>
                     </div>
                     <div className="rounded-xl bg-white p-4">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Employee ID</p>
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Employee ID')}</p>
                       <p className="mt-1 text-lg font-bold text-blue-950">{applicationResult.employee_id}</p>
                     </div>
                   </div>
-                  <p className="mt-4 text-sm text-slate-600">Keep these details to track your application. Your account will be enabled after approval.</p>
+                  <p className="mt-4 text-sm text-slate-600">{t('Keep these details to track your application. Your account will be enabled after approval.')}</p>
                   <button type="button" onClick={openStatusModal} className="mt-5 inline-flex items-center gap-2 rounded-full bg-blue-950 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-blue-900">
-                    Track application <Search size={16} />
+                    {t('Track application')} <Search size={16} />
                   </button>
                 </div>
               </div>
             ) : (
               <>
                 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-smooth px-4 pb-4 sm:px-6 sm:pb-6 lg:px-8 lg:pb-8">
-                <ol className="mb-6 grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3" aria-label="Membership application steps">
+                <ol className="mb-6 grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3" aria-label={t('Membership application steps')}>
                   {[
-                    ['1', 'Staff details & phone'],
-                    ['2', 'Front & back ID photos'],
-                    ['3', 'Live selfie'],
+                    ['1', t('Staff details & phone')],
+                    ['2', t('Front & back ID photos')],
+                    ['3', t('Live selfie')],
                   ].map(([step, title]) => (
                     <li
                       key={step}
@@ -1300,8 +1442,8 @@ export default function LandingPage({ accessControls }) {
                       </p>
                       <section className={applicationSectionClass}>
                         <div className="mb-4">
-                          <h3 className="text-base font-bold text-blue-950">Staff Identity &amp; Verification</h3>
-                          <p className="mt-1 text-sm leading-5 text-slate-500">Enter the details we use to confirm your university staff record.</p>
+                          <h3 className="text-base font-bold text-blue-950">{t('Staff Identity & Verification')}</h3>
+                          <p className="mt-1 text-sm leading-5 text-slate-500">{t('Enter the details we use to confirm your university staff record.')}</p>
                         </div>
                         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-5">
                           <ApplicationField label="Full Name *" amharic="የአመልካች ሙሉ ስም">
@@ -1311,7 +1453,7 @@ export default function LandingPage({ accessControls }) {
                             <input required maxLength={64} value={applicationForm.employee_id} onChange={(event) => handleIdentityFieldChange('employee_id', event.target.value)} className={modalInputClass} />
                           </ApplicationField>
                           <fieldset className="min-w-0 md:col-span-2">
-                            <legend className="text-sm font-semibold leading-5 text-slate-800">Gender *</legend>
+                            <legend className="text-sm font-semibold leading-5 text-slate-800">{t('Gender *')}</legend>
                             <span className="mt-0.5 block text-xs leading-4 text-slate-500">ጾታ</span>
                             <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
                               {['Male', 'Female'].map((gender) => (
@@ -1332,7 +1474,7 @@ export default function LandingPage({ accessControls }) {
                                     onChange={(event) => handleIdentityFieldChange('gender', event.target.value)}
                                     className="h-4 w-4 shrink-0 accent-blue-950"
                                   />
-                                  <span className="min-w-0 text-sm font-semibold text-slate-800">{gender}</span>
+                                  <span className="min-w-0 text-sm font-semibold text-slate-800">{t(gender)}</span>
                                 </label>
                               ))}
                             </div>
@@ -1352,8 +1494,8 @@ export default function LandingPage({ accessControls }) {
 
                       <section className={applicationSectionClass}>
                         <div className="mb-4">
-                          <h3 className="text-base font-bold text-blue-950">Address &amp; Job Information</h3>
-                          <p className="mt-1 text-sm leading-5 text-slate-500">Add your current address and university employment details.</p>
+                          <h3 className="text-base font-bold text-blue-950">{t('Address & Job Information')}</h3>
+                          <p className="mt-1 text-sm leading-5 text-slate-500">{t('Add your current address and university employment details.')}</p>
                         </div>
                         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-5">
                           {[
@@ -1376,17 +1518,17 @@ export default function LandingPage({ accessControls }) {
 
                       <section className={applicationSectionClass}>
                         <div className="mb-4">
-                          <h3 className="text-base font-bold text-blue-950">SACCO Shares &amp; Saving Plan</h3>
-                          <p className="mt-1 text-sm leading-5 text-slate-500">Choose your share preference and monthly saving commitment.</p>
+                          <h3 className="text-base font-bold text-blue-950">{t('SACCO Shares & Saving Plan')}</h3>
+                          <p className="mt-1 text-sm leading-5 text-slate-500">{t('Choose your share preference and monthly saving commitment.')}</p>
                         </div>
                         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-5">
                           <fieldset className="min-w-0 md:col-span-2">
-                            <legend className="text-sm font-semibold leading-5 text-slate-800">Interest Preference *</legend>
+                            <legend className="text-sm font-semibold leading-5 text-slate-800">{t('Interest Preference *')}</legend>
                             <span className="mt-0.5 block text-xs leading-4 text-slate-500">የወለድ ምርጫ</span>
                             <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
                               {[
-                                ['conventional', 'Conventional (With Interest)'],
-                                ['interest_free', 'Interest Free'],
+                                ['conventional', t('Conventional (With Interest)')],
+                                ['interest_free', t('Interest Free')],
                               ].map(([value, label]) => (
                                 <label
                                   key={value}
@@ -1426,8 +1568,8 @@ export default function LandingPage({ accessControls }) {
                           </ApplicationField>
                           <ApplicationField label="Monthly Saving Commitment *" amharic="ወርሃዊ የቁጠባ ዕቅድ">
                             <select required value={applicationForm.monthly_saving_mode} onChange={(event) => handleIdentityFieldChange('monthly_saving_mode', event.target.value)} className={`${modalInputClass} pr-8`}>
-                              <option value="amount">Fixed monthly amount (ETB)</option>
-                              <option value="percentage">Percentage of salary (%)</option>
+                              <option value="amount">{t('Fixed monthly amount (ETB)')}</option>
+                              <option value="percentage">{t('Percentage of salary (%)')}</option>
                             </select>
                           </ApplicationField>
                           {applicationForm.monthly_saving_mode === 'percentage' ? (
@@ -1449,8 +1591,8 @@ export default function LandingPage({ accessControls }) {
 
                       <section className={applicationSectionClass}>
                         <div className="mb-4">
-                          <h3 className="text-base font-bold text-blue-950">Portal Credentials &amp; Beneficiary</h3>
-                          <p className="mt-1 text-sm leading-5 text-slate-500">Create a new username and password. You will use these to sign in once the Chairperson approves your application.</p>
+                          <h3 className="text-base font-bold text-blue-950">{t('Portal Credentials & Beneficiary')}</h3>
+                          <p className="mt-1 text-sm leading-5 text-slate-500">{t('Create a new username and password. You will use these to sign in once the Chairperson approves your application.')}</p>
                         </div>
                         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-5">
                           <ApplicationField label="Username *" amharic="የተጠቃሚ ስም">

@@ -19,6 +19,7 @@ import api from '../api/client';
 import PasswordInput from '../components/PasswordInput';
 import SystemShutdownCard from '../components/SystemShutdownCard';
 import { useLanguage } from '../i18n/useLanguage';
+import LanguageToggle from '../i18n/LanguageToggle';
 
 function getLocalGreeting() {
   const hour = new Date().getHours();
@@ -262,6 +263,7 @@ export default function LoginPage({ onLogin }) {
               <span className="block text-[11px] font-medium text-slate-500 sm:text-xs">{t('Growing Together')}</span>
             </span>
           </Link>
+          <LanguageToggle />
         </div>
       </header>
 

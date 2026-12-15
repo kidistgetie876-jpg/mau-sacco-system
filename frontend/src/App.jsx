@@ -24,6 +24,8 @@ import SettingsPage from './pages/settings/SettingsPage';
 import SystemAccessPage from './pages/settings/SystemAccessPage';
 import BackupPage from './pages/settings/BackupPage';
 import ActivityLogsPage from './pages/settings/ActivityLogsPage';
+import SiteContentPage from './pages/settings/SiteContentPage';
+import ContactMessagesPage from './pages/settings/ContactMessagesPage';
 import SavingMonthlyManagementPage from './pages/savings/SavingMonthlyManagementPage';
 import ChairpersonApprovalPage from './pages/reports/ChairpersonApprovalPage';
 import WithdrawalRequestsPage from './pages/requests/WithdrawalRequestsPage';
@@ -44,6 +46,8 @@ const TAB_ROUTES = {
   users: '/users',
   backup: '/backup',
   admin_logs: '/admin-logs',
+  site_content: '/site-content',
+  contact_messages: '/contact-messages',
   members: '/members',
   savings: '/savings',
   bank_slips: '/bank-slips',
@@ -76,6 +80,8 @@ const TAB_ROLES = {
   bank_account_configuration: ['chairperson'],
   backup: ['admin'],
   admin_logs: ['admin'],
+  site_content: ['admin'],
+  contact_messages: ['admin'],
   members: ['chairperson', 'accountant', 'finance', 'loan_committee', 'auditor'],
   savings: ['member', 'accountant', 'loan_committee', 'auditor'],
   bank_slips: ['member'],
@@ -745,6 +751,10 @@ export default function App() {
           {activeTab === 'backup' && isAdmin && <BackupPage onNotify={notify} />}
 
           {activeTab === 'admin_logs' && isAdmin && <ActivityLogsPage onNotify={notify} />}
+
+          {activeTab === 'site_content' && isAdmin && <SiteContentPage onNotify={notify} />}
+
+          {activeTab === 'contact_messages' && isAdmin && <ContactMessagesPage onNotify={notify} />}
 
           {activeTab === 'members' && canSeeMembers && (
             <MembersPage

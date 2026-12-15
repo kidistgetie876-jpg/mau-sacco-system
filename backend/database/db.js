@@ -2312,6 +2312,95 @@ function initializeDatabase() {
     db.exec('PRAGMA foreign_keys = ON;');
   }
 
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS site_content (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      content_json TEXT NOT NULL,
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS contact_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 120),
+      email TEXT NOT NULL CHECK (length(trim(email)) BETWEEN 3 AND 254),
+      subject TEXT NOT NULL CHECK (length(trim(subject)) BETWEEN 1 AND 200),
+      message TEXT NOT NULL CHECK (length(trim(message)) BETWEEN 1 AND 5000),
+      status TEXT NOT NULL DEFAULT 'unread' CHECK (status IN ('unread', 'read', 'resolved', 'Replied')),
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      read_at DATETIME,
+      resolved_at DATETIME,
+      reply_message TEXT,
+      reply_drafted_at DATETIME,
+      replied_at DATETIME,
+      is_hidden INTEGER NOT NULL DEFAULT 0 CHECK (is_hidden IN (0, 1))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_contact_messages_status_created
+      ON contact_messages(status, id DESC);
+  `);
+  const contactMessageColumns = new Set(
+    db.prepare('PRAGMA table_info(contact_messages)').all().map((column) => column.name)
+  );
+  if (!contactMessageColumns.has('reply_message')) {
+    db.exec('ALTER TABLE contact_messages ADD COLUMN reply_message TEXT;');
+  }
+  if (!contactMessageColumns.has('reply_drafted_at')) {
+    db.exec('ALTER TABLE contact_messages ADD COLUMN reply_drafted_at DATETIME;');
+  }
+  if (!contactMessageColumns.has('replied_at')) {
+    db.exec('ALTER TABLE contact_messages ADD COLUMN replied_at DATETIME;');
+  }
+  if (!contactMessageColumns.has('is_hidden')) {
+    db.exec('ALTER TABLE contact_messages ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0 CHECK (is_hidden IN (0, 1));');
+  }
+
+  const contactMessagesDefinition = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'contact_messages'"
+  ).get();
+  if (contactMessagesDefinition && !contactMessagesDefinition.sql.includes("'Replied'")) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    try {
+      db.exec('BEGIN;');
+      db.exec(`
+        DROP INDEX IF EXISTS idx_contact_messages_status_created;
+        ALTER TABLE contact_messages RENAME TO contact_messages_before_replied_migration;
+        CREATE TABLE contact_messages (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 120),
+          email TEXT NOT NULL CHECK (length(trim(email)) BETWEEN 3 AND 254),
+          subject TEXT NOT NULL CHECK (length(trim(subject)) BETWEEN 1 AND 200),
+          message TEXT NOT NULL CHECK (length(trim(message)) BETWEEN 1 AND 5000),
+          status TEXT NOT NULL DEFAULT 'unread' CHECK (status IN ('unread', 'read', 'resolved', 'Replied')),
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          read_at DATETIME,
+          resolved_at DATETIME,
+          reply_message TEXT,
+          reply_drafted_at DATETIME,
+          replied_at DATETIME,
+          is_hidden INTEGER NOT NULL DEFAULT 0 CHECK (is_hidden IN (0, 1))
+        );
+        INSERT INTO contact_messages (
+          id, name, email, subject, message, status, created_at, read_at, resolved_at,
+          reply_message, reply_drafted_at, replied_at, is_hidden
+        )
+        SELECT
+          id, name, email, subject, message, status, created_at, read_at, resolved_at,
+          reply_message, reply_drafted_at, replied_at, is_hidden
+        FROM contact_messages_before_replied_migration;
+        DROP TABLE contact_messages_before_replied_migration;
+        CREATE INDEX idx_contact_messages_status_created
+          ON contact_messages(status, id DESC);
+      `);
+      db.exec('COMMIT;');
+    } catch (error) {
+      db.exec('ROLLBACK;');
+      throw error;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+
   const adminUser = db.prepare(
     'SELECT id, email FROM users WHERE username = ?'
   ).get('admin');

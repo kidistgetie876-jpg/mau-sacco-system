@@ -2,12 +2,10 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { randomInt } = require('node:crypto');
-const fs = require('node:fs');
-const tls = require('node:tls');
-const nodemailer = require('nodemailer');
 const { db } = require('../database/db');
 const { JWT_SECRET, authenticateToken, authorizeRoles, logAudit } = require('../middleware/auth');
 const { getSystemStatus, lockdownResponse } = require('../utils/maintenanceMode');
+const { sendSmtpMail } = require('../utils/email');
 
 const router = express.Router();
 const RESET_CODE_TTL_MS = 15 * 60 * 1000;
@@ -193,33 +191,7 @@ function logSmtpError(context, error) {
 }
 
 async function sendPasswordResetCode(email, code) {
-  const host = process.env.SMTP_HOST?.trim() || 'smtp.gmail.com';
-  const port = Number(process.env.SMTP_PORT || 587);
-  const user = process.env.SMTP_USER?.trim();
-  const pass = process.env.SMTP_PASS?.replace(/\s+/g, '');
-  const from = process.env.SMTP_FROM?.trim();
-  const smtpConfigured = Boolean(
-    host && Number.isInteger(port) && port > 0 && port <= 65535 && user && pass && from
-  );
-
-  if (!smtpConfigured) {
-    const error = new Error('Email delivery is not configured.');
-    error.statusCode = 503;
-    throw error;
-  }
-
-  const caFile = process.env.SMTP_CA_CERT?.trim();
-  const tlsOptions = { rejectUnauthorized: true };
-  if (caFile) tlsOptions.ca = [...tls.rootCertificates, fs.readFileSync(caFile)];
-  const transporter = nodemailer.createTransport({
-    host,
-    port,
-    secure: Number(process.env.SMTP_PORT) === 465,
-    auth: { user, pass },
-    tls: tlsOptions,
-  });
-  await transporter.sendMail({
-    from,
+  await sendSmtpMail({
     to: email,
     subject: 'MAU SACCO Password Reset Code',
     text: `Your MAU SACCO password reset code is ${code}. It expires in 15 minutes. If you did not request this, ignore this email.`,
