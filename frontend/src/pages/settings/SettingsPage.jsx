@@ -29,10 +29,32 @@ const parameterFields = [
     descriptionKey: 'adminSettings.loanInterestRate.description',
   },
   {
+    key: 'loan_salary_deduction_limit_percent',
+    labelKey: 'adminSettings.loanSalaryDeductionLimit.label',
+    descriptionKey: 'adminSettings.loanSalaryDeductionLimit.description',
+    min: 0,
+    max: 100,
+  },
+  {
+    key: 'max_active_loans_per_member',
+    labelKey: 'adminSettings.maxActiveLoans.label',
+    descriptionKey: 'adminSettings.maxActiveLoans.description',
+    integer: true,
+    min: 0,
+  },
+  {
+    key: 'max_loan_guarantors',
+    labelKey: 'adminSettings.maxLoanGuarantors.label',
+    descriptionKey: 'adminSettings.maxLoanGuarantors.description',
+    integer: true,
+    min: 0,
+  },
+  {
     key: 'min_membership_months_for_loan',
     labelKey: 'adminSettings.minimumMembershipMonthsForLoan.label',
     descriptionKey: 'adminSettings.minimumMembershipMonthsForLoan.description',
     integer: true,
+    min: 0,
   },
   {
     key: 'max_loan_cap',
@@ -59,12 +81,14 @@ const parameterFields = [
     labelKey: 'adminSettings.maximumLoanTerm.label',
     descriptionKey: 'adminSettings.maximumLoanTerm.description',
     integer: true,
+    min: 1,
   },
   {
     key: 'min_loan_months',
     labelKey: 'adminSettings.minimumLoanTerm.label',
     descriptionKey: 'adminSettings.minimumLoanTerm.description',
     integer: true,
+    min: 1,
   },
   {
     key: 'min_monthly_saving',
@@ -270,7 +294,7 @@ export default function SettingsPage({
       }
       onNotify('success', t('adminSettings.saveSuccess'));
     } catch (error) {
-      onNotify('error', error.response?.data?.error || t('adminSettings.saveError'));
+      onNotify('error', t(error.response?.data?.error || 'adminSettings.saveError'));
     } finally {
       setSaving(false);
     }
@@ -326,6 +350,8 @@ export default function SettingsPage({
                           id={`setting-${setting.setting_key}`}
                           type={field ? 'number' : 'text'}
                           step={field?.integer ? '1' : field ? 'any' : undefined}
+                          min={field?.min}
+                          max={field?.max}
                           required={Boolean(field)}
                           value={setting.setting_value}
                           onChange={(event) => updateSetting(setting.setting_key, event.target.value)}

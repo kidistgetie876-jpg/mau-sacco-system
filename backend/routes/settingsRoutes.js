@@ -79,6 +79,12 @@ function validateSettingValue(key, value) {
   if (definition.type === 'positiveAmount' && numericValue <= 0) {
     return `${key} must be greater than zero.`;
   }
+  if (definition.type === 'positiveNumber' && numericValue <= 0) {
+    return `${key} must be greater than zero.`;
+  }
+  if (definition.maxValue != null && numericValue > definition.maxValue) {
+    return `${key} cannot exceed ${definition.maxValue}.`;
+  }
   if (key === 'dividend_tax_rate' && numericValue > 100) {
     return 'dividend_tax_rate cannot exceed 100%.';
   }
@@ -114,6 +120,19 @@ router.put('/', authenticateToken, authorizeRoles('chairperson'), (req, res) => 
     }
     const validationError = validateSettingValue(key, value);
     if (validationError) return res.status(400).json({ error: validationError });
+  }
+  if (updatedKeys.some((key) => ['min_loan_months', 'max_loan_months'].includes(key))) {
+    const savedTerms = new Map(
+      db.prepare(`
+        SELECT setting_key, setting_value FROM system_settings
+        WHERE setting_key IN ('min_loan_months', 'max_loan_months')
+      `).all().map(({ setting_key, setting_value }) => [setting_key, setting_value])
+    );
+    const minimumTerm = Number(updates.min_loan_months ?? savedTerms.get('min_loan_months') ?? systemSettingDefinitionByKey.get('min_loan_months').defaultValue);
+    const maximumTerm = Number(updates.max_loan_months ?? savedTerms.get('max_loan_months') ?? systemSettingDefinitionByKey.get('max_loan_months').defaultValue);
+    if (minimumTerm > maximumTerm) {
+      return res.status(400).json({ error: 'Minimum loan term cannot exceed maximum loan term.' });
+    }
   }
 
   const statement = db.prepare(`

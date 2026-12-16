@@ -171,6 +171,14 @@
       "roles": ["accountant"]
     },
     {
+      "key": "finance_loans",
+      "label": "Loan Disbursement",
+      "group": "loans",
+      "icon": "Banknote",
+      "route": "/finance/loans",
+      "roles": ["finance"]
+    },
+    {
       "key": "chairperson_loans",
       "label": "Loan Decisions",
       "group": "loans",

@@ -30,6 +30,25 @@ const systemSettingDefinitions = [
     type: 'rate',
   },
   {
+    key: 'loan_salary_deduction_limit_percent',
+    defaultValue: '33.3333333333',
+    description: 'Maximum monthly loan installment as a percentage of member salary (%)',
+    type: 'rate',
+    maxValue: 100,
+  },
+  {
+    key: 'max_active_loans_per_member',
+    defaultValue: '1',
+    description: 'Maximum active or pending loans allowed per member',
+    type: 'integer',
+  },
+  {
+    key: 'max_loan_guarantors',
+    defaultValue: '3',
+    description: 'Maximum guarantors accepted for a loan application',
+    type: 'integer',
+  },
+  {
     key: 'min_membership_months_for_loan',
     defaultValue: '6',
     description: 'Minimum membership months required before borrowing',
@@ -39,7 +58,7 @@ const systemSettingDefinitions = [
     key: 'max_loan_cap',
     defaultValue: '500000',
     description: 'Maximum loan amount in ETB allowed by MAU SACCO',
-    type: 'amount',
+    type: 'positiveAmount',
   },
   {
     key: 'withdrawal_saving_limit_threshold',
@@ -57,7 +76,7 @@ const systemSettingDefinitions = [
     key: 'loan_multiplier',
     defaultValue: '6',
     description: 'Maximum loan multiplier of a member’s regular savings and shares',
-    type: 'amount',
+    type: 'positiveNumber',
   },
   {
     key: 'max_loan_months',

@@ -4,6 +4,7 @@ const bcrypt = require('bcryptjs');
 const fs = require('fs');
 const { systemSettingDefinitions } = require('../utils/systemSettings');
 const { initializeSystemAccessControls } = require('../utils/systemAccessControls');
+const { ensureDefaultLoanAuthorization } = require('../utils/loanAuthorizationDefaults');
 
 const dbDir = path.join(__dirname);
 const dbPath = path.join(dbDir, 'mau_sacco.db');
@@ -481,7 +482,7 @@ function initializeDatabase() {
       ),
       requested_amount REAL NOT NULL,
       approved_amount REAL,
-      annual_interest_rate REAL NOT NULL DEFAULT 15.0,
+      annual_interest_rate REAL NOT NULL,
       service_charge_rate REAL NOT NULL DEFAULT 0,
       term_months INTEGER NOT NULL CHECK (term_months > 0),
       purpose TEXT NOT NULL,
@@ -2277,6 +2278,7 @@ function initializeDatabase() {
   `);
 
   initializeSystemAccessControls(db);
+  ensureDefaultLoanAuthorization(db);
 
   const insertSetting = db.prepare(`
     INSERT OR IGNORE INTO system_settings (setting_key, setting_value, description)
@@ -2284,6 +2286,20 @@ function initializeDatabase() {
   `);
   for (const setting of systemSettingDefinitions) {
     insertSetting.run(setting.key, setting.defaultValue, setting.description);
+  }
+  for (const key of ['min_loan_months', 'max_loan_months', 'max_loan_cap', 'loan_multiplier']) {
+    const definition = systemSettingDefinitions.find((setting) => setting.key === key);
+    const savedValue = db.prepare(
+      'SELECT setting_value FROM system_settings WHERE setting_key = ?'
+    ).get(key)?.setting_value;
+    const numericValue = Number(savedValue);
+    const invalidValue = ['min_loan_months', 'max_loan_months'].includes(key)
+      ? !Number.isSafeInteger(numericValue) || numericValue <= 0
+      : !Number.isFinite(numericValue) || numericValue <= 0;
+    if (invalidValue) {
+      db.prepare('UPDATE system_settings SET setting_value = ? WHERE setting_key = ?')
+        .run(definition.defaultValue, key);
+    }
   }
   for (const [key, value] of [
     ['official_bank_name', 'Commercial Bank of Ethiopia (CBE)'],
@@ -2296,20 +2312,30 @@ function initializeDatabase() {
     `).run(value, key);
   }
 
-  // Safe migration for old loans table constraints
+  // Migrate legacy loan constraints and remove the hardcoded interest-rate default.
   const loansDef = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='loans'").get();
-  if (loansDef && loansDef.sql.includes('term_months BETWEEN 36 AND 60')) {
+  const needsLoanTermMigration = loansDef && /term_months\s+BETWEEN\s+36\s+AND\s+60/i.test(loansDef.sql);
+  const needsInterestRateDefaultMigration = loansDef
+    && /annual_interest_rate\s+REAL\s+NOT\s+NULL\s+DEFAULT\s+15(?:\.0+)?/i.test(loansDef.sql);
+  if (loansDef && (needsLoanTermMigration || needsInterestRateDefaultMigration)) {
     db.exec('PRAGMA foreign_keys = OFF;');
-    db.exec('BEGIN;');
-    const newLoansSql = loansDef.sql
-      .replace('CREATE TABLE loans', 'CREATE TABLE loans_new')
-      .replace('term_months BETWEEN 36 AND 60', 'term_months > 0');
-    db.exec(newLoansSql);
-    db.exec('INSERT INTO loans_new SELECT * FROM loans;');
-    db.exec('DROP TABLE loans;');
-    db.exec('ALTER TABLE loans_new RENAME TO loans;');
-    db.exec('COMMIT;');
-    db.exec('PRAGMA foreign_keys = ON;');
+    try {
+      db.exec('BEGIN;');
+      const newLoansSql = loansDef.sql
+        .replace(/^CREATE TABLE\s+["'`]?loans["'`]?\s*/i, 'CREATE TABLE loans_new ')
+        .replace(/term_months\s+BETWEEN\s+36\s+AND\s+60/i, 'term_months > 0')
+        .replace(/annual_interest_rate\s+REAL\s+NOT\s+NULL\s+DEFAULT\s+15(?:\.0+)?/i, 'annual_interest_rate REAL NOT NULL');
+      db.exec(newLoansSql);
+      db.exec('INSERT INTO loans_new SELECT * FROM loans;');
+      db.exec('DROP TABLE loans;');
+      db.exec('ALTER TABLE loans_new RENAME TO loans;');
+      db.exec('COMMIT;');
+    } catch (error) {
+      db.exec('ROLLBACK;');
+      throw error;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
   }
 
   db.exec(`

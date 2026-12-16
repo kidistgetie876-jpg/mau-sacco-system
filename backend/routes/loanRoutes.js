@@ -1,10 +1,20 @@
 const express = require('express');
 const { db } = require('../database/db');
 const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/auth');
-const { getSetting } = require('../utils/settingsHelper');
-const { generateLoanSchedule } = require('../utils/loanCalculator');
+const { getSetting, getIntegerSetting } = require('../utils/settingsHelper');
+const {
+  calculateMaxEligibleLoanAmount,
+  getCompletedMembershipMonths,
+  generateLoanSchedule,
+  getLoanSalaryInstallmentLimit,
+  isLoanInstallmentWithinSalaryLimit,
+} = require('../utils/loanCalculator');
 const { insertAuditLog, normalizeIds } = require('../utils/deletionHelpers');
 const { getActiveWorkflowAuthorization } = require('../utils/workflowAuthorizations');
+const {
+  ensureDefaultLoanAuthorization,
+  isLoanApplicationAvailable,
+} = require('../utils/loanAuthorizationDefaults');
 
 const router = express.Router();
 
@@ -130,7 +140,75 @@ router.post(
   }
 );
 
-router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'), (req, res) => {
+router.post('/preview', authenticateToken, authorizeRoles('member'), (req, res) => {
+  const availability = isLoanApplicationAvailable(db);
+  if (!availability.available) {
+    return res.status(403).json({
+      error: availability.reasonCode === 'module_disabled'
+        ? 'Loan applications are unavailable because the loan module is disabled.'
+        : availability.reasonCode === 'system_lockdown'
+          ? 'Loan applications are unavailable while the system is locked down.'
+        : 'Loan applications are unavailable because member loan access is disabled.',
+      code: availability.reasonCode,
+    });
+  }
+  ensureDefaultLoanAuthorization(db);
+  if (!getActiveWorkflowAuthorization('LOAN')) {
+    return res.status(403).json({
+      error: 'Loan applications are closed by the Chairperson.',
+      code: 'loan_authorization_closed',
+    });
+  }
+
+  const member = db.prepare('SELECT * FROM members WHERE user_id = ?').get(req.user.id);
+  if (!member) return res.status(400).json({ error: 'Member profile not found.' });
+
+  const { loan_type, requested_amount, term_months } = req.body;
+  const loanType = String(loan_type || '');
+  if (!['interest_15', 'interest_free_service_10'].includes(loanType)) {
+    return res.status(400).json({ error: 'Invalid loan type.' });
+  }
+
+  const minTerm = getSetting('min_loan_months');
+  const maxTerm = getSetting('max_loan_months');
+  const months = Number(term_months);
+  if (!Number.isSafeInteger(months) || months < minTerm || months > maxTerm) {
+    return res.status(400).json({ error: `Loan term must be between ${minTerm} and ${maxTerm} months.` });
+  }
+
+  const amount = Number(requested_amount);
+  const ownCapital = Number(member.regular_saving_balance || 0) + Number(member.share_balance || 0);
+  const maxEligible = calculateMaxEligibleLoanAmount(
+    ownCapital,
+    getSetting('loan_multiplier'),
+    getSetting('max_loan_cap')
+  );
+  if (!Number.isFinite(amount) || amount <= 0 || amount > maxEligible) {
+    return res.status(400).json({
+      error: `Requested amount exceeds maximum eligible limit of ${maxEligible.toLocaleString()} ETB.`,
+    });
+  }
+
+  const typeSetting = loanType === 'interest_15'
+    ? 'enable_interest_15_loan'
+    : 'enable_interest_free_loan';
+  if (getSetting(typeSetting) !== 1) {
+    return res.status(400).json({ error: 'This loan type is disabled in system settings.' });
+  }
+
+  const preview = generateLoanSchedule({
+    principal: amount,
+    loanType,
+    annualInterestRate: loanType === 'interest_15' ? getSetting('loan_interest_rate') : 0,
+    serviceChargeRate: loanType === 'interest_free_service_10'
+      ? getSetting('interest_free_service_charge')
+      : 0,
+    termMonths: months,
+  });
+  res.json(preview);
+});
+
+router.post('/apply', authenticateToken, authorizeRoles('member'), (req, res) => {
   const {
     member_id,
     loan_type,
@@ -147,10 +225,23 @@ router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'),
     guarantors,
   } = req.body;
 
+  const availability = isLoanApplicationAvailable(db);
+  if (!availability.available) {
+    return res.status(403).json({
+      error: availability.reasonCode === 'module_disabled'
+        ? 'Loan applications are unavailable because the loan module is disabled.'
+        : availability.reasonCode === 'system_lockdown'
+          ? 'Loan applications are unavailable while the system is locked down.'
+        : 'Loan applications are unavailable because member loan access is disabled.',
+      code: availability.reasonCode,
+    });
+  }
+  ensureDefaultLoanAuthorization(db);
   const loanAuthorization = getActiveWorkflowAuthorization('LOAN');
   if (!loanAuthorization) {
     return res.status(409).json({
-      error: 'Loan applications are closed. There is no active LOAN authorization from the Chairperson.',
+      error: 'Loan applications are closed by the Chairperson.',
+      code: 'loan_authorization_closed',
       purpose: 'LOAN',
       status: 'closed',
     });
@@ -168,32 +259,24 @@ router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'),
   if (member.status !== 'active') return res.status(400).json({ error: 'Only active members can apply.' });
 
   const minMonths = getSetting('min_membership_months_for_loan');
-  const joinedDate = new Date(member.joined_at);
-  const now = new Date();
-  const anniversaryDay = Math.min(
-    joinedDate.getUTCDate(),
-    new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate()
-  );
-  const calendarMonthsSinceJoin =
-    (now.getUTCFullYear() - joinedDate.getUTCFullYear()) * 12 +
-    now.getUTCMonth() - joinedDate.getUTCMonth() -
-    (now.getUTCDate() < anniversaryDay ? 1 : 0);
-  if (Number.isNaN(joinedDate.getTime())) {
+  const calendarMonthsSinceJoin = getCompletedMembershipMonths(member.joined_at);
+  if (calendarMonthsSinceJoin == null) {
     return res.status(500).json({ error: 'Member join date is invalid.' });
   }
   if (calendarMonthsSinceJoin < minMonths) {
     return res.status(400).json({
-      error: `Member must save for at least ${minMonths} months before borrowing.`,
+      error: `Member must complete at least ${minMonths} months of membership before borrowing.`,
     });
   }
 
-  const activeLoan = db
-    .prepare(
-      "SELECT id FROM loans WHERE member_id = ? AND status IN ('pending_committee','committee_reviewed','approved','disbursed')"
-    )
-    .get(member.id);
-  if (activeLoan) {
-    return res.status(400).json({ error: 'Member already has an active or pending loan.' });
+  const maxActiveLoans = getIntegerSetting('max_active_loans_per_member');
+  const activeLoanCount = db.prepare(
+    "SELECT COUNT(*) AS count FROM loans WHERE member_id = ? AND status IN ('pending_committee','committee_reviewed','approved','disbursed')"
+  ).get(member.id).count;
+  if (activeLoanCount >= maxActiveLoans) {
+    return res.status(400).json({
+      error: `Member has reached the configured limit of ${maxActiveLoans} active or pending loan(s).`,
+    });
   }
 
   const minTerm = getSetting('min_loan_months');
@@ -205,8 +288,8 @@ router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'),
 
   const multiplier = getSetting('loan_multiplier');
   const maxCap = getSetting('max_loan_cap');
-  const ownCapital = Number((member.regular_saving_balance + member.share_balance).toFixed(2));
-  const maxEligible = Math.min(ownCapital * multiplier, maxCap);
+  const ownCapital = Number((Number(member.regular_saving_balance || 0) + Number(member.share_balance || 0)).toFixed(2));
+  const maxEligible = calculateMaxEligibleLoanAmount(ownCapital, multiplier, maxCap);
   const reqAmount = Number(requested_amount);
 
   if (!reqAmount || reqAmount <= 0 || reqAmount > maxEligible) {
@@ -217,7 +300,13 @@ router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'),
 
   const coveredByOwn = Math.min(reqAmount, ownCapital);
   const extraGuaranteed = Number(Math.max(0, reqAmount - ownCapital).toFixed(2));
-  const guarantorList = Array.isArray(guarantors) ? guarantors.slice(0, 3) : [];
+  const maxGuarantors = getIntegerSetting('max_loan_guarantors');
+  const guarantorList = Array.isArray(guarantors) ? guarantors : [];
+  if (guarantorList.length > maxGuarantors) {
+    return res.status(400).json({
+      error: `No more than ${maxGuarantors} guarantor(s) may be submitted under current policy.`,
+    });
+  }
 
   if (extraGuaranteed > 0 && collateral_type === 'self_capital') {
     return res.status(400).json({
@@ -225,12 +314,19 @@ router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'),
     });
   }
 
+  if (extraGuaranteed > 0 && collateral_type === 'guarantor' && maxGuarantors === 0) {
+    return res.status(400).json({ error: 'Guarantor collateral is disabled in current policy settings.' });
+  }
   if (extraGuaranteed > 0 && collateral_type === 'guarantor' && guarantorList.length === 0) {
-    return res.status(400).json({ error: 'Please provide at least 1 guarantor (up to 3).' });
+    return res.status(400).json({ error: `Please provide at least 1 guarantor (up to ${maxGuarantors}).` });
   }
 
   const annualRate = getSetting('loan_interest_rate');
   const serviceRate = getSetting('interest_free_service_charge');
+  const loanPurpose = String(purpose || '').trim();
+  if (!loanPurpose) {
+    return res.status(400).json({ error: 'Loan purpose is required.' });
+  }
   if (loan_type && !['interest_15', 'interest_free_service_10'].includes(loan_type)) {
     return res.status(400).json({ error: 'Invalid loan type.' });
   }
@@ -253,20 +349,47 @@ router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'),
     serviceChargeRate: serviceRate,
     termMonths: months,
   });
+  const salaryLimitPercent = getSetting('loan_salary_deduction_limit_percent');
+  const salaryInstallmentLimit = getLoanSalaryInstallmentLimit(member.monthly_salary, salaryLimitPercent);
+  if (!isLoanInstallmentWithinSalaryLimit(preview.monthlyInstallment, member.monthly_salary, salaryLimitPercent)) {
+    return res.status(400).json({
+      error: `Estimated monthly installment exceeds the configured salary limit of ${salaryLimitPercent}% (${salaryInstallmentLimit.toLocaleString()} ETB).`,
+    });
+  }
 
   db.exec('BEGIN IMMEDIATE');
   try {
+    const activeAvailability = isLoanApplicationAvailable(db);
+    if (!activeAvailability.available) {
+      db.exec('ROLLBACK');
+      return res.status(403).json({
+        error: activeAvailability.reasonCode === 'module_disabled'
+          ? 'Loan applications are unavailable because the loan module is disabled.'
+          : activeAvailability.reasonCode === 'system_lockdown'
+            ? 'Loan applications are unavailable while the system is locked down.'
+          : 'Loan applications are unavailable because member loan access is disabled.',
+        code: activeAvailability.reasonCode,
+      });
+    }
     const activeAuthorization = getActiveWorkflowAuthorization('LOAN');
     if (!activeAuthorization) {
       db.exec('ROLLBACK');
       return res.status(409).json({
         error: 'Loan applications were closed before this application could be recorded.',
+        code: 'loan_authorization_closed',
         purpose: 'LOAN',
         status: 'closed',
       });
     }
-    const countRow = db.prepare('SELECT COUNT(*) AS count FROM loans').get();
-    const loanCode = `LN-${new Date().getFullYear()}-${String(countRow.count + 1).padStart(4, '0')}`;
+    const loanYear = new Date().getFullYear();
+    const loanCodePrefix = `LN-${loanYear}-`;
+    const yearCodes = db.prepare('SELECT loan_code FROM loans WHERE loan_code LIKE ?')
+      .all(`${loanCodePrefix}%`);
+    const nextCodeNumber = yearCodes.reduce((highest, row) => {
+      const suffix = row.loan_code.slice(loanCodePrefix.length);
+      return /^\d+$/.test(suffix) ? Math.max(highest, Number(suffix)) : highest;
+    }, 0) + 1;
+    const loanCode = `${loanCodePrefix}${String(nextCodeNumber).padStart(4, '0')}`;
 
     const loanRes = db
       .prepare(`
@@ -275,9 +398,9 @@ router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'),
           service_charge_rate, term_months, purpose, existing_debts_note,
           collateral_type, collateral_details, own_capital_at_application,
           max_eligible_amount, covered_by_own_capital, extra_guaranteed_amount,
-          monthly_installment, total_payable, remaining_balance,
+          monthly_installment, total_payable, remaining_balance, status,
           spouse_name, witness_1, witness_2, witness_3
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_committee', ?, ?, ?, ?)
       `)
       .run(
         loanCode,
@@ -287,7 +410,7 @@ router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'),
         selectedType === 'interest_15' ? annualRate : 0,
         selectedType === 'interest_free_service_10' ? serviceRate : 0,
         months,
-        purpose,
+        loanPurpose,
         existing_debts_note || null,
         collateral_type,
         collateral_details || null,
@@ -297,7 +420,7 @@ router.post('/apply', authenticateToken, authorizeRoles('member', 'accountant'),
         extraGuaranteed,
         preview.monthlyInstallment,
         preview.totalPayable,
-        reqAmount,
+        0,
         spouse_name || null,
         witness_1 || null,
         witness_2 || null,
@@ -347,38 +470,127 @@ router.patch(
   (req, res) => {
     const loanId = Number(req.params.id);
     const { decision, approved_amount, committee_note, committee_members_names } = req.body;
-    const loan = db.prepare('SELECT * FROM loans WHERE id = ?').get(loanId);
+    if (!['recommend', 'reject', 'request_docs'].includes(decision)) {
+      return res.status(400).json({ error: 'Invalid Loan Committee decision.' });
+    }
+    const loan = db.prepare(`
+      SELECT l.*, m.user_id AS applicant_user_id
+      FROM loans l JOIN members m ON m.id = l.member_id
+      WHERE l.id = ?
+    `).get(loanId);
     if (!loan) return res.status(404).json({ error: 'Loan not found.' });
     if (loan.status !== 'pending_committee') {
       return res.status(400).json({ error: 'Loan is not pending committee review.' });
     }
+    if (loan.applicant_user_id === req.user.id) {
+      return res.status(403).json({ error: 'You cannot review your own loan application.' });
+    }
+    if (!String(committee_members_names || '').trim()) {
+      return res.status(400).json({ error: 'Committee member names are required.' });
+    }
 
     if (decision === 'request_docs') {
-      if (!committee_note) {
+      if (!String(committee_note || '').trim()) {
         return res.status(400).json({ error: 'Please specify what additional documents are needed.' });
       }
-      db.prepare(`
+      const requestUpdate = db.prepare(`
         UPDATE loans SET reviewed_by = ?, committee_request_docs = ?, committee_note = ?, committee_members_names = ?
-        WHERE id = ?
-      `).run(req.user.id, committee_note, committee_note, committee_members_names || null, loanId);
+        WHERE id = ? AND status = 'pending_committee'
+      `).run(req.user.id, committee_note.trim(), committee_note.trim(), committee_members_names.trim(), loanId);
+      if (requestUpdate.changes !== 1) {
+        return res.status(409).json({ error: 'Loan status changed before the document request could be recorded.' });
+      }
       logAudit(req.user.id, 'LOAN_COMMITTEE_REQUEST_DOCS', 'loans', loanId, committee_note);
       return res.json({ message: 'Additional document request recorded for the applicant.' });
     }
 
     if (decision === 'reject') {
-      db.prepare(`
+      if (!String(committee_note || '').trim()) {
+        return res.status(400).json({ error: 'Committee remarks are required when rejecting an application.' });
+      }
+      const rejectUpdate = db.prepare(`
         UPDATE loans SET status = 'rejected', reviewed_by = ?, committee_note = ?, committee_members_names = ?, committee_request_docs = NULL
-        WHERE id = ?
-      `).run(req.user.id, committee_note || 'Rejected by Loan Committee', committee_members_names || null, loanId);
+        WHERE id = ? AND status = 'pending_committee'
+      `).run(req.user.id, committee_note.trim(), committee_members_names.trim(), loanId);
+      if (rejectUpdate.changes !== 1) {
+        return res.status(409).json({ error: 'Loan status changed before the committee decision could be recorded.' });
+      }
       logAudit(req.user.id, 'LOAN_COMMITTEE_REJECT', 'loans', loanId, committee_note);
       return res.json({ message: 'Loan rejected by Loan Committee.' });
     }
 
+    if (!String(committee_note || '').trim()) {
+      return res.status(400).json({ error: 'Committee remarks are required when recommending an application.' });
+    }
     const recAmount = Number(approved_amount || loan.requested_amount);
-    db.prepare(`
+    const member = db.prepare('SELECT * FROM members WHERE id = ?').get(loan.member_id);
+    if (!member) return res.status(404).json({ error: 'Member not found.' });
+    if (member.status !== 'active') return res.status(400).json({ error: 'Only active members can apply.' });
+    const minMembershipMonths = getSetting('min_membership_months_for_loan');
+    const membershipMonths = getCompletedMembershipMonths(member?.joined_at);
+    if (membershipMonths == null) {
+      return res.status(500).json({ error: 'Member join date is invalid.' });
+    }
+    if (membershipMonths < minMembershipMonths) {
+      return res.status(400).json({
+        error: `Member must complete at least ${minMembershipMonths} months of membership before borrowing.`,
+      });
+    }
+    const ownCapital = Number(member.regular_saving_balance || 0) + Number(member.share_balance || 0);
+    const maxEligible = calculateMaxEligibleLoanAmount(
+      ownCapital,
+      getSetting('loan_multiplier'),
+      getSetting('max_loan_cap')
+    );
+    if (!Number.isFinite(recAmount) || recAmount <= 0 || recAmount > loan.requested_amount || recAmount > maxEligible) {
+      return res.status(400).json({ error: 'Recommended amount must be positive and within the requested and eligible limits.' });
+    }
+    if (loan.term_months < getSetting('min_loan_months') || loan.term_months > getSetting('max_loan_months')) {
+      return res.status(400).json({ error: 'Loan term is outside the current policy range.' });
+    }
+    const loanTypeSetting = loan.loan_type === 'interest_15'
+      ? 'enable_interest_15_loan'
+      : 'enable_interest_free_loan';
+    if (getSetting(loanTypeSetting) !== 1) {
+      return res.status(400).json({ error: 'This loan type is disabled in current policy settings.' });
+    }
+    const annualRate = loan.loan_type === 'interest_15' ? getSetting('loan_interest_rate') : 0;
+    const serviceRate = loan.loan_type === 'interest_free_service_10'
+      ? getSetting('interest_free_service_charge')
+      : 0;
+    const recommendationPreview = generateLoanSchedule({
+      principal: recAmount,
+      loanType: loan.loan_type,
+      annualInterestRate: annualRate,
+      serviceChargeRate: serviceRate,
+      termMonths: loan.term_months,
+    });
+    const salaryLimitPercent = getSetting('loan_salary_deduction_limit_percent');
+    const salaryLimit = getLoanSalaryInstallmentLimit(member.monthly_salary, salaryLimitPercent);
+    if (!isLoanInstallmentWithinSalaryLimit(recommendationPreview.monthlyInstallment, member.monthly_salary, salaryLimitPercent)) {
+      return res.status(400).json({
+        error: `Recommended installment exceeds the configured salary limit of ${salaryLimitPercent}% (${salaryLimit.toLocaleString()} ETB).`,
+      });
+    }
+    const recommendationUpdate = db.prepare(`
       UPDATE loans SET status = 'committee_reviewed', approved_amount = ?, reviewed_by = ?,
-      committee_note = ?, committee_members_names = ?, committee_request_docs = NULL WHERE id = ?
-    `).run(recAmount, req.user.id, committee_note || null, committee_members_names || null, loanId);
+      annual_interest_rate = ?, service_charge_rate = ?, monthly_installment = ?, total_payable = ?,
+      committee_note = ?, committee_members_names = ?, committee_request_docs = NULL
+      WHERE id = ? AND status = 'pending_committee'
+    `).run(
+      recAmount,
+      req.user.id,
+      annualRate,
+      serviceRate,
+      recommendationPreview.monthlyInstallment,
+      recommendationPreview.totalPayable,
+      committee_note.trim(),
+      committee_members_names.trim(),
+      loanId
+    );
+    if (recommendationUpdate.changes !== 1) {
+      return res.status(409).json({ error: 'Loan status changed before the recommendation could be recorded.' });
+    }
 
     logAudit(req.user.id, 'LOAN_COMMITTEE_RECOMMEND', 'loans', loanId, `Recommended ${recAmount} ETB`);
     res.json({ message: 'Loan forwarded to Executive Chairperson for final authorization.' });
@@ -407,20 +619,33 @@ router.patch(
   (req, res) => {
     const loanId = Number(req.params.id);
     const { decision, chairperson_note } = req.body;
-    const loan = db.prepare('SELECT * FROM loans WHERE id = ?').get(loanId);
+    if (!['approve', 'return', 'reject'].includes(decision)) {
+      return res.status(400).json({ error: 'Invalid Chairperson decision.' });
+    }
+    const loan = db.prepare(`
+      SELECT l.*, m.user_id AS applicant_user_id
+      FROM loans l JOIN members m ON m.id = l.member_id
+      WHERE l.id = ?
+    `).get(loanId);
     if (!loan) return res.status(404).json({ error: 'Loan not found.' });
     if (loan.status !== 'committee_reviewed') {
       return res.status(400).json({ error: 'Loan must be reviewed by Loan Committee first.' });
+    }
+    if (loan.applicant_user_id === req.user.id) {
+      return res.status(403).json({ error: 'You cannot decide your own loan application.' });
     }
 
     if (decision === 'return') {
       if (!chairperson_note) {
         return res.status(400).json({ error: 'Please specify the reason for returning to Loan Committee.' });
       }
-      db.prepare(`
+      const returnUpdate = db.prepare(`
         UPDATE loans SET status = 'pending_committee', approved_by = ?, chairperson_note = ?
-        WHERE id = ?
-      `).run(req.user.id, chairperson_note, loanId);
+        WHERE id = ? AND status = 'committee_reviewed'
+      `).run(req.user.id, chairperson_note.trim(), loanId);
+      if (returnUpdate.changes !== 1) {
+        return res.status(409).json({ error: 'Loan status changed before the Chairperson decision could be recorded.' });
+      }
       logAudit(req.user.id, 'LOAN_CHAIRPERSON_RETURN', 'loans', loanId, chairperson_note);
       return res.json({ message: 'Loan returned to Loan Committee for revision.' });
     }
@@ -429,18 +654,85 @@ router.patch(
       if (!chairperson_note) {
         return res.status(400).json({ error: 'Please record a rejection reason.' });
       }
-      db.prepare(`
+      const rejectUpdate = db.prepare(`
         UPDATE loans SET status = 'rejected', approved_by = ?, chairperson_note = ?
-        WHERE id = ?
-      `).run(req.user.id, chairperson_note, loanId);
+        WHERE id = ? AND status = 'committee_reviewed'
+      `).run(req.user.id, chairperson_note.trim(), loanId);
+      if (rejectUpdate.changes !== 1) {
+        return res.status(409).json({ error: 'Loan status changed before the Chairperson decision could be recorded.' });
+      }
       logAudit(req.user.id, 'LOAN_CHAIRPERSON_REJECT', 'loans', loanId, chairperson_note);
       return res.json({ message: 'Loan rejected by Chairperson.' });
     }
 
-    db.prepare(`
-      UPDATE loans SET status = 'approved', approved_by = ?, chairperson_note = ?
-      WHERE id = ?
-    `).run(req.user.id, chairperson_note || 'Approved by Chairperson', loanId);
+    const borrower = db.prepare('SELECT * FROM members WHERE id = ?').get(loan.member_id);
+    if (!borrower) return res.status(404).json({ error: 'Member not found.' });
+    if (borrower.status !== 'active') return res.status(400).json({ error: 'Only active members can apply.' });
+    const minMembershipMonths = getSetting('min_membership_months_for_loan');
+    const membershipMonths = getCompletedMembershipMonths(borrower.joined_at);
+    if (membershipMonths == null) {
+      return res.status(500).json({ error: 'Member join date is invalid.' });
+    }
+    if (membershipMonths < minMembershipMonths) {
+      return res.status(400).json({
+        error: `Member must complete at least ${minMembershipMonths} months of membership before borrowing.`,
+      });
+    }
+    const minimumTerm = getSetting('min_loan_months');
+    const maximumTerm = getSetting('max_loan_months');
+    if (loan.term_months < minimumTerm || loan.term_months > maximumTerm) {
+      return res.status(400).json({ error: 'Loan term is outside the current policy range.' });
+    }
+    const finalPrincipal = Number(loan.approved_amount || loan.requested_amount);
+    const currentEligibleLimit = calculateMaxEligibleLoanAmount(
+      Number(borrower.regular_saving_balance || 0) + Number(borrower.share_balance || 0),
+      getSetting('loan_multiplier'),
+      getSetting('max_loan_cap')
+    );
+    if (!Number.isFinite(finalPrincipal) || finalPrincipal <= 0 || finalPrincipal > currentEligibleLimit) {
+      return res.status(400).json({ error: 'Approved amount exceeds the current eligible loan limit.' });
+    }
+    const loanTypeSetting = loan.loan_type === 'interest_15'
+      ? 'enable_interest_15_loan'
+      : 'enable_interest_free_loan';
+    if (getSetting(loanTypeSetting) !== 1) {
+      return res.status(400).json({ error: 'This loan type is disabled in current policy settings.' });
+    }
+    const annualRate = loan.loan_type === 'interest_15' ? getSetting('loan_interest_rate') : 0;
+    const serviceRate = loan.loan_type === 'interest_free_service_10'
+      ? getSetting('interest_free_service_charge')
+      : 0;
+    const preview = generateLoanSchedule({
+      principal: finalPrincipal,
+      loanType: loan.loan_type,
+      annualInterestRate: annualRate,
+      serviceChargeRate: serviceRate,
+      termMonths: loan.term_months,
+    });
+    const salaryLimitPercent = getSetting('loan_salary_deduction_limit_percent');
+    if (!isLoanInstallmentWithinSalaryLimit(preview.monthlyInstallment, borrower.monthly_salary, salaryLimitPercent)) {
+      const salaryLimit = getLoanSalaryInstallmentLimit(borrower.monthly_salary, salaryLimitPercent);
+      return res.status(400).json({
+        error: `Recommended installment exceeds the configured salary limit of ${salaryLimitPercent}% (${salaryLimit.toLocaleString()} ETB).`,
+      });
+    }
+
+    const approvalUpdate = db.prepare(`
+      UPDATE loans SET status = 'approved', approved_by = ?, chairperson_note = ?,
+      annual_interest_rate = ?, service_charge_rate = ?, monthly_installment = ?, total_payable = ?
+      WHERE id = ? AND status = 'committee_reviewed'
+    `).run(
+      req.user.id,
+      chairperson_note || 'Approved by Chairperson',
+      annualRate,
+      serviceRate,
+      preview.monthlyInstallment,
+      preview.totalPayable,
+      loanId
+    );
+    if (approvalUpdate.changes !== 1) {
+      return res.status(409).json({ error: 'Loan status changed before the Chairperson decision could be recorded.' });
+    }
     logAudit(
       req.user.id,
       'LOAN_CHAIRPERSON_APPROVE',
@@ -448,14 +740,14 @@ router.patch(
       loanId,
       `Approved ${loan.approved_amount || loan.requested_amount} ETB`
     );
-    res.json({ message: 'Loan approved by Chairperson. Forwarded to Accountant for bank disbursement.' });
+    res.json({ message: 'Loan approved by Chairperson. Forwarded to Accountant/Finance for bank disbursement.' });
   }
 );
 
 router.patch(
   '/:id/disburse',
   authenticateToken,
-  authorizeRoles('accountant'),
+  authorizeRoles('accountant', 'finance'),
   (req, res) => {
     const loanId = Number(req.params.id);
     const { start_date, disbursement_ref } = req.body;
@@ -472,11 +764,47 @@ router.patch(
       return res.status(400).json({ error: 'Loan must be approved by Chairperson before disbursement.' });
     }
 
-    const borrower = db.prepare('SELECT user_id FROM members WHERE id = ?').get(loan.member_id);
+    const borrower = db.prepare('SELECT * FROM members WHERE id = ?').get(loan.member_id);
+    if (!borrower) return res.status(404).json({ error: 'Member not found.' });
+    if (borrower.status !== 'active') return res.status(400).json({ error: 'Only active members can apply.' });
     if (borrower && borrower.user_id === req.user.id) {
-      return res.status(403).json({ error: 'Accountant cannot disburse their own loan.' });
+      return res.status(403).json({ error: 'Loan disbursement staff cannot disburse their own loan.' });
+    }
+    const minMembershipMonths = getSetting('min_membership_months_for_loan');
+    const membershipMonths = getCompletedMembershipMonths(borrower.joined_at);
+    if (membershipMonths == null) {
+      return res.status(500).json({ error: 'Member join date is invalid.' });
+    }
+    if (membershipMonths < minMembershipMonths) {
+      return res.status(400).json({
+        error: `Member must complete at least ${minMembershipMonths} months of membership before borrowing.`,
+      });
     }
     const finalPrincipal = Number(loan.approved_amount || loan.requested_amount);
+    const currentMinTerm = getSetting('min_loan_months');
+    const currentMaxTerm = getSetting('max_loan_months');
+    if (loan.term_months < currentMinTerm || loan.term_months > currentMaxTerm) {
+      return res.status(400).json({ error: 'Loan term is outside the current policy range.' });
+    }
+    const currentMaxEligible = calculateMaxEligibleLoanAmount(
+      Number(borrower.regular_saving_balance || 0) + Number(borrower.share_balance || 0),
+      getSetting('loan_multiplier'),
+      getSetting('max_loan_cap')
+    );
+    if (finalPrincipal > currentMaxEligible) {
+      return res.status(400).json({ error: 'Approved amount exceeds the current eligible loan limit.' });
+    }
+    const loanTypeSetting = loan.loan_type === 'interest_15'
+      ? 'enable_interest_15_loan'
+      : 'enable_interest_free_loan';
+    if (getSetting(loanTypeSetting) !== 1) {
+      return res.status(400).json({ error: 'This loan type is disabled in current policy settings.' });
+    }
+    const annualRate = loan.loan_type === 'interest_15' ? getSetting('loan_interest_rate') : 0;
+    const serviceRate = loan.loan_type === 'interest_free_service_10'
+      ? getSetting('interest_free_service_charge')
+      : 0;
+    const salaryLimitPercent = getSetting('loan_salary_deduction_limit_percent');
     const loanStart = start_date || new Date().toISOString().slice(0, 10);
     const parsedStartDate = new Date(`${loanStart}T00:00:00.000Z`);
     if (
@@ -490,11 +818,17 @@ router.patch(
     const calc = generateLoanSchedule({
       principal: finalPrincipal,
       loanType: loan.loan_type,
-      annualInterestRate: loan.annual_interest_rate,
-      serviceChargeRate: loan.service_charge_rate,
+      annualInterestRate: annualRate,
+      serviceChargeRate: serviceRate,
       termMonths: loan.term_months,
       startDate: loanStart,
     });
+    if (!isLoanInstallmentWithinSalaryLimit(calc.monthlyInstallment, borrower.monthly_salary, salaryLimitPercent)) {
+      const salaryLimit = getLoanSalaryInstallmentLimit(borrower.monthly_salary, salaryLimitPercent);
+      return res.status(400).json({
+        error: `Estimated monthly installment exceeds the configured salary limit of ${salaryLimitPercent}% (${salaryLimit.toLocaleString()} ETB).`,
+      });
+    }
 
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -507,11 +841,14 @@ router.patch(
       }
 
       const disbursementUpdate = db.prepare(`
-        UPDATE loans SET status = 'disbursed', approved_amount = ?, monthly_installment = ?,
+        UPDATE loans SET status = 'disbursed', approved_amount = ?, annual_interest_rate = ?,
+        service_charge_rate = ?, monthly_installment = ?,
         total_payable = ?, remaining_balance = ?, start_date = ?, disbursement_ref = ?,
         disbursed_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'approved'
       `).run(
         finalPrincipal,
+        annualRate,
+        serviceRate,
         calc.monthlyInstallment,
         calc.totalPayable,
         finalPrincipal,
@@ -564,7 +901,7 @@ router.patch(
   }
 );
 
-router.post('/:id/repay', authenticateToken, authorizeRoles('accountant'), (req, res) => {
+router.post('/:id/repay', authenticateToken, authorizeRoles('accountant', 'finance'), (req, res) => {
   const loanId = Number(req.params.id);
   const { payment_method, payment_reference } = req.body;
   const method = payment_method || 'payroll_deduction';
@@ -578,6 +915,10 @@ router.post('/:id/repay', authenticateToken, authorizeRoles('accountant'), (req,
   const loan = db.prepare('SELECT * FROM loans WHERE id = ?').get(loanId);
   if (!loan || loan.status !== 'disbursed') {
     return res.status(400).json({ error: 'Loan is not active for repayment.' });
+  }
+  const borrower = db.prepare('SELECT user_id FROM members WHERE id = ?').get(loan.member_id);
+  if (borrower?.user_id === req.user.id) {
+    return res.status(403).json({ error: 'Loan finance staff cannot record repayment for their own loan.' });
   }
 
   const nextInstallment = db

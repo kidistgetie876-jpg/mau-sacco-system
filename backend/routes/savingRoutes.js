@@ -20,6 +20,10 @@ const {
   getActiveWorkflowAuthorization,
   getWorkflowAuthorization,
 } = require('../utils/workflowAuthorizations');
+const {
+  ensureDefaultLoanAuthorization,
+  isLoanApplicationAvailable,
+} = require('../utils/loanAuthorizationDefaults');
 
 const router = express.Router();
 const transactionsRouter = express.Router();
@@ -634,7 +638,6 @@ router.put(
     if (reason.length > 500) {
       return res.status(400).json({ error: 'The authorization reason must be 500 characters or fewer.' });
     }
-
     db.exec('BEGIN IMMEDIATE');
     try {
       const periodLabel = `${target.month_name}/${target.budget_year}`;
@@ -3450,14 +3453,20 @@ router.get(
   authenticateToken,
   authorizeRoles('member', 'accountant', 'chairperson'),
   (req, res) => {
+    const availability = isLoanApplicationAvailable(db);
+    if (availability.available) ensureDefaultLoanAuthorization(db);
     const active = getActiveWorkflowAuthorization('LOAN');
     const authorization = active || getWorkflowAuthorization('LOAN', 'APPLICATIONS');
     res.set('Cache-Control', 'no-store');
     return res.json({
       purpose: 'LOAN',
       period: 'APPLICATIONS',
-      status: active ? 'open' : authorization?.status || 'closed',
-      active: Boolean(active),
+      status: active && availability.available ? 'open' : authorization?.status || 'closed',
+      active: Boolean(active && availability.available),
+      authorized: Boolean(active),
+      has_authorization: Boolean(authorization),
+      available: availability.available,
+      reason_code: availability.reasonCode,
       opened_by: authorization?.opened_by || null,
       opened_by_name: authorization?.opened_by_name || null,
       opened_at: authorization?.opened_at || null,
@@ -3481,6 +3490,20 @@ router.put(
     }
     if (reason.length > 500) {
       return res.status(400).json({ error: 'The authorization reason must be 500 characters or fewer.' });
+    }
+
+    if (status === 'open') {
+      const availability = isLoanApplicationAvailable(db);
+      if (!availability.available) {
+        return res.status(409).json({
+          error: availability.reasonCode === 'module_disabled'
+            ? 'Loan applications are unavailable because the loan module is disabled.'
+            : availability.reasonCode === 'system_lockdown'
+              ? 'Loan applications are unavailable while the system is locked down.'
+              : 'Loan applications are unavailable because member loan access is disabled.',
+          code: availability.reasonCode,
+        });
+      }
     }
 
     db.exec('BEGIN IMMEDIATE');

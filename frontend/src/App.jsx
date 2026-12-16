@@ -62,6 +62,7 @@ const SHARE_COMMITMENT_TABS = [
 const LOAN_WORKFLOW_TABS = [
   'loans',
   'accountant_loans',
+  'finance_loans',
   'chairperson_loans',
   'loan_committee_loans',
 ];
@@ -346,7 +347,7 @@ export default function App() {
   }, [user, activeTab, loadData]);
 
   useEffect(() => {
-    if (user?.role !== 'member' || !['dashboard', 'savings'].includes(activeTab)) return undefined;
+    if (user?.role !== 'member' || !['dashboard', 'savings', 'loans'].includes(activeTab)) return undefined;
     let active = true;
     let requestInFlight = false;
     const refreshMemberProfile = async () => {

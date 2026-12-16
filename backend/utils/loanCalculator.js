@@ -14,6 +14,54 @@ function daysBetween(startDate, endDate) {
   return Math.max(0, Math.round((end - start) / 86400000));
 }
 
+function getCompletedMembershipMonths(joinedAt, currentDate = new Date()) {
+  const joinedDate = new Date(joinedAt);
+  const today = new Date(currentDate);
+  if (Number.isNaN(joinedDate.getTime()) || Number.isNaN(today.getTime())) return null;
+
+  const anniversaryDay = Math.min(
+    joinedDate.getUTCDate(),
+    new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0)).getUTCDate()
+  );
+  return (
+    (today.getUTCFullYear() - joinedDate.getUTCFullYear()) * 12 +
+    today.getUTCMonth() - joinedDate.getUTCMonth() -
+    (today.getUTCDate() < anniversaryDay ? 1 : 0)
+  );
+}
+
+function calculateMaxEligibleLoanAmount(ownCapital, loanMultiplier, maxLoanCap) {
+  const capital = Number(ownCapital);
+  const multiplier = Number(loanMultiplier);
+  const cap = Number(maxLoanCap);
+  if (
+    !Number.isFinite(capital) || capital < 0 ||
+    !Number.isFinite(multiplier) || multiplier <= 0 ||
+    !Number.isFinite(cap) || cap <= 0
+  ) {
+    return 0;
+  }
+  return Number(Math.min(capital * multiplier, cap).toFixed(2));
+}
+
+function getLoanSalaryInstallmentLimit(monthlySalary, salaryLimitPercent) {
+  const salary = Number(monthlySalary);
+  const percent = Number(salaryLimitPercent);
+  if (
+    !Number.isFinite(salary) || salary < 0 ||
+    !Number.isFinite(percent) || percent < 0 || percent > 100
+  ) {
+    return 0;
+  }
+  return Number((salary * percent / 100).toFixed(2));
+}
+
+function isLoanInstallmentWithinSalaryLimit(monthlyInstallment, monthlySalary, salaryLimitPercent) {
+  const installment = Number(monthlyInstallment);
+  return Number.isFinite(installment) && installment >= 0 &&
+    installment <= getLoanSalaryInstallmentLimit(monthlySalary, salaryLimitPercent);
+}
+
 function generateLoanSchedule({
   principal,
   loanType,
@@ -114,4 +162,11 @@ function generateLoanSchedule({
   };
 }
 
-module.exports = { calculateDailyInterest, generateLoanSchedule };
+module.exports = {
+  calculateMaxEligibleLoanAmount,
+  calculateDailyInterest,
+  getCompletedMembershipMonths,
+  generateLoanSchedule,
+  getLoanSalaryInstallmentLimit,
+  isLoanInstallmentWithinSalaryLimit,
+};
