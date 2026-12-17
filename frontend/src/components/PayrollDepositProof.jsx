@@ -1,6 +1,7 @@
 import { Building2, Printer } from 'lucide-react';
 import OfficialBankAccount from './OfficialBankAccount';
 import { amountInWords } from '../utils/amountInWords';
+import { formatPayrollPeriod } from '../utils/calendar';
 import { useLanguage } from '../i18n/useLanguage';
 import { formatPayrollDeductionType } from '../utils/payrollLabels';
 
@@ -67,10 +68,21 @@ export default function PayrollDepositProof({ batch, settings = [] }) {
         <p className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
           {t('System-generated Finance submission record. This is not a bank-issued slip; reconcile it against the CBE statement.')}
         </p>
+        <p className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-900">
+          <strong>{t('Standard 30-Day Interest Cycle')}</strong>
+          {' · '}
+          {t('Payroll period is the effective date’s calendar month. Interest eligibility uses a 30-day minimum regardless of whether that month has 28, 30, or 31 days; the calculation uses actual eligible days over a 360-day year.')}
+        </p>
         <dl className="grid gap-4 sm:grid-cols-2">
           <div>
             <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Payroll period')}</dt>
-            <dd className="mt-1 font-bold text-slate-900">{batch.payroll_period}</dd>
+            <dd className="mt-1 font-bold text-slate-900">
+              {formatPayrollPeriod(batch.payroll_period, batch.effective_date, t)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Chairperson effective date')}</dt>
+            <dd className="mt-1 font-bold text-slate-900">{batch.effective_date || '—'}</dd>
           </div>
           <div>
             <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Deduction Type')}</dt>

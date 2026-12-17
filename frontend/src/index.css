@@ -150,6 +150,31 @@
     break-inside: avoid;
     page-break-inside: avoid;
   }
+
+  body.printing-loan-agreement * {
+    visibility: hidden !important;
+  }
+
+  body.printing-loan-agreement .loan-agreement-print-root,
+  body.printing-loan-agreement .loan-agreement-print-root * {
+    visibility: visible !important;
+  }
+
+  body.printing-loan-agreement .loan-agreement-print-root {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    color: #0f172a !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
 }
 
 .app-shell {

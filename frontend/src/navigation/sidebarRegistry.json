@@ -93,10 +93,14 @@
     {
       "key": "passbook",
       "label": "Passbook",
+      "roleLabels": {
+        "chairperson": "Member Passbook",
+        "accountant": "Member Passbook"
+      },
       "group": "savings-shares",
       "icon": "BookOpen",
       "route": "/passbook",
-      "roles": ["member"]
+      "roles": ["member", "chairperson", "accountant"]
     },
     {
       "key": "stored_slips",

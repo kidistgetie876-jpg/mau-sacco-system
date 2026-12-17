@@ -190,12 +190,20 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
       label: t('Shares'),
       count: transactionsWithTotals.filter((transaction) => transaction.account_type === 'share').length,
     },
+    {
+      value: 'registration_fee',
+      label: t('Registration Fee'),
+      count: transactionsWithTotals.filter((transaction) => transaction.account_type === 'registration_fee').length,
+    },
   ];
   const visibleTransactions = accountFilter === 'all'
     ? transactionsWithTotals
     : transactionsWithTotals.filter((transaction) => transaction.account_type === accountFilter);
 
   const member = activePassbook?.member;
+  const registrationFeeTotal = transactionsWithTotals
+    .filter((transaction) => transaction.account_type === 'registration_fee')
+    .reduce((total, transaction) => total + Number(transaction.amount || 0), 0);
   const totalBalance = member
     ? Number(
         activePassbook.balance_summary?.total_balance ??
@@ -210,7 +218,9 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
     ? Number(member?.regular_saving_balance ?? 0)
     : accountFilter === 'non_regular_saving'
       ? Number(member?.non_regular_saving_balance ?? 0)
-      : Number(member?.share_balance ?? 0);
+      : accountFilter === 'registration_fee'
+        ? registrationFeeTotal
+        : Number(member?.share_balance ?? 0);
   const visibleColumnCount = accountFilter === 'all' ? 11 : accountFilter === 'share' ? 7 : 6;
   const tableMinWidth = accountFilter === 'all'
     ? 'min-w-[1500px]'
@@ -231,10 +241,12 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900">
             <BookOpen size={24} className="text-blue-900" />
-            {t('Passbook')}
+            {t(isMember ? 'Passbook' : 'Member Passbook')}
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            {t('Review your savings, share balances, and complete transaction history.')}
+            {t(isMember
+              ? 'Review your savings, share balances, and complete transaction history.'
+              : 'Review the selected member’s savings, share balances, and complete transaction history.')}
           </p>
         </div>
         <div className="flex flex-wrap items-end gap-3">
@@ -342,7 +354,7 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
 
           <div className="mx-5 mt-5 sm:mx-8">
             <div className="passbook-section-label border-b-2 px-1 pb-2 text-xs font-bold uppercase tracking-[0.16em]">
-              {t('Account Balance Summary')}
+              {t(accountFilter === 'registration_fee' ? 'Total Registration Fees' : 'Account Balance Summary')}
             </div>
             {accountFilter === 'all' ? (
               <div className="passbook-balances grid grid-cols-1 border-b-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -487,7 +499,14 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
                     {formatTransactionDate(transaction)}
                   </td>
                   {accountFilter === 'all' && (
-                    <td className="px-3 py-3 capitalize">{transaction.account_type.replace('_', ' ')}</td>
+                    <td className="px-3 py-3 capitalize">
+                      {t({
+                        regular_saving: 'Regular Saving',
+                        non_regular_saving: 'Non-Regular Saving',
+                        share: 'Share',
+                        registration_fee: 'Registration Fee',
+                      }[transaction.account_type] || transaction.account_type.replace(/_/g, ' '))}
+                    </td>
                   )}
                   {accountFilter !== 'share' && (
                     <>

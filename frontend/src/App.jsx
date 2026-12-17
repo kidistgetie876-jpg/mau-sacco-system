@@ -783,7 +783,7 @@ export default function App() {
             <BankSlipsPage user={user} memberProfile={memberProfile} settings={settings} onNotify={notify} />
           )}
 
-          {activeTab === 'passbook' && user.role === 'member' && (
+          {activeTab === 'passbook' && TAB_ROLES.passbook.includes(user.role) && (
             <PassbookPage
               user={user}
               memberProfile={memberProfile}

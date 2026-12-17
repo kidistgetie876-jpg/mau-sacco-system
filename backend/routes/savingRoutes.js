@@ -840,8 +840,18 @@ const getMemberPassbook = (req, res) => {
   });
 };
 
-router.get('/:memberId/passbook', authenticateToken, getMemberPassbook);
-passbookRouter.get('/:memberId', authenticateToken, getMemberPassbook);
+router.get(
+  '/:memberId/passbook',
+  authenticateToken,
+  authorizeRoles('chairperson', 'accountant', 'member'),
+  getMemberPassbook
+);
+passbookRouter.get(
+  '/:memberId',
+  authenticateToken,
+  authorizeRoles('chairperson', 'accountant', 'member'),
+  getMemberPassbook
+);
 
 const nonRegularDepositSelect = `
   SELECT deposit.*, member.full_name AS member_name, member.member_code,

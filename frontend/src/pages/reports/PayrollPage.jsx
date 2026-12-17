@@ -4,7 +4,7 @@ import api from '../../api/client';
 import OfficialBankAccount from '../../components/OfficialBankAccount';
 import OfficialReceipt from '../../components/OfficialReceipt';
 import PayrollDepositProof from '../../components/PayrollDepositProof';
-import { CALENDAR_MONTHS, getCurrentCalendarPeriod } from '../../utils/calendar';
+import { CALENDAR_MONTHS, formatPayrollPeriod, getCurrentCalendarPeriod } from '../../utils/calendar';
 import { useLanguage } from '../../i18n/useLanguage';
 
 const formatEtb = (value) => Number(value || 0).toLocaleString(undefined, {
@@ -24,6 +24,41 @@ function getLocalDateInputValue() {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function PayrollDateSummary({ effectiveDate, payrollPeriod, t, readOnly = false }) {
+  return (
+    <div className="mt-3 grid gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm sm:grid-cols-2">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-wide text-blue-800">
+          {t(readOnly ? 'Chairperson Effective Date (Locked)' : 'Selected Effective Date (YYYY-MM-DD)')}
+        </p>
+        {readOnly ? (
+          <input
+            type="text"
+            value={effectiveDate || '—'}
+            readOnly
+            aria-readonly="true"
+            className="mt-1 w-full rounded border border-blue-200 bg-white px-2.5 py-1.5 font-semibold text-slate-900"
+          />
+        ) : (
+          <p className="mt-1 font-semibold text-slate-900">{effectiveDate || '—'}</p>
+        )}
+      </div>
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-wide text-blue-800">{t('Payroll Period')}</p>
+        <p className="mt-1 font-semibold text-slate-900">
+          {formatPayrollPeriod(payrollPeriod, effectiveDate, t)}
+        </p>
+      </div>
+      <div className="sm:col-span-2">
+        <p className="font-bold text-blue-900">{t('Standard 30-Day Interest Cycle')}</p>
+        <p className="mt-1 text-xs text-blue-900">
+          {t('Payroll period is the effective date’s calendar month. Interest eligibility uses a 30-day minimum regardless of whether that month has 28, 30, or 31 days; the calculation uses actual eligible days over a 360-day year.')}
+        </p>
+      </div>
+    </div>
+  );
 }
 
 function exportPayrollSheet(rows, period, settings) {
@@ -426,7 +461,9 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
       return;
     }
     if (batch.effective_date && depositDate < batch.effective_date) {
-      onNotify('error', `Deposit Date cannot be before the Chairperson effective date (${batch.effective_date}).`);
+      onNotify('error', t('Deposit Date cannot be before the locked Chairperson effective date ({{date}}).', {
+        date: batch.effective_date,
+      }));
       return;
     }
 
@@ -586,7 +623,7 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
           <form onSubmit={handleProcessPayroll}>
             <div className="flex flex-wrap items-end gap-3">
             <label className="block text-xs font-semibold text-slate-600">
-              Deduction / Effective Date
+              {t('Deduction / Effective Date (YYYY-MM-DD)')}
               <input
                 required
                 type="date"
@@ -623,6 +660,12 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
               {submitting ? 'Sending Request…' : 'Send One Salary Deduction Request to Finance'}
             </button>
             </div>
+
+            <PayrollDateSummary
+              effectiveDate={effectiveDate}
+              payrollPeriod={requestRoster?.effective_date === effectiveDate ? requestRoster.payroll_period : ''}
+              t={t}
+            />
 
             <p className="mt-4 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-900">
               Select members and enter per-member share quantities and/or regular savings, or select members with an unpaid installment for Loan Repayment. Initial shares are available only to members who have not purchased shares. Finance submits the bank proof, and Accountant approval posts the deductions.
@@ -949,10 +992,12 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                 <Fragment key={batch.batch_id || batch.payroll_period}>
                 <tr>
                   <td className="px-3 py-3">
-                    <span className="block font-semibold">{batch.payroll_period}</span>
+                    <span className="block font-semibold">
+                      {formatPayrollPeriod(batch.payroll_period, batch.effective_date, t)}
+                    </span>
                     <span className="block text-xs font-normal text-slate-500">
                       {batch.deduction_type
-                        ? `${formatDeductionType(batch.deduction_type)} · Effective ${batch.effective_date || '—'}`
+                        ? `${formatDeductionType(batch.deduction_type)} · ${t('Effective')}: ${batch.effective_date || '—'}`
                         : 'Legacy payroll batch'}
                     </span>
                   </td>
@@ -1125,6 +1170,12 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                         )}
                         {isFinance && batch.status === 'authorized' && (
                           <div className="mt-4 border-t border-slate-200 pt-4">
+                            <PayrollDateSummary
+                              effectiveDate={batch.effective_date}
+                              payrollPeriod={batch.payroll_period}
+                              t={t}
+                              readOnly
+                            />
                             <form
                               onSubmit={(event) => handleReturnOrder(event, batch)}
                               className="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3"
@@ -1169,7 +1220,7 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                                 />
                               </label>
                               <label className="text-xs font-semibold text-slate-600">
-                                {t('Deposit Date')}
+                                {t('Actual CBE Deposit Date')}
                                 <input
                                   required
                                   type="date"
@@ -1188,11 +1239,16 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                                       : 'border-slate-300'
                                   }`}
                                 />
+                                <span className="mt-1 block max-w-56 text-xs font-normal text-slate-500">
+                                  {t('The bank deposit date is separate from the locked Chairperson effective date.')}
+                                </span>
                                 {batch.effective_date
                                   && (financeForms[batch.batch_id]?.deposit_date ?? batch.effective_date) < batch.effective_date
                                   && (
                                     <span role="alert" className="mt-1 block max-w-48 text-xs font-semibold text-red-700">
-                                      Deposit Date cannot be before the effective date ({batch.effective_date}).
+                                      {t('Deposit Date cannot be before the locked Chairperson effective date ({{date}}).', {
+                                        date: batch.effective_date,
+                                      })}
                                     </span>
                                   )}
                               </label>

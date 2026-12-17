@@ -508,11 +508,18 @@ function initializeDatabase() {
       reviewed_by INTEGER,
       committee_note TEXT,
       committee_members_names TEXT,
+      committee_meeting_date TEXT,
       approved_by INTEGER,
       chairperson_note TEXT,
       disbursement_ref TEXT,
       committee_request_docs TEXT,
       followup_note TEXT,
+      declaration_no_other_active_loan INTEGER NOT NULL DEFAULT 0 CHECK (
+        declaration_no_other_active_loan IN (0, 1)
+      ),
+      declaration_proper_use INTEGER NOT NULL DEFAULT 0 CHECK (
+        declaration_proper_use IN (0, 1)
+      ),
       start_date DATE,
       disbursed_at DATETIME,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -533,6 +540,8 @@ function initializeDatabase() {
       total_payment REAL NOT NULL,
       ending_balance REAL NOT NULL,
       cumulative_interest REAL NOT NULL,
+      days INTEGER,
+      combined_capital REAL,
       is_paid INTEGER NOT NULL DEFAULT 0,
       paid_at DATETIME,
       payment_method TEXT,
@@ -2265,6 +2274,30 @@ function initializeDatabase() {
   try { db.exec('ALTER TABLE loans ADD COLUMN committee_request_docs TEXT;'); } catch {}
   try { db.exec('ALTER TABLE loans ADD COLUMN followup_note TEXT;'); } catch {}
   try { db.exec('ALTER TABLE loan_schedule ADD COLUMN payment_reference TEXT;'); } catch {}
+  const loanScheduleColumns = new Set(
+    db.prepare('PRAGMA table_info(loan_schedule)').all().map((column) => column.name)
+  );
+  for (const [column, definition] of [
+    ['days', 'INTEGER'],
+    ['combined_capital', 'REAL'],
+  ]) {
+    if (!loanScheduleColumns.has(column)) {
+      db.exec(`ALTER TABLE loan_schedule ADD COLUMN ${column} ${definition};`);
+    }
+  }
+  const loanColumns = new Set(
+    db.prepare('PRAGMA table_info(loans)').all().map((column) => column.name)
+  );
+  const newLoanColumns = [
+    ['committee_meeting_date', 'TEXT'],
+    ['declaration_no_other_active_loan', 'INTEGER NOT NULL DEFAULT 0 CHECK (declaration_no_other_active_loan IN (0, 1))'],
+    ['declaration_proper_use', 'INTEGER NOT NULL DEFAULT 0 CHECK (declaration_proper_use IN (0, 1))'],
+  ];
+  for (const [column, definition] of newLoanColumns) {
+    if (!loanColumns.has(column)) {
+      db.exec(`ALTER TABLE loans ADD COLUMN ${column} ${definition};`);
+    }
+  }
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS password_reset_codes (

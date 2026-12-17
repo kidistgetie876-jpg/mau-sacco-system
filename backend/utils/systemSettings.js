@@ -55,6 +55,12 @@ const systemSettingDefinitions = [
     type: 'integer',
   },
   {
+    key: 'min_saving_months',
+    defaultValue: '6',
+    description: 'Minimum saving tenure months required before a loan can be recommended',
+    type: 'integer',
+  },
+  {
     key: 'max_loan_cap',
     defaultValue: '500000',
     description: 'Maximum loan amount in ETB allowed by MAU SACCO',

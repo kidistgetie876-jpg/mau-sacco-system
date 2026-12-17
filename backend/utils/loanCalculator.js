@@ -1,17 +1,60 @@
 function addMonths(dateStr, monthsToAdd) {
-  const d = new Date(dateStr);
-  d.setMonth(d.getMonth() + monthsToAdd);
-  return d.toISOString().slice(0, 10);
+  const [year, month, day] = dateStr.split('-').map(Number);
+  const targetMonthIndex = month - 1 + monthsToAdd;
+  const targetYear = year + Math.floor(targetMonthIndex / 12);
+  const targetMonth = ((targetMonthIndex % 12) + 12) % 12;
+  const lastDayOfMonth = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(targetYear, targetMonth, Math.min(day, lastDayOfMonth)))
+    .toISOString()
+    .slice(0, 10);
 }
 
-function calculateDailyInterest(amount, annualRate, days) {
-  return Number(((Number(amount) * (Number(annualRate) / 100) * Number(days)) / 360).toFixed(2));
+function getCompletedMembershipMonths(joinedAt, currentDate = new Date()) {
+  const joinedDate = new Date(joinedAt);
+  const today = new Date(currentDate);
+  if (Number.isNaN(joinedDate.getTime()) || Number.isNaN(today.getTime())) return null;
+
+  const anniversaryDay = Math.min(
+    joinedDate.getUTCDate(),
+    new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0)).getUTCDate()
+  );
+  return (
+    (today.getUTCFullYear() - joinedDate.getUTCFullYear()) * 12 +
+    today.getUTCMonth() - joinedDate.getUTCMonth() -
+    (today.getUTCDate() < anniversaryDay ? 1 : 0)
+  );
 }
 
-function daysBetween(startDate, endDate) {
-  const start = Date.parse(`${startDate}T00:00:00Z`);
-  const end = Date.parse(`${endDate}T00:00:00Z`);
-  return Math.max(0, Math.round((end - start) / 86400000));
+function calculateMaxEligibleLoanAmount(ownCapital, loanMultiplier, maxLoanCap) {
+  const capital = Number(ownCapital);
+  const multiplier = Number(loanMultiplier);
+  const cap = Number(maxLoanCap);
+  if (
+    !Number.isFinite(capital) || capital < 0 ||
+    !Number.isFinite(multiplier) || multiplier <= 0 ||
+    !Number.isFinite(cap) || cap <= 0
+  ) {
+    return 0;
+  }
+  return Number(Math.min(capital * multiplier, cap).toFixed(2));
+}
+
+function getLoanSalaryInstallmentLimit(monthlySalary, salaryLimitPercent) {
+  const salary = Number(monthlySalary);
+  const percent = Number(salaryLimitPercent);
+  if (
+    !Number.isFinite(salary) || salary < 0 ||
+    !Number.isFinite(percent) || percent < 0 || percent > 100
+  ) {
+    return 0;
+  }
+  return Number((salary * percent / 100).toFixed(2));
+}
+
+function isLoanInstallmentWithinSalaryLimit(monthlyInstallment, monthlySalary, salaryLimitPercent) {
+  const installment = Number(monthlyInstallment);
+  return Number.isFinite(installment) && installment >= 0 &&
+    installment <= getLoanSalaryInstallmentLimit(monthlySalary, salaryLimitPercent);
 }
 
 function getCompletedMembershipMonths(joinedAt, currentDate = new Date()) {
@@ -87,52 +130,61 @@ function generateLoanSchedule({
   const paymentCount = Number(termMonths);
   const annualRate = Number(annualInterestRate);
   const serviceRate = Number(serviceChargeRate);
+  const days = 30;
+  let totalPayable = 0;
+  let maxMonthlyInstallment = 0;
 
   if (loanType === 'interest_free_service_10') {
     const totalServiceCharge = Number(((principal * serviceRate) / 100).toFixed(2));
-    const monthlyPrincipal = Number((principal / paymentCount).toFixed(2));
-    const monthlyCharge = Number((totalServiceCharge / paymentCount).toFixed(2));
-    const monthlyPayment = Number((monthlyPrincipal + monthlyCharge).toFixed(2));
-
+    const principalCents = Math.round(Number(principal) * 100);
+    const serviceChargeCents = Math.round(totalServiceCharge * 100);
+    const monthlyPrincipal = Math.floor(principalCents / paymentCount) / 100;
+    const monthlyCharge = Math.floor(serviceChargeCents / paymentCount) / 100;
     for (let i = 1; i <= paymentCount; i++) {
-      const pmtPrincipal = i === paymentCount ? Number(balance.toFixed(2)) : monthlyPrincipal;
+      const dueDate = addMonths(startDate, i);
+      const pmtPrincipal = i === paymentCount
+        ? Number(balance.toFixed(2))
+        : Number(Math.min(balance, monthlyPrincipal).toFixed(2));
+      const charge = i === paymentCount
+        ? Number(((serviceChargeCents - Math.round(cumulativeInterest * 100)) / 100).toFixed(2))
+        : monthlyCharge;
       const ending = Number(Math.max(0, balance - pmtPrincipal).toFixed(2));
-      cumulativeInterest = Number((cumulativeInterest + monthlyCharge).toFixed(2));
+      cumulativeInterest = Number((cumulativeInterest + charge).toFixed(2));
+      const totalPayment = Number((pmtPrincipal + charge).toFixed(2));
 
       rows.push({
         installment_no: i,
-        due_date: addMonths(startDate, i),
+        due_date: dueDate,
+        days,
         beginning_balance: Number(balance.toFixed(2)),
         principal_amount: pmtPrincipal,
-        interest_amount: monthlyCharge,
-        total_payment: Number((pmtPrincipal + monthlyCharge).toFixed(2)),
+        interest_amount: charge,
+        total_payment: totalPayment,
         ending_balance: ending,
         cumulative_interest: cumulativeInterest,
       });
       balance = ending;
+      totalPayable += totalPayment;
+      maxMonthlyInstallment = Math.max(maxMonthlyInstallment, totalPayment);
     }
 
+    const totalPayableCents = Math.round(totalPayable * 100);
     return {
-      monthlyInstallment: monthlyPayment,
-      totalPayable: Number((principal + totalServiceCharge).toFixed(2)),
+      monthlyInstallment: Math.round(totalPayableCents / paymentCount) / 100,
+      maxMonthlyInstallment,
+      totalPayable: Number(totalPayable.toFixed(2)),
       schedule: rows,
     };
   }
 
-  const monthlyRate = annualRate / 100 / 12;
-  const factor = Math.pow(1 + monthlyRate, paymentCount);
-  const rawPmt = monthlyRate === 0
-    ? Number(principal) / paymentCount
-    : (principal * monthlyRate * factor) / (factor - 1);
-  const monthlyPayment = Math.round(rawPmt);
-
-  let totalPayable = 0;
-  let previousDueDate = startDate;
+  const principalCents = Math.round(Number(principal) * 100);
+  const monthlyPrincipalCents = Math.floor(principalCents / paymentCount);
   for (let i = 1; i <= paymentCount; i++) {
     const dueDate = addMonths(startDate, i);
-    const days = daysBetween(previousDueDate, dueDate);
-    const interest = calculateDailyInterest(balance, annualRate, days);
-    let principalPart = Number((monthlyPayment - interest).toFixed(2));
+    const interest = Number((
+      balance * (annualRate / 100) * days / 360
+    ).toFixed(2));
+    let principalPart = monthlyPrincipalCents / 100;
     if (i === paymentCount || principalPart > balance) {
       principalPart = Number(balance.toFixed(2));
     }
@@ -144,6 +196,7 @@ function generateLoanSchedule({
     rows.push({
       installment_no: i,
       due_date: dueDate,
+      days,
       beginning_balance: Number(balance.toFixed(2)),
       principal_amount: principalPart,
       interest_amount: interest,
@@ -152,11 +205,13 @@ function generateLoanSchedule({
       cumulative_interest: cumulativeInterest,
     });
     balance = ending;
-    previousDueDate = dueDate;
+    maxMonthlyInstallment = Math.max(maxMonthlyInstallment, totalPmt);
   }
 
+  const totalPayableCents = Math.round(totalPayable * 100);
   return {
-    monthlyInstallment: monthlyPayment,
+    monthlyInstallment: Math.round(totalPayableCents / paymentCount) / 100,
+    maxMonthlyInstallment,
     totalPayable: Number(totalPayable.toFixed(2)),
     schedule: rows,
   };
@@ -164,7 +219,10 @@ function generateLoanSchedule({
 
 module.exports = {
   calculateMaxEligibleLoanAmount,
+<<<<<<< HEAD
   calculateDailyInterest,
+=======
+>>>>>>> 4ab1f7b (Update feature by Genanew)
   getCompletedMembershipMonths,
   generateLoanSchedule,
   getLoanSalaryInstallmentLimit,

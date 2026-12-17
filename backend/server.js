@@ -71,6 +71,7 @@ app.use('/api/users', userRoutes);
 app.use('/api/staff', staffRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/settings', settingsRoutes);
+app.use('/api/policy-settings', settingsRoutes);
 app.use('/api/members', memberRoutes);
 app.use('/api/savings', savingRoutes);
 app.use('/api/bank-slips', savingRoutes.bankSlipDeletionRouter);

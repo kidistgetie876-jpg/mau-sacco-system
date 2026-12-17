@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useLanguage } from '../i18n/useLanguage';
 
 function getMemberValue(member) {
   return String(member.id ?? member.member_id ?? member.member_code ?? '');
@@ -17,6 +18,7 @@ export default function MemberSearchSelect({
   required = false,
   className = '',
 }) {
+  const { t } = useLanguage();
   const componentId = useId();
   const wrapperRef = useRef(null);
   const inputRef = useRef(null);
@@ -48,10 +50,10 @@ export default function MemberSearchSelect({
     if (!inputRef.current) return;
     inputRef.current.setCustomValidity(
       required && !selectedMember && query
-        ? 'Select a member from the matching results.'
+        ? t('Select a member from the matching results.')
         : ''
     );
-  }, [query, required, selectedMember]);
+  }, [query, required, selectedMember, t]);
 
   const clearSelection = () => {
     onChange('');
@@ -75,15 +77,15 @@ export default function MemberSearchSelect({
         <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-950">
           <span className="min-w-0">
             <strong>{getMemberCode(selectedMember)}</strong>
-            <span> · {selectedMember.full_name || 'Unnamed member'}</span>
+            <span> · {selectedMember.full_name || t('Unnamed member')}</span>
             <span className="ml-1 text-xs text-slate-600">
-              ({selectedMember.status || 'Unknown'})
+              ({selectedMember.status || t('Unknown')})
             </span>
           </span>
           <button
             type="button"
             disabled={disabled}
-            aria-label="Clear selected member"
+            aria-label={t('Clear selected member')}
             onClick={clearSelection}
             className="shrink-0 rounded px-1 text-lg leading-none text-slate-500 hover:bg-sky-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -106,7 +108,7 @@ export default function MemberSearchSelect({
           disabled={disabled}
           autoComplete="off"
           value={query}
-          placeholder="Search by Member ID or Name..."
+          placeholder={t('Search by Member ID or Name...')}
           onFocus={() => setIsOpen(true)}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -120,7 +122,7 @@ export default function MemberSearchSelect({
         {query && (
           <button
             type="button"
-            aria-label="Clear member search"
+            aria-label={t('Clear member search')}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
               setQuery('');
@@ -157,15 +159,15 @@ export default function MemberSearchSelect({
               >
                 <span className="min-w-0">
                   <strong className="text-slate-900">{getMemberCode(member)}</strong>
-                  <span className="ml-2 text-slate-700">{member.full_name || 'Unnamed member'}</span>
+                  <span className="ml-2 text-slate-700">{member.full_name || t('Unnamed member')}</span>
                 </span>
                 <span className="shrink-0 text-xs capitalize text-slate-500">
-                  {member.status || 'Unknown'}
+                  {member.status || t('Unknown')}
                 </span>
               </button>
             );
           }) : (
-            <p className="px-3 py-2 text-sm text-slate-500">No matching members found</p>
+            <p className="px-3 py-2 text-sm text-slate-500">{t('No matching members found')}</p>
           )}
         </div>
       )}

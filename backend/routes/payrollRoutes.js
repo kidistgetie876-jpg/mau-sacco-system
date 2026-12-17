@@ -1240,6 +1240,16 @@ router.post(
         transactionStarted = false;
         return res.status(409).json({ error: 'This deduction order is no longer awaiting Finance submission.' });
       }
+      if (
+        Object.prototype.hasOwnProperty.call(req.body || {}, 'effective_date') &&
+        String(req.body.effective_date || '').trim() !== String(batch.effective_date || '')
+      ) {
+        db.exec('ROLLBACK');
+        transactionStarted = false;
+        return res.status(409).json({
+          error: 'The Chairperson effective date is locked and cannot be changed by Finance.',
+        });
+      }
       if (batch.effective_date && depositDate < batch.effective_date) {
         db.exec('ROLLBACK');
         transactionStarted = false;
@@ -1287,7 +1297,8 @@ router.post(
       );
       const depositProof = db.prepare(`
         SELECT b.id AS batch_id, b.payroll_period, b.member_count, b.total_amount,
-          b.deduction_type, b.deposit_reference, b.deposit_date, b.submitted_at, b.finance_posted_at,
+          b.effective_date, b.deduction_type, b.deposit_reference, b.deposit_date,
+          b.submitted_at, b.finance_posted_at,
           b.deposit_proof_type, u.full_name AS submitted_by_name
         FROM payroll_approval_batches b
         LEFT JOIN users u ON u.id = b.submitted_by

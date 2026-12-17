@@ -27,6 +27,11 @@ test('repayment schedules use the configured annual interest and service charge 
     annualInterestRate: 12,
     serviceChargeRate: 0,
     termMonths: 12,
+<<<<<<< HEAD
+=======
+    shareCapital: 4000,
+    regularSaving: 6000,
+>>>>>>> 4ab1f7b (Update feature by Genanew)
     startDate: '2024-01-01',
   });
   const atTwentyFourPercent = generateLoanSchedule({
@@ -35,8 +40,25 @@ test('repayment schedules use the configured annual interest and service charge 
     annualInterestRate: 24,
     serviceChargeRate: 0,
     termMonths: 12,
+<<<<<<< HEAD
     startDate: '2024-01-01',
   });
+=======
+    shareCapital: 4000,
+    regularSaving: 6000,
+    startDate: '2024-01-01',
+  });
+  const atFifteenPercent = generateLoanSchedule({
+    principal: 12000,
+    loanType: 'interest_15',
+    annualInterestRate: 15,
+    serviceChargeRate: 0,
+    termMonths: 1,
+    shareCapital: 4000,
+    regularSaving: 6000,
+    startDate: '2024-01-31',
+  });
+>>>>>>> 4ab1f7b (Update feature by Genanew)
   const serviceChargeSchedule = generateLoanSchedule({
     principal: 12000,
     loanType: 'interest_free_service_10',
@@ -47,9 +69,122 @@ test('repayment schedules use the configured annual interest and service charge 
   });
 
   assert.ok(atTwentyFourPercent.schedule[0].interest_amount > atTwelvePercent.schedule[0].interest_amount);
+<<<<<<< HEAD
   assert.equal(serviceChargeSchedule.totalPayable, 12360);
 });
 
+=======
+  assert.equal(atFifteenPercent.schedule[0].interest_amount, 150);
+  assert.equal(atFifteenPercent.schedule[0].days, 30);
+  assert.equal(serviceChargeSchedule.totalPayable, 12360);
+});
+
+test('interest uses remaining principal and a fixed 30-day period for each installment', () => {
+  const schedule = generateLoanSchedule({
+    principal: 12000,
+    loanType: 'interest_15',
+    annualInterestRate: 12,
+    serviceChargeRate: 0,
+    termMonths: 12,
+    shareCapital: 4000,
+    regularSaving: 6000,
+    startDate: '2024-01-31',
+  });
+
+  assert.equal(schedule.monthlyInstallment, 1065);
+  assert.equal(schedule.schedule[0].days, 30);
+  assert.equal(schedule.schedule[0].interest_amount, 120);
+  assert.equal(schedule.schedule[1].days, 30);
+  assert.equal(schedule.schedule[1].interest_amount, 110);
+  assert.equal(schedule.schedule[0].combined_capital, undefined);
+  assert.deepEqual(
+    schedule.schedule.slice(0, 3).map((row) => row.due_date),
+    ['2024-02-29', '2024-03-31', '2024-04-30']
+  );
+  for (const row of schedule.schedule) {
+    assert.equal(row.days, 30);
+    assert.equal(
+      row.interest_amount,
+      Number((row.beginning_balance * 0.12 * 30 / 360).toFixed(2))
+    );
+    assert.equal(
+      row.total_payment,
+      Number((row.principal_amount + row.interest_amount).toFixed(2))
+    );
+    assert.equal(
+      row.ending_balance,
+      Number(Math.max(0, row.beginning_balance - row.principal_amount).toFixed(2))
+    );
+  }
+  assert.equal(schedule.schedule.at(-1).ending_balance, 0);
+  assert.equal(
+    Number(schedule.schedule.reduce((sum, row) => sum + row.principal_amount, 0).toFixed(2)),
+    12000
+  );
+  assert.equal(
+    Number(schedule.schedule.reduce((sum, row) => sum + row.total_payment, 0).toFixed(2)),
+    schedule.totalPayable
+  );
+  assert.equal(
+    schedule.schedule.at(-1).cumulative_interest,
+    Number((schedule.totalPayable - 12000).toFixed(2))
+  );
+  assert.equal(
+    schedule.maxMonthlyInstallment,
+    Math.max(...schedule.schedule.map((row) => row.total_payment))
+  );
+});
+
+test('service-charge installments allocate rounding differences to the final row', () => {
+  const schedule = generateLoanSchedule({
+    principal: 10000,
+    loanType: 'interest_free_service_10',
+    annualInterestRate: 0,
+    serviceChargeRate: 3,
+    termMonths: 7,
+    startDate: '2024-01-15',
+  });
+
+  for (const row of schedule.schedule) {
+    assert.equal(
+      row.total_payment,
+      Number((row.principal_amount + row.interest_amount).toFixed(2))
+    );
+    assert.equal(
+      row.ending_balance,
+      Number(Math.max(0, row.beginning_balance - row.principal_amount).toFixed(2))
+    );
+  }
+  assert.equal(schedule.schedule.at(-1).ending_balance, 0);
+  assert.equal(schedule.schedule.at(-1).cumulative_interest, 300);
+  assert.equal(
+    Number(schedule.schedule.reduce((sum, row) => sum + row.total_payment, 0).toFixed(2)),
+    10300
+  );
+  assert.equal(schedule.totalPayable, 10300);
+});
+
+test('small service charges never produce a negative final installment fee', () => {
+  const schedule = generateLoanSchedule({
+    principal: 0.67,
+    loanType: 'interest_free_service_10',
+    annualInterestRate: 0,
+    serviceChargeRate: 3,
+    termMonths: 4,
+    startDate: '2024-01-15',
+  });
+
+  assert.ok(schedule.schedule.every((row) => row.interest_amount >= 0));
+  assert.equal(schedule.schedule.at(-1).cumulative_interest, 0.02);
+  assert.equal(schedule.schedule.at(-1).ending_balance, 0);
+  assert.equal(
+    Number(schedule.schedule.reduce((sum, row) => sum + row.principal_amount, 0).toFixed(2)),
+    0.67
+  );
+  assert.equal(schedule.totalPayable, 0.69);
+});
+
+>>>>>>> 4ab1f7b (Update feature by Genanew)
 test('loan installment capacity is one-third of monthly salary', () => {
   assert.equal(getLoanSalaryInstallmentLimit(30000, 100 / 3), 10000);
   assert.equal(getLoanSalaryInstallmentLimit(10000, 25), 2500);

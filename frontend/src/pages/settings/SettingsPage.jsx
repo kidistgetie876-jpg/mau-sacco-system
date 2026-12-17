@@ -55,6 +55,16 @@ const parameterFields = [
     descriptionKey: 'adminSettings.minimumMembershipMonthsForLoan.description',
     integer: true,
     min: 0,
+<<<<<<< HEAD
+=======
+  },
+  {
+    key: 'min_saving_months',
+    labelKey: 'adminSettings.minimumSavingMonthsForLoan.label',
+    descriptionKey: 'adminSettings.minimumSavingMonthsForLoan.description',
+    integer: true,
+    min: 0,
+>>>>>>> 4ab1f7b (Update feature by Genanew)
   },
   {
     key: 'max_loan_cap',
