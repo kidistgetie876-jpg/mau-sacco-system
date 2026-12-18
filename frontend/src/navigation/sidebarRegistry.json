@@ -119,11 +119,27 @@
       "roles": ["member"]
     },
     {
+      "key": "saving_amount_change_request",
+      "label": "Saving Amount Change Request",
+      "group": "requests-approvals",
+      "icon": "FileClock",
+      "route": "/saving-amount-change-request",
+      "roles": ["member"]
+    },
+    {
       "key": "chairperson_share_commitments",
       "label": "Share Commitment Approvals",
       "group": "requests-approvals",
       "icon": "FileClock",
       "route": "/chairperson/share-commitments",
+      "roles": ["chairperson"]
+    },
+    {
+      "key": "chairperson_saving_amount_approvals",
+      "label": "Saving Amount Change Approvals",
+      "group": "requests-approvals",
+      "icon": "FileClock",
+      "route": "/chairperson/saving-amount-approvals",
       "roles": ["chairperson"]
     },
     {
@@ -197,6 +213,30 @@
       "icon": "Banknote",
       "route": "/loan-committee/reviews",
       "roles": ["loan_committee"]
+    },
+    {
+      "key": "loan_repayments",
+      "label": "My Loan Repayments",
+      "group": "loans",
+      "icon": "Receipt",
+      "route": "/loan-repayments",
+      "roles": ["member"]
+    },
+    {
+      "key": "finance_loan_repayments",
+      "label": "Loan Repayment Progress",
+      "group": "loans",
+      "icon": "Receipt",
+      "route": "/finance/loan-repayments",
+      "roles": ["finance"]
+    },
+    {
+      "key": "accountant_loan_repayments",
+      "label": "Loan Repayment Transfers",
+      "group": "loans",
+      "icon": "Receipt",
+      "route": "/accountant/loan-repayments",
+      "roles": ["accountant"]
     },
     {
       "key": "payroll",
@@ -296,7 +336,7 @@
     },
     {
       "key": "users",
-      "label": "User Management",
+      "label": "Users",
       "group": "settings",
       "icon": "ShieldCheck",
       "route": "/users",

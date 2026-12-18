@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ExternalLink, ShieldCheck } from 'lucide-react';
 import api from '../api/client';
+import { formatCurrency, formatEthiopianDate } from '../utils/ethiopianAccounting';
 
 async function openDocument(depositId, onNotify) {
   const popup = window.open('about:blank', '_blank');
@@ -93,13 +94,13 @@ export default function NonRegularSavingDepositReview({ onNotify }) {
                     {deposit.member_name} ({deposit.member_code}) · {deposit.transaction_type === 'withdrawal' ? 'Withdrawal' : 'Deposit'} · {deposit.system_reference || `Submission #${deposit.id}`}
                   </h3>
                   <p className="mt-1 text-sm text-slate-600">
-                    {Number(deposit.amount).toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB · Effective {deposit.effective_deposit_date}
+                    {formatCurrency(deposit.amount)} · Effective {formatEthiopianDate(deposit.effective_deposit_date)}
                   </p>
                   <p className="text-sm text-slate-600">Bank reference: {deposit.bank_reference}</p>
                   {deposit.notes && <p className="mt-1 text-sm text-slate-600">Member notes: {deposit.notes}</p>}
                   {deposit.finance_verified_amount != null && (
                     <p className="mt-1 text-sm text-emerald-800">
-                      Previous verification record: {Number(deposit.finance_verified_amount).toLocaleString()} ETB · {deposit.finance_bank_reference || ''}
+                      Previous verification record: {formatCurrency(deposit.finance_verified_amount)} · {deposit.finance_bank_reference || ''}
                     </p>
                   )}
                 </div>

@@ -3,22 +3,22 @@ import { BookOpen, Printer } from 'lucide-react';
 import api from '../../api/client';
 import MemberSearchSelect from '../../components/MemberSearchSelect';
 import { useLanguage } from '../../i18n/useLanguage';
+import { formatAccountingNumber, formatEthiopianDate, getCurrencyUnit } from '../../utils/ethiopianAccounting';
 
 function formatTransactionDate(transaction) {
   const value = transaction.tx_date || transaction.transaction_date || transaction.created_at;
   if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString();
+  return formatEthiopianDate(value);
 }
 
 function formatPassbookAmount(value) {
   const amount = Number(value);
-  return Number.isFinite(amount) && amount > 0 ? amount.toLocaleString() : '—';
+  return Number.isFinite(amount) && amount > 0 ? formatAccountingNumber(amount) : '—';
 }
 
 function formatPassbookBalance(value) {
   const balance = Number(value);
-  return value == null || !Number.isFinite(balance) ? '—' : balance.toLocaleString();
+  return value == null || !Number.isFinite(balance) ? '—' : formatAccountingNumber(balance);
 }
 
 function isDebitTransaction(transaction) {
@@ -49,7 +49,7 @@ function VerificationDetails({ transaction, t }) {
 export default function PassbookPage({ user, memberProfile, membersList, onNotify }) {
   const { t } = useLanguage();
   const isMember = user.role === 'member';
-  const [statementDate] = useState(() => new Date().toLocaleDateString());
+  const [statementDate] = useState(() => formatEthiopianDate(new Date()));
   const [selectedMemberId, setSelectedMemberId] = useState(null);
   const [passbook, setPassbook] = useState(null);
   const [loadErrorMemberId, setLoadErrorMemberId] = useState('');
@@ -298,7 +298,7 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
                 <p className="text-[0.65rem] font-bold uppercase tracking-[0.16em]">{t('Statement Date')}</p>
                 <p className="mt-1 text-sm font-semibold">{statementDate}</p>
                 <p className="mt-2 text-[0.65rem] font-bold uppercase tracking-[0.16em]">{t('Currency')}</p>
-                <p className="mt-1 text-sm font-semibold">ETB · Ethiopian Birr</p>
+                <p className="mt-1 text-sm font-semibold">{getCurrencyUnit()} · Ethiopian Birr</p>
               </div>
             </div>
           </div>
@@ -307,7 +307,7 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
             <div className="passbook-section-label border-b px-4 py-2 text-xs font-bold uppercase tracking-[0.16em]">
               {t('Member Particulars')}
             </div>
-            <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
+            <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5">
               <div className="passbook-particular border-b px-4 py-3 sm:border-r">
                 <dt className="text-[0.65rem] font-bold uppercase tracking-wider">{t('Account Holder')}</dt>
                 <dd className="mt-1 font-semibold">{member.full_name || '—'}</dd>
@@ -319,6 +319,12 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
               <div className="passbook-particular border-b px-4 py-3 sm:border-r lg:border-b-0">
                 <dt className="text-[0.65rem] font-bold uppercase tracking-wider">{t('Membership Status')}</dt>
                 <dd className="mt-1 font-semibold capitalize">{member.status || '—'}</dd>
+              </div>
+              <div className="passbook-particular border-b px-4 py-3 sm:border-r lg:border-b-0">
+                <dt className="text-[0.65rem] font-bold uppercase tracking-wider">{t('Approved On')}</dt>
+                <dd className="mt-1 font-semibold">
+                  {member.approved_at ? formatTransactionDate({ tx_date: member.approved_at }) : '—'}
+                </dd>
               </div>
               <div className="passbook-particular border-b px-4 py-3 lg:border-b-0">
                 <dt className="text-[0.65rem] font-bold uppercase tracking-wider">{t('Account Type')}</dt>
@@ -361,19 +367,19 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
                 <div className="passbook-balance-cell border-b px-4 py-4 sm:border-r lg:border-b-0">
                   <p className="text-[0.65rem] font-bold uppercase tracking-wider">{t('Total Balance')}</p>
                   <p className="mt-2 text-xl font-extrabold tabular-nums">
-                    {totalBalance.toLocaleString()} <span className="text-xs font-semibold">ETB</span>
+                    {formatAccountingNumber(totalBalance)} <span className="text-xs font-semibold">{getCurrencyUnit()}</span>
                   </p>
                 </div>
                 <div className="passbook-balance-cell border-b px-4 py-4 lg:border-r lg:border-b-0">
                   <p className="text-[0.65rem] font-bold uppercase tracking-wider">{t('Regular Saving')}</p>
                   <p className="mt-2 text-xl font-extrabold tabular-nums">
-                    {Number(member.regular_saving_balance ?? 0).toLocaleString()} <span className="text-xs font-semibold">ETB</span>
+                    {formatAccountingNumber(member.regular_saving_balance ?? 0)} <span className="text-xs font-semibold">{getCurrencyUnit()}</span>
                   </p>
                 </div>
                 <div className="passbook-balance-cell border-b px-4 py-4 sm:border-r lg:border-b-0">
                   <p className="text-[0.65rem] font-bold uppercase tracking-wider">{t('Non-Regular Saving')}</p>
                   <p className="mt-2 text-xl font-extrabold tabular-nums">
-                    {Number(member.non_regular_saving_balance ?? 0).toLocaleString()} <span className="text-xs font-semibold">ETB</span>
+                    {formatAccountingNumber(member.non_regular_saving_balance ?? 0)} <span className="text-xs font-semibold">{getCurrencyUnit()}</span>
                   </p>
                 </div>
                 <button
@@ -384,10 +390,10 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
                 >
                   <p className="text-[0.65rem] font-bold uppercase tracking-wider">{t('Share Capital')}</p>
                   <p className="mt-2 text-xl font-extrabold tabular-nums">
-                    {Number(member.share_balance ?? 0).toLocaleString()} <span className="text-xs font-semibold">ETB</span>
+                    {formatAccountingNumber(member.share_balance ?? 0)} <span className="text-xs font-semibold">{getCurrencyUnit()}</span>
                   </p>
                   <p className="mt-1 text-xs font-semibold">
-                    {Number(member.share_count ?? 0).toLocaleString()} {Number(member.share_count ?? 0) === 1 ? t('share') : t('shares')}
+                    {formatAccountingNumber(member.share_count ?? 0)} {Number(member.share_count ?? 0) === 1 ? t('share') : t('shares')}
                   </p>
                 </button>
               </div>
@@ -398,11 +404,11 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
                     {accountTabs.find((tab) => tab.value === accountFilter)?.label}
                   </p>
                   <p className="mt-2 text-xl font-extrabold tabular-nums">
-                    {filteredBalance.toLocaleString()} <span className="text-xs font-semibold">ETB</span>
+                    {formatAccountingNumber(filteredBalance)} <span className="text-xs font-semibold">{getCurrencyUnit()}</span>
                   </p>
                   {accountFilter === 'share' && (
                     <p className="mt-1 text-xs font-semibold">
-                      {Number(member.share_count ?? 0).toLocaleString()} {Number(member.share_count ?? 0) === 1 ? t('share') : t('shares')}
+                      {formatAccountingNumber(member.share_count ?? 0)} {Number(member.share_count ?? 0) === 1 ? t('share') : t('shares')}
                     </p>
                   )}
                 </div>
@@ -554,11 +560,11 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
                           ? (
                             <>
                               <span className="block font-semibold tabular-nums">
-                                {Number(transaction.share_qty).toLocaleString()}{' '}
+                                {formatAccountingNumber(transaction.share_qty)}{' '}
                                 {Number(transaction.share_qty) === 1 ? t('share') : t('shares')}
                               </span>
                               <span className="block text-xs text-slate-500 tabular-nums">
-                                {formatPassbookAmount(transaction.unit_share_price)} ETB each
+                                {formatPassbookAmount(transaction.unit_share_price)} {getCurrencyUnit()} each
                               </span>
                             </>
                           )
@@ -581,7 +587,7 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
                   </td>
                   {accountFilter === 'all' && (
                     <td className="px-3 py-3 text-right font-bold text-sky-900 tabular-nums">
-                      {Number(transaction.total_balance_after).toLocaleString()}
+                      {formatAccountingNumber(transaction.total_balance_after)}
                     </td>
                   )}
                   <td className="px-3 py-3 text-slate-600">

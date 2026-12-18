@@ -14,6 +14,7 @@ import PassbookPage from './pages/savings/PassbookPage';
 import BankSlipsPage from './pages/savings/BankSlipsPage';
 import SavingsManagementPage from './pages/savings/SavingsManagementPage';
 import LoansPage from './pages/loans/LoansPage';
+import LoanRepaymentsPage from './pages/loans/LoanRepaymentsPage';
 import PayrollPage from './pages/reports/PayrollPage';
 import LedgerAuditPage from './pages/reports/LedgerAuditPage';
 import SaccoLedgerPage from './pages/reports/SaccoLedgerPage';
@@ -29,6 +30,8 @@ import ContactMessagesPage from './pages/settings/ContactMessagesPage';
 import SavingMonthlyManagementPage from './pages/savings/SavingMonthlyManagementPage';
 import ChairpersonApprovalPage from './pages/reports/ChairpersonApprovalPage';
 import WithdrawalRequestsPage from './pages/requests/WithdrawalRequestsPage';
+import SavingAmountChangeRequestPage from './pages/requests/SavingAmountChangeRequestPage';
+import ChairpersonSavingAmountApprovalsPage from './pages/requests/ChairpersonSavingAmountApprovalsPage';
 import ProfilePage from './pages/settings/ProfilePage';
 import StoreSlipPage from './pages/savings/StoreSlipPage';
 import ShareCommitmentsPage from './pages/savings/ShareCommitmentsPage';
@@ -699,6 +702,18 @@ export default function App() {
             <ChairpersonApprovalPage user={user} onNotify={notify} />
           )}
 
+          {activeTab === 'saving_amount_change_request' && user.role === 'member' && (
+            <SavingAmountChangeRequestPage
+              memberProfile={memberProfile}
+              onNotify={notify}
+              onRefresh={() => loadData(user)}
+            />
+          )}
+
+          {activeTab === 'chairperson_saving_amount_approvals' && user.role === 'chairperson' && (
+            <ChairpersonSavingAmountApprovalsPage onNotify={notify} />
+          )}
+
           {activeTab === 'withdrawal_requests' && user.role === 'member' && (
             <WithdrawalRequestsPage
               onNavigate={setActiveTab}
@@ -801,6 +816,10 @@ export default function App() {
               onRefresh={() => loadData(user)}
               onNotify={notify}
             />
+          )}
+
+          {['loan_repayments', 'finance_loan_repayments', 'accountant_loan_repayments'].includes(activeTab) && TAB_ROLES[activeTab]?.includes(user.role) && (
+            <LoanRepaymentsPage user={user} onNotify={notify} onRefresh={() => loadData(user)} />
           )}
 
           {canSeePayroll && (

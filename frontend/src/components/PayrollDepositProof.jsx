@@ -4,11 +4,9 @@ import { amountInWords } from '../utils/amountInWords';
 import { formatPayrollPeriod } from '../utils/calendar';
 import { useLanguage } from '../i18n/useLanguage';
 import { formatPayrollDeductionType } from '../utils/payrollLabels';
+import { formatCurrency } from '../utils/ethiopianAccounting';
 
-const formatEtb = (value) => Number(value || 0).toLocaleString('en-ET', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+const formatEtb = (value) => formatCurrency(value);
 
 export default function PayrollDepositProof({ batch, settings = [] }) {
   const { t } = useLanguage();
@@ -112,7 +110,7 @@ export default function PayrollDepositProof({ batch, settings = [] }) {
           </div>
           <div className="sm:col-span-2">
             <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Deposited amount')}</dt>
-            <dd className="mt-1 text-2xl font-extrabold text-blue-950">{formatEtb(depositAmount)} ETB</dd>
+            <dd className="mt-1 text-2xl font-extrabold text-blue-950">{formatEtb(depositAmount)}</dd>
             <dd className="mt-1 text-sm capitalize text-slate-700">{amountInWords(depositAmount)}</dd>
           </div>
         </dl>

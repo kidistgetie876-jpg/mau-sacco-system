@@ -3,6 +3,7 @@ import { Banknote, CheckCircle, Send, Eye, Plus, Trash2, Printer, MessageSquareW
 import api from '../../api/client';
 import MemberSearchSelect from '../../components/MemberSearchSelect';
 import { useLanguage } from '../../i18n/useLanguage';
+import { formatAccountingNumber, formatCurrency, formatEthiopianDate, getCurrencyUnit } from '../../utils/ethiopianAccounting';
 
 const emptyGuarantor = {
   guarantor_name: '',
@@ -15,15 +16,8 @@ const emptyGuarantor = {
   guaranteed_amount: '',
 };
 
-<<<<<<< HEAD
-=======
-const scheduleAmountFormatter = new Intl.NumberFormat('en-ET', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
 function formatScheduleAmount(amount) {
-  return scheduleAmountFormatter.format(Number(amount));
+  return formatCurrency(amount);
 }
 
 function getServiceChargeMonthlyInstallment(principal, serviceChargeRate, termMonths) {
@@ -91,7 +85,6 @@ function getLoanInterestEstimate(principal, annualRate, termMonths) {
   };
 }
 
->>>>>>> 4ab1f7b (Update feature by Genanew)
 function getCompletedMembershipMonths(joinedAt, currentDate = new Date()) {
   const joinedDate = new Date(joinedAt);
   if (Number.isNaN(joinedDate.getTime()) || Number.isNaN(currentDate.getTime())) return null;
@@ -155,15 +148,14 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
     if (recommendedSalaryMatch) return t('Recommended installment exceeds the configured salary limit of {{percent}}% ({{amount}} ETB).', { percent: recommendedSalaryMatch[1], amount: recommendedSalaryMatch[2] });
     const membershipMatch = message.match(/Member must complete at least (\d+) months of membership before borrowing\./);
     if (membershipMatch) return t('Member must complete at least {{months}} months of membership before borrowing.', { months: membershipMatch[1] });
-<<<<<<< HEAD
-=======
     const savingTenureMatch = message.match(/Member must complete at least (\d+) months of saving before a loan can be recommended\./);
     if (savingTenureMatch) return t('Member must complete at least {{months}} months of saving before a loan can be recommended.', { months: savingTenureMatch[1] });
->>>>>>> 4ab1f7b (Update feature by Genanew)
     const deletedMatch = message.match(/Permanently delete (\d+) selected loan record\(s\) and their schedules\/guarantors\?/);
     if (deletedMatch) return t('Permanently delete {{count}} selected loan record(s) and their schedules/guarantors?', { count: deletedMatch[1] });
     const bulkDeleteMatch = message.match(/^(\d+) loan\(s\) deleted successfully\.$/);
     if (bulkDeleteMatch) return t('{{count}} loan(s) deleted successfully.', { count: bulkDeleteMatch[1] });
+    const pendingInstallmentMatch = message.match(/Installment #(\d+) recorded and is awaiting Accountant transfer\./);
+    if (pendingInstallmentMatch) return t('Installment #{{number}} recorded and is awaiting Accountant transfer.', { number: pendingInstallmentMatch[1] });
     const installmentMatch = message.match(/Installment #(\d+) recorded\./);
     if (installmentMatch) return t('Installment #{{number}} recorded.', { number: installmentMatch[1] });
     const applicationClosedMatch = message.match(/^Loan applications are closed\./);
@@ -213,10 +205,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
   const salaryLimitPercent = getSettingNum('loan_salary_deduction_limit_percent');
   const maxActiveLoans = getSettingNum('max_active_loans_per_member');
   const maxGuarantors = getSettingNum('max_loan_guarantors');
-<<<<<<< HEAD
-=======
   const minSavingMonths = getSettingNum('min_saving_months');
->>>>>>> 4ab1f7b (Update feature by Genanew)
   const interest15LoanEnabled = getSettingNum('enable_interest_15_loan') === 1;
   const interestFreeLoanEnabled = getSettingNum('enable_interest_free_loan') === 1;
   const loanSettingsReady = [
@@ -230,17 +219,11 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
     salaryLimitPercent,
     maxActiveLoans,
     maxGuarantors,
-<<<<<<< HEAD
-  ].every(Number.isFinite) && minTerm >= 1 && maxTerm >= minTerm &&
-    Number.isSafeInteger(minTerm) && Number.isSafeInteger(maxTerm) &&
-    minMembershipMonths >= 0 && Number.isSafeInteger(minMembershipMonths) &&
-=======
     minSavingMonths,
   ].every(Number.isFinite) && minTerm >= 1 && maxTerm >= minTerm &&
     Number.isSafeInteger(minTerm) && Number.isSafeInteger(maxTerm) &&
     minMembershipMonths >= 0 && Number.isSafeInteger(minMembershipMonths) &&
     minSavingMonths >= 0 && Number.isSafeInteger(minSavingMonths) &&
->>>>>>> 4ab1f7b (Update feature by Genanew)
     multiplier > 0 && maxCap > 0 && annualRate >= 0 && serviceCharge >= 0 &&
     salaryLimitPercent >= 0 && salaryLimitPercent <= 100 &&
     maxActiveLoans >= 0 && Number.isSafeInteger(maxActiveLoans) &&
@@ -270,20 +253,43 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
 
   const loadLoans = useCallback(async () => {
     try {
-      const res = await api.get('/loans');
-      setLoans(res.data);
+      const [response, queueResponse] = await Promise.all([
+        api.get('/loans'),
+        isFinanceWorker
+          ? api.get('/loans/finance-queue', { cache: 'no-store' })
+          : Promise.resolve(null),
+      ]);
+      if (!queueResponse) {
+        setLoans(response.data);
+        return;
+      }
+
+      const queueIds = new Set(queueResponse.data.map((loan) => Number(loan.id)));
+      const loansById = new Map(response.data.map((loan) => [Number(loan.id), loan]));
+      const prioritizedQueue = queueResponse.data.map((loan) => (
+        loansById.get(Number(loan.id)) || loan
+      ));
+      setLoans([
+        ...prioritizedQueue,
+        ...response.data.filter((loan) => !queueIds.has(Number(loan.id))),
+      ]);
     } catch (err) {
       onNotify('error', localizeLoanMessage(err.response?.data?.error || 'Failed to load loans.'));
     }
-  }, [localizeLoanMessage, onNotify]);
+  }, [isFinanceWorker, localizeLoanMessage, onNotify]);
 
   useEffect(() => {
     loadLoans();
     const intervalId = window.setInterval(loadLoans, 30000);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') loadLoans();
+    };
     window.addEventListener('focus', loadLoans);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
     return () => {
       window.clearInterval(intervalId);
       window.removeEventListener('focus', loadLoans);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
   }, [loadLoans, user?.id]);
 
@@ -295,11 +301,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
     let active = true;
     const refreshPolicySettings = async () => {
       try {
-<<<<<<< HEAD
-        const response = await api.get('/settings', { cache: 'no-store' });
-=======
         const response = await api.get('/policy-settings', { cache: 'no-store' });
->>>>>>> 4ab1f7b (Update feature by Genanew)
         if (active && Array.isArray(response.data)) setPolicySettings(response.data);
       } catch (error) {
         if (active) {
@@ -404,8 +406,6 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
   const salaryInstallmentLimit = Number.isFinite(salaryLimitPercent)
     ? (Number(activeMember?.monthly_salary) || 0) * salaryLimitPercent / 100
     : 0;
-<<<<<<< HEAD
-=======
   const reviewOwnCapital = reviewingLoan
     ? Number(reviewingLoan.regular_saving_balance || 0) + Number(reviewingLoan.share_balance || 0)
     : 0;
@@ -453,7 +453,6 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
     reviewAmount > reviewMaxEligible ||
     reviewSalaryCapacityExceeded;
 
->>>>>>> 4ab1f7b (Update feature by Genanew)
   useEffect(() => {
     if (
       !canApply ||
@@ -479,10 +478,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
           loan_type: form.loan_type,
           requested_amount: reqAmt,
           term_months: months,
-<<<<<<< HEAD
-=======
           start_date: previewStartDate,
->>>>>>> 4ab1f7b (Update feature by Genanew)
         });
         if (active) setSchedulePreview(response.data);
       } catch {
@@ -509,25 +505,17 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
     months,
     reqAmt,
     serviceCharge,
-<<<<<<< HEAD
-=======
     ownCapital,
     previewStartDate,
->>>>>>> 4ab1f7b (Update feature by Genanew)
     t,
   ]);
 
   const quotedMonthlyInstallment = schedulePreview?.monthlyInstallment ?? estMonthly;
-<<<<<<< HEAD
-  const quotedTotalPayable = schedulePreview?.totalPayable ?? estTotal;
-  const salaryCapacityExceeded = reqAmt > 0 && quotedMonthlyInstallment > salaryInstallmentLimit;
-=======
   const quotedMaxMonthlyInstallment = schedulePreview?.maxMonthlyInstallment ?? estMaxMonthly;
   const quotedTotalPayable = schedulePreview?.totalPayable ?? estTotal;
   const quotedPolicyRate = schedulePreview?.applicableRate ??
     (form.loan_type === 'interest_free_service_10' ? serviceCharge : annualRate);
   const salaryCapacityExceeded = reqAmt > 0 && quotedMaxMonthlyInstallment > salaryInstallmentLimit;
->>>>>>> 4ab1f7b (Update feature by Genanew)
 
   const handleAddGuarantor = () => {
     if (guarantors.length >= maxGuarantors) return;
@@ -570,19 +558,16 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
       return;
     }
     if (!(reqAmt > 0) || reqAmt > maxEligible) {
-      onNotify('error', t('Requested amount exceeds maximum eligible limit of {{amount}} ETB.', { amount: maxEligible.toLocaleString() }));
+      onNotify('error', t('Requested amount exceeds maximum eligible limit of {{amount}} ETB.', { amount: formatAccountingNumber(maxEligible) }));
       return;
     }
     if (salaryCapacityExceeded) {
-      onNotify('error', t('Estimated monthly installment exceeds the configured salary limit of {{percent}}% ({{amount}} ETB).', { percent: salaryLimitPercent, amount: salaryInstallmentLimit.toLocaleString() }));
+      onNotify('error', t('Estimated monthly installment exceeds the configured salary limit of {{percent}}% ({{amount}} ETB).', { percent: salaryLimitPercent, amount: formatAccountingNumber(salaryInstallmentLimit) }));
       return;
     }
     try {
       const res = await api.post('/loans/apply', { ...form, guarantors });
       onNotify('success', t('Loan application {{code}} submitted successfully.', { code: res.data.loan_code }));
-<<<<<<< HEAD
-      setForm({ ...form, requested_amount: '', purpose: '', existing_debts_note: '', collateral_details: '' });
-=======
       setForm({
         ...form,
         requested_amount: '',
@@ -592,7 +577,6 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
         declaration_no_other_active_loan: false,
         declaration_proper_use: false,
       });
->>>>>>> 4ab1f7b (Update feature by Genanew)
       setGuarantors([]);
       loadLoans();
       onRefresh();
@@ -631,8 +615,6 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
       setSelectedLoanDetail(res.data);
     } catch (err) {
       onNotify('error', localizeLoanMessage(err.response?.data?.error || 'Could not load loan details.'));
-<<<<<<< HEAD
-=======
     }
   };
 
@@ -647,7 +629,6 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
       window.print();
     } finally {
       window.setTimeout(cleanup, 0);
->>>>>>> 4ab1f7b (Update feature by Genanew)
     }
   };
 
@@ -686,7 +667,6 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
     }
     try {
       const res = await api.patch(`/loans/${loanId}/disburse`, {
-        start_date: new Date().toISOString().slice(0, 10),
         disbursement_ref: ref,
       });
       onNotify('success', localizeLoanMessage(res.data.message));
@@ -836,41 +816,29 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
 
           {activeMember && (
             <div className="mb-4 p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs sm:text-sm flex flex-wrap gap-4 text-blue-950">
-              <span>{t('Regular Savings Balance:')} <strong>{Number(activeMember.regular_saving_balance || 0).toLocaleString()} ETB</strong></span>
-              <span>{t('Non-Regular Savings Balance:')} <strong>{Number(activeMember.non_regular_saving_balance || 0).toLocaleString()} ETB</strong></span>
-              <span>{t('Share Capital:')} <strong>{Number(activeMember.share_balance || 0).toLocaleString()} ETB ({shareCount.toLocaleString()} {t(shareCount === 1 ? 'share' : 'shares')})</strong></span>
-              <span>{t('Monthly Saving Deduction:')} <strong>{Number(activeMember.monthly_regular_saving || 0).toLocaleString()} ETB</strong></span>
-              <span>{t('Monthly Salary:')} <strong>{Number(activeMember.monthly_salary || 0).toLocaleString()} ETB</strong></span>
-              <span>{t('Loan Salary Deduction Limit ({{percent}}%):', { percent: salaryLimitPercent })} <strong>{salaryInstallmentLimit.toLocaleString()} ETB/mo</strong></span>
-              <span>{t('Own Capital (Saving + Share):')} <strong>{ownCapital.toLocaleString()} ETB</strong></span>
-              <span>{t('Capital × Policy Multiplier ({{multiplier}}×):', { multiplier })} <strong>{(ownCapital * multiplier).toLocaleString()} ETB</strong></span>
-              <span>{t('Policy Maximum Loan Cap:')} <strong>{maxCap.toLocaleString()} ETB</strong></span>
-              <span>{t('Maximum Eligible Loan:')} <strong>{maxEligible.toLocaleString()} ETB</strong></span>
-<<<<<<< HEAD
-              <span>{t('Minimum Membership Period:')} <strong>{minMembershipMonths} {t('months')}</strong></span>
-=======
+              <span>{t('Regular Savings Balance:')} <strong>{formatCurrency(activeMember.regular_saving_balance)}</strong></span>
+              <span>{t('Non-Regular Saving Balance:')} <strong>{formatCurrency(activeMember.non_regular_saving_balance)}</strong></span>
+              <span>{t('Share Capital:')} <strong>{formatCurrency(activeMember.share_balance)} ({formatAccountingNumber(shareCount)} {t(shareCount === 1 ? 'share' : 'shares')})</strong></span>
+              <span>{t('Monthly Saving Deduction:')} <strong>{formatCurrency(activeMember.monthly_regular_saving)}</strong></span>
+              <span>{t('Monthly Salary:')} <strong>{formatCurrency(activeMember.monthly_salary)}</strong></span>
+              <span>{t('Loan Salary Deduction Limit ({{percent}}%):', { percent: salaryLimitPercent })} <strong>{formatCurrency(salaryInstallmentLimit)}/mo</strong></span>
+              <span>{t('Own Capital (Saving + Share):')} <strong>{formatCurrency(ownCapital)}</strong></span>
+              <span>{t('Capital × Policy Multiplier ({{multiplier}}×):', { multiplier })} <strong>{formatCurrency(ownCapital * multiplier)}</strong></span>
+              <span>{t('Policy Maximum Loan Cap:')} <strong>{formatCurrency(maxCap)}</strong></span>
+              <span>{t('Maximum Eligible Loan:')} <strong>{formatCurrency(maxEligible)}</strong></span>
               <span>{t('Minimum Saving / Membership Tenure:')} <strong>{minMembershipMonths} {t('months')}</strong></span>
->>>>>>> 4ab1f7b (Update feature by Genanew)
               {completedMembershipMonths != null && (
                 <span>{t('Completed Membership Period:')} <strong>{completedMembershipMonths} {t('months')}</strong></span>
               )}
               <span className={membershipRequirementBlocked ? 'text-amber-800' : 'text-emerald-800'}>
                 {t('Membership tenure status:')} <strong>{t(membershipRequirementBlocked ? 'Does not meet minimum tenure' : 'Meets minimum tenure')}</strong>
               </span>
-<<<<<<< HEAD
-              <span>{t('Loan Terms & Rate:')} <strong>{minTerm}–{maxTerm} {t('months')} · {annualRate}% {t('annual interest')}</strong></span>
-=======
               <span>{t('Loan Terms & Rate:')} <strong>{minTerm}–{maxTerm} {t('months')} · {form.loan_type === 'interest_free_service_10' ? `${serviceCharge}% ${t('service charge')}` : `${annualRate}% ${t('annual interest')}`}</strong></span>
->>>>>>> 4ab1f7b (Update feature by Genanew)
               <span>{t('Maximum Active / Pending Loans:')} <strong>{maxActiveLoans}</strong></span>
-              <span>{t('Max Monthly Installment ({{percent}}% of salary):', { percent: salaryLimitPercent })} <strong>{salaryInstallmentLimit.toLocaleString()} ETB</strong></span>
+              <span>{t('Max Monthly Installment ({{percent}}% of salary):', { percent: salaryLimitPercent })} <strong>{formatCurrency(salaryInstallmentLimit)}</strong></span>
               {reqAmt > 0 && (
                 <span>
-<<<<<<< HEAD
-                  {t('Est. Monthly Payment:')} <strong>{quotedMonthlyInstallment.toLocaleString()} ETB/mo</strong> ({t('Total')} ~{quotedTotalPayable.toLocaleString()} ETB)
-=======
-                  {t('Estimated Average Monthly Payment:')} <strong>{quotedMonthlyInstallment.toLocaleString()} ETB/mo</strong> · {t('Maximum Monthly Payment:')} <strong>{quotedMaxMonthlyInstallment.toLocaleString()} ETB</strong> ({t('Total')} ~{quotedTotalPayable.toLocaleString()} ETB)
->>>>>>> 4ab1f7b (Update feature by Genanew)
+                  {t('Estimated Average Monthly Payment:')} <strong>{formatCurrency(quotedMonthlyInstallment)}/mo</strong> · {t('Maximum Monthly Payment:')} <strong>{formatCurrency(quotedMaxMonthlyInstallment)}</strong> ({t('Total')} ~{formatCurrency(quotedTotalPayable)})
                 </span>
               )}
             </div>
@@ -919,7 +887,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Requested Amount (ETB) *')}</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Requested Amount')} ({getCurrencyUnit()}) *</label>
                 <input type="number" required max={maxEligible} disabled={!loanSettingsReady} value={form.requested_amount} onChange={(e) => setForm({ ...form, requested_amount: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm disabled:bg-slate-100" />
               </div>
               <div>
@@ -963,12 +931,12 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
 
             {extraNeeded > 0 && (
               <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
-                {t('Requested amount exceeds own capital by {{amount}} ETB. Please select Guarantors or House Map above.', { amount: extraNeeded.toLocaleString() })}
+                {t('Requested amount exceeds own capital by {{amount}} ETB. Please select Guarantors or House Map above.', { amount: formatAccountingNumber(extraNeeded) })}
               </div>
             )}
             {salaryCapacityExceeded && (
               <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
-                {t('Estimated monthly installment exceeds the configured salary limit of {{percent}}% ({{amount}} ETB).', { percent: salaryLimitPercent, amount: salaryInstallmentLimit.toLocaleString() })}
+                {t('Estimated monthly installment exceeds the configured salary limit of {{percent}}% ({{amount}} ETB).', { percent: salaryLimitPercent, amount: formatAccountingNumber(salaryInstallmentLimit) })}
               </div>
             )}
 
@@ -987,10 +955,10 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
                   <input placeholder={t('Guarantor Name *')} required value={g.guarantor_name} onChange={(e) => { const next = [...guarantors]; next[idx].guarantor_name = e.target.value; setGuarantors(next); }} className="px-3 py-1.5 border border-slate-300 rounded text-sm bg-white" />
                   <input placeholder={t('Job / Position')} value={g.guarantor_job} onChange={(e) => { const next = [...guarantors]; next[idx].guarantor_job = e.target.value; setGuarantors(next); }} className="px-3 py-1.5 border border-slate-300 rounded text-sm bg-white" />
                   <input placeholder={t('Phone')} value={g.guarantor_phone} onChange={(e) => { const next = [...guarantors]; next[idx].guarantor_phone = e.target.value; setGuarantors(next); }} className="px-3 py-1.5 border border-slate-300 rounded text-sm bg-white" />
-                  <input type="number" placeholder={t('Monthly Salary (ETB)')} value={g.guarantor_salary} onChange={(e) => { const next = [...guarantors]; next[idx].guarantor_salary = e.target.value; setGuarantors(next); }} className="px-3 py-1.5 border border-slate-300 rounded text-sm bg-white" />
+                  <input type="number" placeholder={`${t('Monthly Salary')} (${getCurrencyUnit()})`} value={g.guarantor_salary} onChange={(e) => { const next = [...guarantors]; next[idx].guarantor_salary = e.target.value; setGuarantors(next); }} className="px-3 py-1.5 border border-slate-300 rounded text-sm bg-white" />
                   <input placeholder={t('Address (Zone/Woreda/Kebele)')} value={g.guarantor_address} onChange={(e) => { const next = [...guarantors]; next[idx].guarantor_address = e.target.value; setGuarantors(next); }} className="px-3 py-1.5 border border-slate-300 rounded text-sm bg-white" />
                   <input placeholder={t('Guarantor Spouse Name')} value={g.guarantor_spouse_name} onChange={(e) => { const next = [...guarantors]; next[idx].guarantor_spouse_name = e.target.value; setGuarantors(next); }} className="px-3 py-1.5 border border-slate-300 rounded text-sm bg-white" />
-                  <input type="number" placeholder={t('Guaranteed Amount (ETB)')} value={g.guaranteed_amount} onChange={(e) => { const next = [...guarantors]; next[idx].guaranteed_amount = e.target.value; setGuarantors(next); }} className="px-3 py-1.5 border border-slate-300 rounded text-sm bg-white" />
+                  <input type="number" placeholder={`${t('Guaranteed Amount')} (${getCurrencyUnit()})`} value={g.guaranteed_amount} onChange={(e) => { const next = [...guarantors]; next[idx].guaranteed_amount = e.target.value; setGuarantors(next); }} className="px-3 py-1.5 border border-slate-300 rounded text-sm bg-white" />
                   <button type="button" onClick={() => setGuarantors(guarantors.filter((_, i) => i !== idx))} className="inline-flex items-center justify-center gap-1 px-2 py-1.5 text-xs text-red-700 bg-red-50 rounded border border-red-200 cursor-pointer">
                     <Trash2 size={14} /> {t('Remove')}
                   </button>
@@ -998,8 +966,6 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
               ))}
             </div>
 
-<<<<<<< HEAD
-=======
             <section className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-4">
               <h4 className="text-sm font-bold text-slate-800">{t('Applicant Declarations')}</h4>
               <label className="flex items-start gap-2 text-sm text-slate-700">
@@ -1030,7 +996,6 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
               </label>
             </section>
 
->>>>>>> 4ab1f7b (Update feature by Genanew)
             {schedulePreviewLoading && (
               <p className="text-sm text-slate-500">{t('Calculating repayment schedule...')}</p>
             )}
@@ -1041,15 +1006,6 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
             )}
             {schedulePreview && (
               <section className="space-y-3 rounded-lg border border-blue-200 bg-blue-50/50 p-4">
-<<<<<<< HEAD
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-sm font-bold text-blue-950">{t('Repayment Schedule Preview')}</h4>
-                  <p className="text-xs text-blue-950">
-                    {t('Monthly PMT')}: <strong>{schedulePreview.monthlyInstallment.toLocaleString()} ETB</strong>
-                    {' · '}{t('Total Payable')}: <strong>{schedulePreview.totalPayable.toLocaleString()} ETB</strong>
-                  </p>
-                </div>
-=======
                 <h4 className="text-sm font-bold text-blue-950">{t('Repayment Schedule Preview')}</h4>
                 {form.loan_type !== 'interest_free_service_10' && (
                   <p className="text-xs text-slate-600">
@@ -1059,7 +1015,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
                 <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:grid-cols-8">
                   <div className="rounded border border-blue-100 bg-white p-2">
                     <p className="text-slate-500">{t('Loan Amount')}</p>
-                    <p className="font-bold text-slate-900">{formatScheduleAmount(reqAmt)} ETB</p>
+                    <p className="font-bold text-slate-900">{formatScheduleAmount(reqAmt)}</p>
                   </div>
                   <div className="rounded border border-blue-100 bg-white p-2">
                     <p className="text-slate-500">{t('Term (Months)')}</p>
@@ -1074,7 +1030,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
                   </div>
                   <div className="rounded border border-blue-100 bg-white p-2">
                     <p className="text-slate-500">{t('Estimated Monthly Salary Deduction')}</p>
-                    <p className="font-bold text-slate-900">{formatScheduleAmount(schedulePreview.maxMonthlyInstallment)} ETB</p>
+                    <p className="font-bold text-slate-900">{formatScheduleAmount(schedulePreview.maxMonthlyInstallment)}</p>
                   </div>
                   <div className="rounded border border-blue-100 bg-white p-2">
                     <p className="text-slate-500">{t('Payoff Months')}</p>
@@ -1085,29 +1041,19 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
                       {t(form.loan_type === 'interest_free_service_10' ? 'Total Service Charge' : 'Total Interest')}
                     </p>
                     <p className="font-bold text-slate-900">
-                      {formatScheduleAmount(schedulePreview.schedule[schedulePreview.schedule.length - 1]?.cumulative_interest ?? 0)} ETB
+                      {formatScheduleAmount(schedulePreview.schedule[schedulePreview.schedule.length - 1]?.cumulative_interest ?? 0)}
                     </p>
                   </div>
                   <div className="rounded border border-blue-100 bg-white p-2">
                     <p className="text-slate-500">{t('Total Payable')}</p>
-                    <p className="font-bold text-slate-900">{formatScheduleAmount(schedulePreview.totalPayable)} ETB</p>
+                    <p className="font-bold text-slate-900">{formatScheduleAmount(schedulePreview.totalPayable)}</p>
                   </div>
                 </div>
-                <p className="text-right text-xs text-slate-500">{t('Amounts in ETB')}</p>
->>>>>>> 4ab1f7b (Update feature by Genanew)
+                <p className="text-right text-xs text-slate-500">{t('Amounts in')} {getCurrencyUnit()}</p>
                 <div className="max-h-72 overflow-auto rounded border border-slate-200 bg-white">
                   <table className="w-full text-xs text-left">
                     <thead className="sticky top-0 bg-slate-100 text-slate-600 uppercase">
                       <tr>
-<<<<<<< HEAD
-                        <th className="px-2 py-2">{t('NO')}</th>
-                        <th className="px-2 py-2">{t('Due Date')}</th>
-                        <th className="px-2 py-2">{t('Beginning Bal.')}</th>
-                        <th className="px-2 py-2">{t('Principal')}</th>
-                        <th className="px-2 py-2">{t('Interest / Fee')}</th>
-                        <th className="px-2 py-2">{t('Total Payment')}</th>
-                        <th className="px-2 py-2">{t('Ending Bal.')}</th>
-=======
                         <th className="px-2 py-2">{t('#')}</th>
                         <th className="px-2 py-2">{t('Payment Date')}</th>
                         <th className="px-2 py-2">{t('Days (30)')}</th>
@@ -1117,21 +1063,13 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
                         <th className="px-2 py-2">{t('Total Payment')}</th>
                         <th className="px-2 py-2">{t('Ending Balance')}</th>
                         <th className="px-2 py-2">{t(form.loan_type === 'interest_free_service_10' ? 'Cumulative Fee' : 'Cumulative Interest')}</th>
->>>>>>> 4ab1f7b (Update feature by Genanew)
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {schedulePreview.schedule.map((row) => (
                         <tr key={row.installment_no}>
                           <td className="px-2 py-2">{row.installment_no}</td>
-                          <td className="px-2 py-2">{row.due_date}</td>
-<<<<<<< HEAD
-                          <td className="px-2 py-2">{row.beginning_balance.toLocaleString()}</td>
-                          <td className="px-2 py-2">{row.principal_amount.toLocaleString()}</td>
-                          <td className="px-2 py-2">{row.interest_amount.toLocaleString()}</td>
-                          <td className="px-2 py-2 font-semibold">{row.total_payment.toLocaleString()}</td>
-                          <td className="px-2 py-2">{row.ending_balance.toLocaleString()}</td>
-=======
+                          <td className="px-2 py-2">{formatEthiopianDate(row.due_date)}</td>
                           <td className="px-2 py-2">{row.days}</td>
                           <td className="px-2 py-2">{formatScheduleAmount(row.beginning_balance)}</td>
                           <td className="px-2 py-2">{formatScheduleAmount(row.principal_amount)}</td>
@@ -1139,7 +1077,6 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
                           <td className="px-2 py-2 font-semibold">{formatScheduleAmount(row.total_payment)}</td>
                           <td className="px-2 py-2">{formatScheduleAmount(row.ending_balance)}</td>
                           <td className="px-2 py-2">{formatScheduleAmount(row.cumulative_interest)}</td>
->>>>>>> 4ab1f7b (Update feature by Genanew)
                         </tr>
                       ))}
                     </tbody>
@@ -1159,11 +1096,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
       {reviewingLoan && (
         <div className="bg-white rounded-xl border-2 border-blue-900 shadow-md p-6 space-y-4">
           <h3 className="text-lg font-bold text-blue-900">
-<<<<<<< HEAD
-            {t('Loan Committee Evaluation (ገጽ 22)')} — {reviewingLoan.loan_code} ({reviewingLoan.full_name})
-=======
             {t('Loan Committee Decision')} — {reviewingLoan.loan_code} ({reviewingLoan.full_name})
->>>>>>> 4ab1f7b (Update feature by Genanew)
           </h3>
           {!loanSettingsReady && (
             <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
@@ -1173,34 +1106,14 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs">
             <div><strong>{t('Loan Purpose / Type:')}</strong> {reviewingLoan.purpose} · {t(reviewingLoan.loan_type === 'interest_free_service_10' ? 'Interest-Free' : 'Interest-Bearing')}</div>
-            <div><strong>{t('Requested Amount / Term:')}</strong> {Number(reviewingLoan.requested_amount || 0).toLocaleString()} ETB · {reviewingLoan.term_months} {t('months')}</div>
+                <div><strong>{t('Requested Amount / Term:')}</strong> {formatCurrency(reviewingLoan.requested_amount)} · {reviewingLoan.term_months} {t('months')}</div>
             <div><strong>{t('Collateral')}:</strong> {t(reviewingLoan.collateral_type)} {reviewingLoan.collateral_details ? `· ${reviewingLoan.collateral_details}` : ''}</div>
             <div>
-<<<<<<< HEAD
-              <strong>{t('Saving + Share:')}</strong>{' '}
-              {((reviewingLoan.regular_saving_balance || 0) + (reviewingLoan.share_balance || 0)).toLocaleString()} ETB
-            </div>
-            <div>
-              <strong>{t('Max Limit ({{multiplier}}x / {{cap}}):', { multiplier, cap: maxCap.toLocaleString() })}</strong> {reviewingLoan.max_eligible_amount.toLocaleString()} ETB{' '}
-              <span className="text-sky-700 font-bold">
-                ({t(reviewingLoan.requested_amount <= reviewingLoan.max_eligible_amount ? 'ELIGIBLE' : 'EXCEEDS')})
-              </span>
-            </div>
-            <div>
-              <strong>{t('Salary Capacity ({{percent}}%):', { percent: salaryLimitPercent })}</strong>{' '}
-              {reviewingLoan.monthly_installment.toLocaleString()} / {Math.round((reviewingLoan.monthly_salary || 0) * salaryLimitPercent / 100).toLocaleString()} ETB{' '}
-              <span className={reviewingLoan.monthly_installment <= (reviewingLoan.monthly_salary || 0) * salaryLimitPercent / 100 ? 'text-sky-700 font-bold' : 'text-amber-700 font-bold'}>
-                ({t(reviewingLoan.monthly_installment <= (reviewingLoan.monthly_salary || 0) * salaryLimitPercent / 100 ? 'OK' : 'HIGH RATIO')})
-              </span>
-            </div>
-            <div>
-              <strong>{t('Warnings / Debts:')}</strong> {reviewingLoan.warning_count || 0}/3 | {reviewingLoan.existing_debts_note || t('No extra debt')}
-=======
               <strong>{t('Current Savings / Share Capital:')}</strong>{' '}
-              {Number(reviewingLoan.regular_saving_balance || 0).toLocaleString()} / {Number(reviewingLoan.non_regular_saving_balance || 0).toLocaleString()} / {Number(reviewingLoan.share_balance || 0).toLocaleString()} ETB ({Number(reviewingLoan.share_count || 0).toLocaleString()} {t('shares')})
+              {formatCurrency(reviewingLoan.regular_saving_balance)} / {formatCurrency(reviewingLoan.non_regular_saving_balance)} / {formatCurrency(reviewingLoan.share_balance)} ({formatAccountingNumber(reviewingLoan.share_count || 0)} {t('shares')})
             </div>
             <div>
-              <strong>{t('Current Eligible Limit ({{multiplier}}x / {{cap}}):', { multiplier, cap: Number(maxCap || 0).toLocaleString() })}</strong> {reviewMaxEligible.toLocaleString()} ETB{' '}
+              <strong>{t('Current Eligible Limit ({{multiplier}}x / {{cap}}):', { multiplier, cap: formatAccountingNumber(maxCap || 0) })}</strong> {formatCurrency(reviewMaxEligible)}{' '}
               <span className="text-sky-700 font-bold">
                 ({t(reviewingLoan.requested_amount <= reviewMaxEligible ? 'ELIGIBLE' : 'EXCEEDS')})
               </span>
@@ -1222,16 +1135,15 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
             <div><strong>{t('Member Status:')}</strong> {t(reviewingLoan.member_status === 'active' ? 'Active' : 'Inactive')}</div>
             <div>
               <strong>{t('Salary Capacity ({{percent}}%):', { percent: salaryLimitPercent })}</strong>{' '}
-              {reviewMonthlyInstallment.toLocaleString()} / {Math.round(reviewSalaryLimit).toLocaleString()} ETB{' '}
+              {formatCurrency(reviewMonthlyInstallment)} / {formatCurrency(Math.round(reviewSalaryLimit))}{' '}
               <span className={reviewSalaryCapacityExceeded ? 'text-amber-700 font-bold' : 'text-sky-700 font-bold'}>
                 ({t(reviewSalaryCapacityExceeded ? 'HIGH RATIO' : 'OK')})
               </span>
             </div>
             <div>
               <strong>{t('Warnings / Debts:')}</strong> {Number(reviewingLoan.warning_count || 0)} | {reviewingLoan.existing_debts_note || t('No extra debt')}
->>>>>>> 4ab1f7b (Update feature by Genanew)
             </div>
-            <div><strong>{t('Employment / Salary:')}</strong> {reviewingLoan.job_title || reviewingLoan.department || '—'} · {Number(reviewingLoan.monthly_salary || 0).toLocaleString()} ETB</div>
+            <div><strong>{t('Employment / Salary:')}</strong> {reviewingLoan.job_title || reviewingLoan.department || '—'} · {formatCurrency(reviewingLoan.monthly_salary)}</div>
             <div><strong>{t('Current Policy Rate:')}</strong> {reviewingLoan.loan_type === 'interest_free_service_10' ? `${serviceCharge}% ${t('service charge')}` : `${annualRate}% ${t('annual interest')}`}</div>
             <div><strong>{t('Applicant Declarations:')}</strong> {t('No other active loan')}: {t(reviewingLoan.declaration_no_other_active_loan ? 'Confirmed' : 'Not Confirmed')} · {t('Proper loan use')}: {t(reviewingLoan.declaration_proper_use ? 'Confirmed' : 'Not Confirmed')}</div>
           </div>
@@ -1240,51 +1152,31 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Committee Decision *')}</label>
               <select value={reviewForm.decision} onChange={(e) => setReviewForm({ ...reviewForm, decision: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
-<<<<<<< HEAD
-                <option value="recommend">{t('Recommended / Forward to Chairperson')}</option>
-=======
                 <option value="recommend">{t('Approved / Recommended for Chairperson Review')}</option>
->>>>>>> 4ab1f7b (Update feature by Genanew)
                 <option value="request_docs">{t('Request Additional Documents / Info')}</option>
                 <option value="reject">{t('Reject Application')}</option>
               </select>
             </div>
             <div>
-<<<<<<< HEAD
-              <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Recommended Amount (ETB)')}</label>
-              <input type="number" value={reviewForm.approved_amount} onChange={(e) => setReviewForm({ ...reviewForm, approved_amount: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">{t('3 Committee Members Names *')}</label>
-=======
-              <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Committee Meeting Date *')}</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Committee Meeting Date *')} ({formatEthiopianDate(reviewForm.committee_meeting_date)})</label>
               <input type="date" required value={reviewForm.committee_meeting_date} onChange={(e) => setReviewForm({ ...reviewForm, committee_meeting_date: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Approved / Recommended Amount (ETB)')}</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Approved / Recommended Amount')} ({getCurrencyUnit()})</label>
               <input type="number" min="0" max={Math.min(Number(reviewingLoan.requested_amount || 0), reviewMaxEligible)} disabled={!loanSettingsReady || reviewForm.decision !== 'recommend'} value={reviewForm.approved_amount} onChange={(e) => setReviewForm({ ...reviewForm, approved_amount: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm disabled:bg-slate-100" />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Committee Member Sign-off Names *')}</label>
->>>>>>> 4ab1f7b (Update feature by Genanew)
               <input required placeholder={t('1. ..., 2. ..., 3. ...')} value={reviewForm.committee_members_names} onChange={(e) => setReviewForm({ ...reviewForm, committee_members_names: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
-<<<<<<< HEAD
-                {t('Committee Remarks *')}
-=======
                 {t('Reason / Committee Remarks *')}
->>>>>>> 4ab1f7b (Update feature by Genanew)
               </label>
               <input required value={reviewForm.committee_note} onChange={(e) => setReviewForm({ ...reviewForm, committee_note: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
             </div>
             <div className="sm:col-span-2 flex gap-2">
-<<<<<<< HEAD
-              <button type="submit" className="px-4 py-2 bg-blue-900 text-white text-sm font-semibold rounded-lg cursor-pointer">{t('Save Committee Decision')}</button>
-=======
               <button type="submit" disabled={reviewForm.decision === 'recommend' && reviewRecommendationBlocked} className="px-4 py-2 bg-blue-900 text-white text-sm font-semibold rounded-lg cursor-pointer disabled:opacity-50">{t('Save Committee Decision')}</button>
->>>>>>> 4ab1f7b (Update feature by Genanew)
               <button type="button" onClick={() => setReviewingLoan(null)} className="px-4 py-2 bg-slate-200 text-slate-700 text-sm font-semibold rounded-lg cursor-pointer">{t('Cancel')}</button>
             </div>
           </form>
@@ -1375,11 +1267,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
                 <th className="px-3 py-3">{t('Applicant')}</th>
                 <th className="px-3 py-3">{t('Type / Term')}</th>
                 <th className="px-3 py-3">{t('Requested')}</th>
-<<<<<<< HEAD
-                <th className="px-3 py-3">{t('Monthly PMT')}</th>
-=======
                 <th className="px-3 py-3">{t('Average Monthly Payment')}</th>
->>>>>>> 4ab1f7b (Update feature by Genanew)
                 <th className="px-3 py-3">{t('Remaining')}</th>
                 <th className="px-3 py-3">{t('Status')}</th>
                 <th className="px-3 py-3">{t('Actions')}</th>
@@ -1414,15 +1302,18 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
                   <td className="px-3 py-3 text-xs">
                     {l.loan_type === 'interest_free_service_10' ? t('Interest-Free ({{rate}}%)', { rate: l.service_charge_rate }) : t('{{rate}}% Interest', { rate: l.annual_interest_rate })} • {l.term_months}m
                   </td>
-                  <td className="px-3 py-3 font-medium">{l.requested_amount.toLocaleString()} ETB</td>
-                  <td className="px-3 py-3">{l.monthly_installment.toLocaleString()} ETB</td>
+                  <td className="px-3 py-3 font-medium">{formatCurrency(l.requested_amount)}</td>
+                  <td className="px-3 py-3">{formatCurrency(l.monthly_installment)}</td>
                   <td className="px-3 py-3 font-semibold text-blue-900">
-                    {(Number(['disbursed', 'defaulted'].includes(l.status) ? l.remaining_balance : 0) || 0).toLocaleString()} ETB
+                    {formatCurrency(Number(['disbursed', 'defaulted'].includes(l.status) ? l.remaining_balance : 0) || 0)}
                   </td>
                   <td className="px-3 py-3">
                     <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-800">{getLoanStatusLabel(l.status)}</span>
-<<<<<<< HEAD
-=======
+                    {isFinanceWorker && l.disbursement_status === 'ready_for_finance' && (
+                      <span className="block mt-1 w-fit rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                        {t('Ready for Finance')}
+                      </span>
+                    )}
                     {isCommittee && l.status === 'pending_committee' && (
                       <span className={`block mt-1 text-[11px] font-semibold ${Number.isSafeInteger(l.saving_months) && Number.isSafeInteger(minSavingMonths) && l.saving_months >= minSavingMonths ? 'text-emerald-700' : 'text-rose-700'}`}>
                         {t(
@@ -1436,7 +1327,6 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
                         )}
                       </span>
                     )}
->>>>>>> 4ab1f7b (Update feature by Genanew)
                     {l.committee_request_docs && <span className="block text-[11px] text-amber-700 mt-0.5">{t('Docs requested')}</span>}
                     {l.overdue_count > 0 && <span className="block text-[11px] font-bold text-red-600 mt-0.5">{t('{{count}} Overdue', { count: l.overdue_count })}</span>}
                   </td>
@@ -1505,35 +1395,18 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
           <div className="flex flex-wrap justify-between items-center gap-3">
             <div>
               <h3 className="text-lg font-bold text-slate-800">
-<<<<<<< HEAD
-                {t('Loan Agreement & Schedule')} — {selectedLoanDetail.loan.loan_code} ({selectedLoanDetail.loan.full_name})
-              </h3>
-              <p className="text-xs text-slate-500">
-                {t('Requested')}: {selectedLoanDetail.loan.requested_amount.toLocaleString()} ETB |
-                {t('Monthly Payment')}: {selectedLoanDetail.loan.monthly_installment.toLocaleString()} ETB |
-                {t('Total Payable')}: {selectedLoanDetail.loan.total_payable.toLocaleString()} ETB |
-=======
                 {t('Loan Agreement & Guarantors Summary')} — {selectedLoanDetail.loan.loan_code}
               </h3>
               <p className="text-xs text-slate-500">
                 {t('Borrower')}: {selectedLoanDetail.loan.full_name} |
-                {t('Loan Amount')}: {Number(selectedLoanDetail.loan.approved_amount || selectedLoanDetail.loan.requested_amount).toLocaleString()} ETB |
+                {t('Loan Amount')}: {formatCurrency(selectedLoanDetail.loan.approved_amount || selectedLoanDetail.loan.requested_amount)} |
                 {t('Term')}: {selectedLoanDetail.loan.term_months} {t('months')} |
-                {t('Average Monthly Payment')}: {formatScheduleAmount(selectedLoanDetail.loan.monthly_installment)} ETB |
-                {t('Total Payable')}: {formatScheduleAmount(selectedLoanDetail.loan.total_payable)} ETB |
->>>>>>> 4ab1f7b (Update feature by Genanew)
+                {t('Average Monthly Payment')}: {formatScheduleAmount(selectedLoanDetail.loan.monthly_installment)} |
+                {t('Total Payable')}: {formatScheduleAmount(selectedLoanDetail.loan.total_payable)} |
                 {t('Status')}: <strong>{getLoanStatusLabel(selectedLoanDetail.loan.status)}</strong>
                 {selectedLoanDetail.loan.disbursement_ref && ` | ${t('CBE Ref')}: ${selectedLoanDetail.loan.disbursement_ref}`}
               </p>
             </div>
-<<<<<<< HEAD
-            <button onClick={() => window.print()} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-800 text-white rounded-lg cursor-pointer">
-              <Printer size={14} /> {t('Print Schedule / Contract')}
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs">
-=======
             {['approved', 'disbursed', 'completed', 'defaulted'].includes(selectedLoanDetail.loan.status) && (
               <button onClick={handlePrintLoanAgreement} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-800 text-white rounded-lg cursor-pointer print:hidden">
                 <Printer size={14} /> {t('Print Loan Agreement & Schedule')}
@@ -1547,11 +1420,10 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
             <div><strong>{t('Job / Workplace')}:</strong> {selectedLoanDetail.loan.job_title || '—'} / {selectedLoanDetail.loan.department || '—'}</div>
             <div><strong>{t('Borrower Address')}:</strong> {[selectedLoanDetail.loan.town, selectedLoanDetail.loan.zone, selectedLoanDetail.loan.woreda, selectedLoanDetail.loan.kebele, selectedLoanDetail.loan.house_no].filter(Boolean).join(', ') || '—'}</div>
             <div><strong>{t('Phone')}:</strong> {selectedLoanDetail.loan.phone || selectedLoanDetail.loan.office_phone || '—'}</div>
-            <div><strong>{t('Monthly Salary')}:</strong> {Number(selectedLoanDetail.loan.monthly_salary || 0).toLocaleString()} ETB</div>
-            <div><strong>{t('Loan Amount')}:</strong> {Number(selectedLoanDetail.loan.approved_amount || selectedLoanDetail.loan.requested_amount).toLocaleString()} ETB</div>
+            <div><strong>{t('Monthly Salary')}:</strong> {formatCurrency(selectedLoanDetail.loan.monthly_salary)}</div>
+            <div><strong>{t('Loan Amount')}:</strong> {formatCurrency(selectedLoanDetail.loan.approved_amount || selectedLoanDetail.loan.requested_amount)}</div>
             <div><strong>{t('Term')}:</strong> {selectedLoanDetail.loan.term_months} {t('months')}</div>
-            <div><strong>{t('Committee Meeting Date')}:</strong> {selectedLoanDetail.loan.committee_meeting_date || '—'}</div>
->>>>>>> 4ab1f7b (Update feature by Genanew)
+            <div><strong>{t('Committee Meeting Date')}:</strong> {formatEthiopianDate(selectedLoanDetail.loan.committee_meeting_date)}</div>
             <div><strong>{t('Purpose')}:</strong> {selectedLoanDetail.loan.purpose}</div>
             <div><strong>{t('Collateral')}:</strong> {t(selectedLoanDetail.loan.collateral_type)}</div>
             <div>
@@ -1562,16 +1434,11 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
             </div>
             {selectedLoanDetail.schedule.length > 0 && (
               <div>
-<<<<<<< HEAD
-                <strong>{t('Total Interest / Fee')}:</strong>{' '}
-                {(selectedLoanDetail.schedule[selectedLoanDetail.schedule.length - 1]?.cumulative_interest ?? 0).toLocaleString()} ETB
-=======
                 <strong>{t(selectedLoanDetail.loan.loan_type === 'interest_free_service_10' ? 'Total Service Charge' : 'Total Interest')}:</strong>{' '}
-                {formatScheduleAmount(selectedLoanDetail.schedule[selectedLoanDetail.schedule.length - 1]?.cumulative_interest ?? 0)} ETB
->>>>>>> 4ab1f7b (Update feature by Genanew)
+                {formatScheduleAmount(selectedLoanDetail.schedule[selectedLoanDetail.schedule.length - 1]?.cumulative_interest ?? 0)}
               </div>
             )}
-            <div><strong>{t('Own Capital / Extra Needed')}:</strong> {selectedLoanDetail.loan.covered_by_own_capital.toLocaleString()} / {selectedLoanDetail.loan.extra_guaranteed_amount.toLocaleString()} ETB</div>
+            <div><strong>{t('Own Capital / Extra Needed')}:</strong> {formatCurrency(selectedLoanDetail.loan.covered_by_own_capital)} / {formatCurrency(selectedLoanDetail.loan.extra_guaranteed_amount)}</div>
             <div><strong>{t('Existing Debts')}:</strong> {selectedLoanDetail.loan.existing_debts_note || t('None')}</div>
             <div><strong>{t('Spouse (ባል/ሚስት)')}:</strong> {selectedLoanDetail.loan.spouse_name || '-'}</div>
             <div>
@@ -1581,11 +1448,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
             {selectedLoanDetail.loan.committee_members_names && (
               <div className="sm:col-span-3 text-blue-900">
                 <strong>{t('Committee ({{name}})', { name: selectedLoanDetail.loan.reviewed_by_name || t('Reviewed') })}:</strong> {selectedLoanDetail.loan.committee_members_names}{' '}
-<<<<<<< HEAD
-                {selectedLoanDetail.loan.committee_note && `— ${t('Note:')} ${selectedLoanDetail.loan.committee_note}`}
-=======
                 {selectedLoanDetail.loan.committee_note && `— ${t('Reason / Committee Remarks')}: ${selectedLoanDetail.loan.committee_note}`}
->>>>>>> 4ab1f7b (Update feature by Genanew)
               </div>
             )}
             {selectedLoanDetail.loan.committee_request_docs && (
@@ -1610,14 +1473,10 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
               <strong>{t('Guarantors (ዋሶች)')}:</strong>
               {selectedLoanDetail.guarantors.map((g) => (
                 <div key={g.id}>
-<<<<<<< HEAD
-                  • {g.guarantor_name} | {t('Job')}: {g.guarantor_job || '-'} | {t('Phone')}: {g.guarantor_phone || '-'} | {t('Salary')}: {g.guarantor_salary?.toLocaleString() || 0} ETB | {t('Spouse')}: {g.guarantor_spouse_name || '-'}
-=======
                   <p className="mt-2 font-semibold">{g.guarantor_name}</p>
                   <p>{t('Job / Workplace')}: {g.guarantor_job || '—'} / {g.guarantor_workplace || '—'} · {t('Address')}: {g.guarantor_address || '—'}</p>
-                  <p>{t('Phone')}: {g.guarantor_phone || '—'} · {t('Monthly Salary')}: {Number(g.guarantor_salary || 0).toLocaleString()} ETB · {t('Guaranteed Amount')}: {Number(g.guaranteed_amount || 0).toLocaleString()} ETB</p>
+                  <p>{t('Phone')}: {g.guarantor_phone || '—'} · {t('Monthly Salary')}: {formatCurrency(g.guarantor_salary)} · {t('Guaranteed Amount')}: {formatCurrency(g.guaranteed_amount)}</p>
                   <p>{t('Spouse')}: {g.guarantor_spouse_name || '—'}</p>
->>>>>>> 4ab1f7b (Update feature by Genanew)
                 </div>
               ))}
             </div>
@@ -1640,7 +1499,7 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
               {selectedLoanDetail.guarantors.map((guarantor) => (
                 <div key={`signature-${guarantor.id}`} className="space-y-6">
                   <h4 className="font-bold">{t('Guarantor Sign-off')}: {guarantor.guarantor_name}</h4>
-                  <p>{t('Guaranteed Amount')}: {Number(guarantor.guaranteed_amount || 0).toLocaleString()} ETB</p>
+                  <p>{t('Guaranteed Amount')}: {formatCurrency(guarantor.guaranteed_amount)}</p>
                   <div className="border-b border-slate-500 pt-6">{t('Signature')} / {t('Date')}</div>
                 </div>
               ))}
@@ -1652,43 +1511,12 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
               {t('Repayment schedule will be generated once approved by Chairperson and disbursed by Accountant/Finance.')}
             </div>
           ) : (
-<<<<<<< HEAD
-            <div className="overflow-x-auto max-h-96">
-              <table className="w-full text-xs sm:text-sm text-left">
-                <thead className="bg-slate-50 text-slate-600 uppercase text-xs sticky top-0">
-                  <tr>
-                    <th className="px-3 py-2">{t('NO')}</th>
-                    <th className="px-3 py-2">{t('Due Date')}</th>
-                    <th className="px-3 py-2">{t('Beginning Bal.')}</th>
-                    <th className="px-3 py-2">{t('Principal')}</th>
-                    <th className="px-3 py-2">{t('Interest / Fee')}</th>
-                    <th className="px-3 py-2">{t('Total Payment')}</th>
-                    <th className="px-3 py-2">{t('Ending Bal.')}</th>
-                    <th className="px-3 py-2">{t('Status')}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {selectedLoanDetail.schedule.map((row) => (
-                    <tr key={row.id} className={row.is_paid ? 'bg-sky-50/50' : ''}>
-                      <td className="px-3 py-2 font-medium">{row.installment_no}</td>
-                      <td className="px-3 py-2">{row.due_date}</td>
-                      <td className="px-3 py-2">{row.beginning_balance.toLocaleString()}</td>
-                      <td className="px-3 py-2">{row.principal_amount.toLocaleString()}</td>
-                      <td className="px-3 py-2">{row.interest_amount.toLocaleString()}</td>
-                      <td className="px-3 py-2 font-semibold">{row.total_payment.toLocaleString()}</td>
-                      <td className="px-3 py-2 font-bold text-blue-900">{row.ending_balance.toLocaleString()}</td>
-                      <td className="px-3 py-2">
-                        <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${row.is_paid ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'}`}>
-                          {t(row.is_paid ? 'Paid' : 'Unpaid')}
-                        </span>
-                      </td>
-=======
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
                 <div className="rounded border border-slate-200 bg-slate-50 p-2">
                   <p className="text-slate-500">{t('Estimated Monthly Salary Deduction')}</p>
                   <p className="font-bold text-slate-900">
-                    {formatScheduleAmount(Math.max(...selectedLoanDetail.schedule.map((row) => Number(row.total_payment) || 0)))} ETB
+                    {formatScheduleAmount(Math.max(...selectedLoanDetail.schedule.map((row) => Number(row.total_payment) || 0)))}
                   </p>
                 </div>
                 <div className="rounded border border-slate-200 bg-slate-50 p-2">
@@ -1710,14 +1538,13 @@ export default function LoansPage({ user, memberProfile, membersList, settings =
                       <th className="px-3 py-2">{t('Ending Balance')}</th>
                       <th className="px-3 py-2">{t(selectedLoanDetail.loan.loan_type === 'interest_free_service_10' ? 'Cumulative Fee' : 'Cumulative Interest')}</th>
                       <th className="px-3 py-2">{t('Status')}</th>
->>>>>>> 4ab1f7b (Update feature by Genanew)
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
                     {selectedLoanDetail.schedule.map((row) => (
                       <tr key={row.id} className={row.is_paid ? 'bg-sky-50/50' : ''}>
                         <td className="px-3 py-2 font-medium">{row.installment_no}</td>
-                        <td className="px-3 py-2">{row.due_date}</td>
+                        <td className="px-3 py-2">{formatEthiopianDate(row.due_date)}</td>
                         <td className="px-3 py-2">{row.days ?? '—'}</td>
                         <td className="px-3 py-2">{formatScheduleAmount(row.beginning_balance)}</td>
                         <td className="px-3 py-2">{formatScheduleAmount(row.principal_amount)}</td>

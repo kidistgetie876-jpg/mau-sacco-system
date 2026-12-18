@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ShieldAlert, CheckCircle2, RefreshCw, Printer, Gift, FileCheck2, XCircle, Trash2 } from 'lucide-react';
 import api from '../../api/client';
 import MemberSearchSelect from '../../components/MemberSearchSelect';
@@ -7,6 +7,8 @@ import OfficialReceipt from '../../components/OfficialReceipt';
 import PayrollDepositProof from '../../components/PayrollDepositProof';
 import ReportsPage from './ReportsPage';
 import { formatPayrollDeductionType } from '../../utils/payrollLabels';
+import { sortNewestFirst } from '../../utils/sortByTimestamp';
+import { formatAccountingNumber, formatCurrency, formatEthiopianDate, formatEthiopianTimestamp, getCurrencyUnit } from '../../utils/ethiopianAccounting';
 import { useLanguage } from '../../i18n/useLanguage';
 
 const toFiniteNumber = (value) => {
@@ -16,23 +18,14 @@ const toFiniteNumber = (value) => {
 
 const formatNumber = (value, fractionDigits) => {
   const number = toFiniteNumber(value);
-  return fractionDigits === undefined ? number.toLocaleString() : number.toFixed(fractionDigits);
+  return formatAccountingNumber(number, undefined, fractionDigits === undefined
+    ? undefined
+    : { minimumFractionDigits: fractionDigits, maximumFractionDigits: fractionDigits });
 };
 
-const formatEtb = (value) => {
-  if (value === null || value === undefined || value === '') return '—';
-  const amount = Number(value);
-  return Number.isFinite(amount)
-    ? `${amount.toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`
-    : '—';
-};
+const formatEtb = (value) => formatCurrency(value);
 
-const formatLedgerDate = (value) => {
-  if (!value) return '—';
-  const dateOnly = String(value).slice(0, 10);
-  const date = new Date(`${dateOnly}T00:00:00`);
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString();
-};
+const formatLedgerDate = (value) => formatEthiopianDate(value);
 
 const OFFICIAL_VOUCHER_CATEGORIES = [
   { value: 'መደበኛ ቁጠባ', label: 'መደበኛ ቁጠባ (Regular Saving)' },
@@ -62,11 +55,9 @@ export default function LedgerAuditPage({
   const isBankSlipsView = view === 'bank-slips';
   const isVouchersView = view === 'vouchers';
   const [ledger, setLedger] = useState([]);
-  const [transactionDate, setTransactionDate] = useState(() => {
-    const now = new Date();
-    return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  });
+  const [transactionDate, setTransactionDate] = useState('');
   const [dailyTransactions, setDailyTransactions] = useState(null);
+  const dailyRequestId = useRef(0);
   const [logs, setLogs] = useState([]);
   const [auditLogsSubmitting, setAuditLogsSubmitting] = useState(false);
   const [findings, setFindings] = useState([]);
@@ -138,7 +129,7 @@ export default function LedgerAuditPage({
           api.get('/ledger'),
           api.get('/dividends'),
         ]);
-        setLedger(lRes.data);
+        setLedger(sortNewestFirst(lRes.data, 'entry_date'));
         setDividends(dRes.data);
       }
       if (isLedgerView && canViewFindings) {
@@ -161,7 +152,7 @@ export default function LedgerAuditPage({
       }
       if (isLedgerView && canViewAudit) {
         const aRes = await api.get('/audit-logs');
-        setLogs(aRes.data);
+        setLogs(sortNewestFirst(aRes.data, 'created_at'));
       }
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Failed to load financial records.');
@@ -169,9 +160,13 @@ export default function LedgerAuditPage({
   };
 
   const loadDailyTransactions = async () => {
+    const requestId = ++dailyRequestId.current;
     if (!isLedgerView || !canViewLedger) return;
     try {
-      const res = await api.get('/accountant/daily-transactions', { params: { date: transactionDate } });
+      const res = await api.get('/accountant/daily-transactions', {
+        params: transactionDate ? { date: transactionDate } : {},
+      });
+      if (requestId !== dailyRequestId.current) return;
       const transactions = Array.isArray(res.data?.transactions)
         ? res.data.transactions.filter(Boolean)
         : Array.isArray(res.data)
@@ -181,9 +176,10 @@ export default function LedgerAuditPage({
       setDailyTransactions({
         date: responseDate || transactionDate,
         count: Number.isFinite(Number(res.data?.count)) ? Number(res.data.count) : transactions.length,
-        transactions,
+        transactions: sortNewestFirst(transactions, 'transaction_date'),
       });
     } catch (err) {
+      if (requestId !== dailyRequestId.current) return;
       onNotify('error', err.response?.data?.error || 'Failed to load daily transactions.');
     }
   };
@@ -195,6 +191,10 @@ export default function LedgerAuditPage({
   useEffect(() => {
     loadDailyTransactions();
   }, [transactionDate, user, view]);
+
+  const visibleDailyTransactions = dailyTransactions?.date === transactionDate
+    ? dailyTransactions
+    : null;
 
   const handleAddEntry = async (e) => {
     e.preventDefault();
@@ -409,18 +409,18 @@ export default function LedgerAuditPage({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
             <p className="text-xs font-medium text-slate-500 uppercase">{t('Total Income')}</p>
-            <h3 className="text-2xl font-bold text-sky-700 mt-1">{formatNumber(totalIncome)} ETB</h3>
+            <h3 className="text-2xl font-bold text-sky-700 mt-1">{formatEtb(totalIncome)}</h3>
           </div>
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
             <p className="text-xs font-medium text-slate-500 uppercase">{t('Total Expense')}</p>
-            <h3 className="text-2xl font-bold text-red-700 mt-1">{formatNumber(totalExpense)} ETB</h3>
+            <h3 className="text-2xl font-bold text-red-700 mt-1">{formatEtb(totalExpense)}</h3>
           </div>
           <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
             <p className="text-xs font-medium text-slate-500 uppercase">
               {t('MAU SACCO Bank Account / Total Treasury Balance')}
             </p>
             <h3 className="text-2xl font-bold text-blue-900 mt-1">
-              {formatNumber(totalIncome - totalExpense)} ETB
+              {formatEtb(totalIncome - totalExpense)}
             </h3>
           </div>
         </div>
@@ -661,9 +661,9 @@ export default function LedgerAuditPage({
                       <td className="px-3 py-2">{d.period_start || '—'} – {d.period_end || '—'}</td>
                       <td className="px-3 py-2">{formatNumber(d?.share_count)}</td>
                       <td className="px-3 py-2">{formatNumber(d?.member_eta ?? d?.share_weight, 2)}</td>
-                      <td className="px-3 py-2">{formatNumber(d?.gross_dividend)} ETB</td>
-                      <td className="px-3 py-2">{formatNumber(d?.dividend_tax)} ETB</td>
-                      <td className="px-3 py-2 font-bold text-indigo-700">{formatNumber(d?.dividend_amount)} ETB</td>
+                      <td className="px-3 py-2">{formatEtb(d?.gross_dividend)}</td>
+                      <td className="px-3 py-2">{formatEtb(d?.dividend_tax)}</td>
+                      <td className="px-3 py-2 font-bold text-indigo-700">{formatEtb(d?.dividend_amount)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -768,7 +768,7 @@ export default function LedgerAuditPage({
                       </p>
                       {Number(selectedBankSlip.expected_amount) > 0 && (
                         <p className="mt-1 text-sm font-semibold text-slate-800">
-                          System-locked expected amount: {Number(selectedBankSlip.expected_amount).toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+                          System-locked expected amount: {formatEtb(selectedBankSlip.expected_amount)}
                         </p>
                       )}
                       <p className="mt-1 text-xs text-slate-600">
@@ -791,7 +791,7 @@ export default function LedgerAuditPage({
                   </div>
                   <div className="mt-4 grid gap-3 sm:grid-cols-2">
                     <label className="text-xs font-semibold text-slate-600">
-                      Statement amount (ETB)
+                      Statement amount ({getCurrencyUnit()})
                       <input
                         type="number"
                         min="0.01"
@@ -874,8 +874,8 @@ export default function LedgerAuditPage({
                   required
                 />
                 <label className="text-xs font-semibold text-slate-600">
-                  {selectedBankSlip ? 'CBE-statement verified amount (ETB)' : 'Verified cash/bank amount (ETB) — entered by Accountant'}
-                  <input type="number" min="0.01" step="0.01" required readOnly={Boolean(selectedBankSlip)} value={voucherForm.amount} onChange={(e) => setVoucherForm({ ...voucherForm, amount: e.target.value })} aria-label="Verified cash or bank amount in ETB, entered by the Accountant" className={`mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm ${selectedBankSlip ? 'cursor-not-allowed bg-slate-100' : ''}`} />
+                  {selectedBankSlip ? `CBE-statement verified amount (${getCurrencyUnit()})` : `Verified cash/bank amount (${getCurrencyUnit()}) — entered by Accountant`}
+                  <input type="number" min="0.01" step="0.01" required readOnly={Boolean(selectedBankSlip)} value={voucherForm.amount} onChange={(e) => setVoucherForm({ ...voucherForm, amount: e.target.value })} aria-label={`Verified cash or bank amount in ${getCurrencyUnit()}, entered by the Accountant`} className={`mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm ${selectedBankSlip ? 'cursor-not-allowed bg-slate-100' : ''}`} />
                 </label>
                 <label className="text-xs font-semibold text-slate-600 sm:col-span-2">
                   Description
@@ -905,7 +905,7 @@ export default function LedgerAuditPage({
                   <th className="px-3 py-2">Category</th>
                   <th className="px-3 py-2">Member / Period</th>
                   <th className="px-3 py-2">Deduction Type</th>
-                  <th className="px-3 py-2">Amount (ETB)</th>
+                  <th className="px-3 py-2">{t('Amount')} ({getCurrencyUnit()})</th>
                   <th className="px-3 py-2">Submitted / Verified By</th>
                   <th className="px-3 py-2">Date</th>
                   <th className="px-3 py-2">Action</th>
@@ -1050,7 +1050,7 @@ export default function LedgerAuditPage({
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Amount (ETB)</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Amount')} ({getCurrencyUnit()})</label>
               <input
                 type="number"
                 step="0.01"
@@ -1092,7 +1092,14 @@ export default function LedgerAuditPage({
             <div>
               <h3 className="text-lg font-bold text-slate-800">{t('Daily Transactions')}</h3>
               <p className="text-xs text-slate-500">
-                {dailyTransactions ? `${dailyTransactions.count} transactions recorded` : 'Loading transactions...'}
+                {visibleDailyTransactions
+                  ? transactionDate
+                    ? t('{{count}} transactions recorded for {{date}}.', {
+                      count: visibleDailyTransactions.count,
+                      date: formatLedgerDate(transactionDate),
+                    })
+                    : t('{{count}} transactions across all dates.', { count: visibleDailyTransactions.count })
+                  : t('Loading transactions...')}
               </p>
             </div>
             <div className="flex gap-2 items-end">
@@ -1106,6 +1113,15 @@ export default function LedgerAuditPage({
                 />
               </label>
               <button
+                type="button"
+                onClick={() => setTransactionDate('')}
+                disabled={!transactionDate}
+                className="px-3 py-2 border border-slate-300 bg-white text-slate-700 text-xs font-semibold rounded-lg hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {t('Show All Dates')}
+              </button>
+              <button
+                type="button"
                 onClick={() => window.print()}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-800 text-white text-xs font-semibold rounded-lg cursor-pointer"
               >
@@ -1121,14 +1137,14 @@ export default function LedgerAuditPage({
                   <th className="px-3 py-3">Member</th>
                   <th className="px-3 py-3">Source</th>
                   <th className="px-3 py-3">Category / Type</th>
-                  <th className="px-3 py-3">Amount (ETB)</th>
+                  <th className="px-3 py-3">{t('Amount')} ({getCurrencyUnit()})</th>
                   <th className="px-3 py-3">Reference / Description</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {dailyTransactions?.transactions?.map((transaction) => (
+                {visibleDailyTransactions?.transactions?.map((transaction) => (
                   <tr key={`${transaction.source}-${transaction.id}`}>
-                    <td className="px-3 py-3">{new Date(transaction.transaction_date).toLocaleTimeString()}</td>
+                    <td className="px-3 py-3">{formatEthiopianTimestamp(transaction.transaction_date)}</td>
                     <td className="px-3 py-3">
                       {transaction.full_name
                         ? `${transaction.full_name} (${transaction.member_code})`
@@ -1144,10 +1160,21 @@ export default function LedgerAuditPage({
                     </td>
                   </tr>
                 ))}
-                {dailyTransactions?.transactions?.length === 0 && (
+                {visibleDailyTransactions?.transactions?.length === 0 && (
                   <tr>
                     <td colSpan="6" className="px-3 py-6 text-center text-slate-400">
-                      No transactions recorded for this date.
+                      {transactionDate
+                        ? t('No transactions recorded for {{date}}.', { date: formatLedgerDate(transactionDate) })
+                        : t('No transactions recorded across all dates.')}
+                      {transactionDate && (
+                        <button
+                          type="button"
+                          onClick={() => setTransactionDate('')}
+                          className="ml-2 font-semibold text-blue-800 underline underline-offset-2"
+                        >
+                          {t('Show All Dates')}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 )}
@@ -1167,7 +1194,7 @@ export default function LedgerAuditPage({
                   <th className="px-3 py-3">Date</th>
                   <th className="px-3 py-3">Type</th>
                   <th className="px-3 py-3">Source / Category</th>
-                  <th className="px-3 py-3">Amount (ETB)</th>
+                  <th className="px-3 py-3">{t('Amount')} ({getCurrencyUnit()})</th>
                   <th className="px-3 py-3">Bank Reference</th>
                   <th className="px-3 py-3">Description</th>
                 </tr>
@@ -1195,7 +1222,7 @@ export default function LedgerAuditPage({
                         </span>
                       )}
                     </td>
-                    <td className="px-3 py-3 font-semibold">{formatNumber(l?.amount)}</td>
+                    <td className="px-3 py-3 font-semibold">{formatEtb(l?.amount)}</td>
                     <td className="px-3 py-3 font-mono text-xs">{l.bank_reference || '—'}</td>
                     <td className="px-3 py-3 text-slate-600">{l.description || '-'}</td>
                   </tr>
@@ -1241,7 +1268,7 @@ export default function LedgerAuditPage({
                 {logs.map((a) => (
                   <tr key={a.id}>
                     <td className="px-3 py-2 text-xs text-slate-500">
-                      {new Date(a.created_at).toLocaleString()}
+                      {formatEthiopianTimestamp(a.created_at)}
                     </td>
                     <td className="px-3 py-2 font-medium">
                       {a.username || 'system'} ({a.role || '-'})

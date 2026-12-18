@@ -2,17 +2,13 @@ import { Building2, Printer } from 'lucide-react';
 import OfficialBankAccount from './OfficialBankAccount';
 import { useLanguage } from '../i18n/useLanguage';
 import { amountInWords } from '../utils/amountInWords';
+import { formatCurrency, formatEthiopianTimestamp } from '../utils/ethiopianAccounting';
 
 function formatReceiptDate(value) {
   const dateValue = typeof value === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)
     ? `${value.replace(' ', 'T')}Z`
     : value;
-  const date = new Date(dateValue);
-  if (Number.isNaN(date.getTime())) return String(value || 'Date unavailable');
-  return new Intl.DateTimeFormat('en-ET', {
-    dateStyle: 'long',
-    timeStyle: 'short',
-  }).format(date);
+  return formatEthiopianTimestamp(dateValue);
 }
 
 export default function OfficialReceipt({ receipt, kind = 'deposit', settings = [] }) {
@@ -182,7 +178,7 @@ export default function OfficialReceipt({ receipt, kind = 'deposit', settings = 
           {t('Amount in Figures')}
         </p>
         <p className="mt-1 text-2xl font-extrabold tracking-tight text-slate-950">
-          {amount.toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+          {formatCurrency(amount)}
         </p>
         <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
           {t('Amount in Words')}

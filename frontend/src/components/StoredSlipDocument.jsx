@@ -3,23 +3,19 @@ import { useLanguage } from '../i18n/useLanguage';
 import OfficialBankAccount from './OfficialBankAccount';
 import { amountInWords } from '../utils/amountInWords';
 import { formatPayrollDeductionType } from '../utils/payrollLabels';
+import { formatCurrency, formatEthiopianTimestamp } from '../utils/ethiopianAccounting';
 
 function formatDate(value) {
   if (!value) return '—';
   const normalized = typeof value === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)
     ? `${value.replace(' ', 'T')}Z`
     : value;
-  const date = new Date(normalized);
-  return Number.isNaN(date.getTime())
-    ? String(value)
-    : new Intl.DateTimeFormat('en-ET', { dateStyle: 'long', timeStyle: 'short' }).format(date);
+  return formatEthiopianTimestamp(normalized);
 }
 
 function formatAmount(value) {
   const amount = Number(value);
-  return Number.isFinite(amount)
-    ? `ETB ${amount.toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-    : '—';
+  return formatCurrency(amount);
 }
 
 export default function StoredSlipDocument({ slip, settings = [] }) {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Check, Eye, EyeOff, Mail, RefreshCw, Trash2 } from 'lucide-react';
 import api from '../../api/client';
 import { useLanguage } from '../../i18n/useLanguage';
+import { formatEthiopianTimestamp } from '../../utils/ethiopianAccounting';
 
 export default function ContactMessagesPage({ onNotify }) {
   const { t } = useLanguage();
@@ -252,7 +253,7 @@ export default function ContactMessagesPage({ onNotify }) {
                   </p>
                   <p className="mt-1 text-xs text-slate-500">
                     {message.created_at && !Number.isNaN(new Date(message.created_at).getTime())
-                      ? new Date(message.created_at).toLocaleString()
+                      ? formatEthiopianTimestamp(message.created_at)
                       : '—'}
                   </p>
                 </div>
@@ -313,7 +314,7 @@ export default function ContactMessagesPage({ onNotify }) {
                 <section className="mt-4 rounded-lg border border-violet-200 bg-violet-50/60 p-4">
                   <h3 className="font-semibold text-violet-950">{t('Sent reply')}</h3>
                   <p className="mt-1 text-xs text-violet-800">
-                    {t('Sent at')}: {new Date(message.replied_at).toLocaleString()}
+                    {t('Sent at')}: {formatEthiopianTimestamp(message.replied_at)}
                   </p>
                   <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">
                     {message.is_hidden ? t('Hidden reply') : message.reply_message}

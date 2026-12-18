@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react';
 import api from '../../api/client';
 import OfficialBankAccount from '../../components/OfficialBankAccount';
+import { formatCurrency, formatEthiopianDate, getCurrencyUnit } from '../../utils/ethiopianAccounting';
 import { useLanguage } from '../../i18n/useLanguage';
 
-const formatEtb = (value) => Number(value || 0).toLocaleString(undefined, {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+const formatEtb = (value) => formatCurrency(value);
 
 export default function OpeningCapitalPage({ settings = [], onNotify }) {
   const { t } = useLanguage();
@@ -92,7 +90,7 @@ export default function OpeningCapitalPage({ settings = [], onNotify }) {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="text-xs font-semibold text-slate-600">
-              {t('Amount (ETB)')}
+              {t('Amount')} ({getCurrencyUnit()})
               <input
                 type="number"
                 min="0.01"
@@ -148,7 +146,7 @@ export default function OpeningCapitalPage({ settings = [], onNotify }) {
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="font-bold text-slate-900">{t('Recent Establishment / Seed Capital Entries')}</h2>
           <strong className="text-sky-800">
-            {formatEtb(treasurySummary?.establishment_capital_total)} ETB
+            {formatEtb(treasurySummary?.establishment_capital_total)}
           </strong>
         </div>
         {entries.length === 0 ? (
@@ -157,8 +155,8 @@ export default function OpeningCapitalPage({ settings = [], onNotify }) {
           <ul className="space-y-2 text-sm">
             {entries.map((entry) => (
               <li key={entry.id} className="flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-2">
-                <span>{entry.description} · {entry.bank_reference} · {String(entry.entry_date || '').slice(0, 10)}</span>
-                <strong>{formatEtb(entry.amount)} ETB</strong>
+                <span>{entry.description} · {entry.bank_reference} · {formatEthiopianDate(entry.entry_date)}</span>
+                <strong>{formatEtb(entry.amount)}</strong>
               </li>
             ))}
           </ul>

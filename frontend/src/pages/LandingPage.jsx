@@ -30,6 +30,7 @@ import {
 import api from '../api/client';
 import PasswordInput from '../components/PasswordInput';
 import { useLanguage } from '../i18n/useLanguage';
+import { formatAccountingNumber, formatCurrency, formatEthiopianDate, getCurrencyUnit } from '../utils/ethiopianAccounting';
 import LanguageToggle from '../i18n/LanguageToggle';
 import { DEFAULT_SITE_CONTENT, mergeBilingualSiteContent } from '../i18n/siteContent';
 
@@ -148,7 +149,6 @@ const loanChecks = [
 ];
 
 const currentYear = new Date().getFullYear();
-const currentDateLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date());
 const initialApplicationForm = {
   full_name: '',
   employee_id: '',
@@ -239,6 +239,7 @@ function SafeImage({ sources, alt, className, loading = 'lazy' }) {
 
 export default function LandingPage({ accessControls }) {
   const { language, t } = useLanguage();
+  const currentDateLabel = formatEthiopianDate(new Date(), language, { style: 'long' });
   const location = useLocation();
   const navigate = useNavigate();
   const [siteContent, setSiteContent] = useState(DEFAULT_SITE_CONTENT);
@@ -687,7 +688,7 @@ export default function LandingPage({ accessControls }) {
       }
       if (!Number.isFinite(applicationMonthlySalary) || applicationMonthlySalary < applicationMinimumSalary) {
         setApplicationError(
-          `Monthly salary must be at least ${applicationMinimumSalary} ETB.`
+          `Monthly salary must be at least ${formatCurrency(applicationMinimumSalary, language)}.`
         );
         return;
       }
@@ -1471,7 +1472,7 @@ export default function LandingPage({ accessControls }) {
                               <input required value={applicationForm[field]} onChange={(event) => handleIdentityFieldChange(field, event.target.value)} className={modalInputClass} />
                             </ApplicationField>
                           ))}
-                          <ApplicationField label="Monthly Salary (ETB) *" amharic="ወርሃዊ ደመወዝ">
+                          <ApplicationField label={`Monthly Salary (${getCurrencyUnit(language)}) *`} amharic="ወርሃዊ ደመወዝ">
                             <input required type="number" min={applicationMinimumSalary ?? 0} max="1000000000" step="0.01" value={applicationForm.monthly_salary} onChange={(event) => handleIdentityFieldChange('monthly_salary', event.target.value)} className={modalInputClass} />
                           </ApplicationField>
                         </div>
@@ -1513,18 +1514,18 @@ export default function LandingPage({ accessControls }) {
                               ))}
                             </div>
                           </fieldset>
-                          <ApplicationField label="Registration Fee (ETB)" amharic="የመመዝገቢያ ክፍያ">
-                            <input readOnly value={applicationRegistrationFee == null ? '' : applicationRegistrationFee.toLocaleString()} className={`${modalInputClass} bg-slate-100`} />
+                          <ApplicationField label={`Registration Fee (${getCurrencyUnit(language)})`} amharic="የመመዝገቢያ ክፍያ">
+                            <input readOnly value={applicationRegistrationFee == null ? '' : formatAccountingNumber(applicationRegistrationFee, language)} className={`${modalInputClass} bg-slate-100`} />
                           </ApplicationField>
                           <ApplicationField label="Number of Shares *" amharic="የዕጣ ብዛት">
                             <input required type="number" min="1" max="1000000" step="1" value={applicationForm.requested_share_count} onChange={(event) => handleIdentityFieldChange('requested_share_count', event.target.value)} className={modalInputClass} />
                           </ApplicationField>
-                          <ApplicationField label="Share Amount (ETB)" amharic="የዕጣ ዋጋ">
+                          <ApplicationField label={`Share Amount (${getCurrencyUnit(language)})`} amharic="የዕጣ ዋጋ">
                             <input readOnly value={Number.isFinite(requestedShareAmount) && requestedShareAmount > 0 ? String(requestedShareAmount) : ''} className={`${modalInputClass} bg-slate-100`} />
                             <span className="mt-1.5 block text-xs font-normal leading-5 text-slate-500">
                               {applicationShareUnitPrice == null
                                 ? 'Share unit price is loading.'
-                                : `Calculated at ${applicationShareUnitPrice.toLocaleString()} ETB per share.`}
+                                : `Calculated at ${formatCurrency(applicationShareUnitPrice, language)} per share.`}
                             </span>
                           </ApplicationField>
                           <ApplicationField label="Monthly Saving Commitment *" amharic="ወርሃዊ የቁጠባ ዕቅድ">
@@ -1700,7 +1701,7 @@ export default function LandingPage({ accessControls }) {
                     <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm leading-5 text-blue-950">
                       {applicationRegistrationFee === null
                         ? 'Loading the current registration fee…'
-                        : `By submitting this application, you agree to the non-refundable registration fee of ${applicationRegistrationFee.toLocaleString()} ETB.`}
+                        : `By submitting this application, you agree to the non-refundable registration fee of ${formatCurrency(applicationRegistrationFee, language)}.`}
                     </p>
                   )}
                   {applicationError && <p role="alert" className="break-words rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm leading-5 text-red-700">{applicationError}</p>}

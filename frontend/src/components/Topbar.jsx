@@ -18,6 +18,7 @@ import { getProfilePhotoUrl } from '../utils/profilePhoto';
 import { useLanguage } from '../i18n/useLanguage';
 import LanguageToggle from '../i18n/LanguageToggle';
 import { useSystemStatus } from '../contexts/SystemStatusContext';
+import { formatCurrency, formatEthiopianDate } from '../utils/ethiopianAccounting';
 
 export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenProfile, onNavigate, onLogout, onNotify }) {
   const { language, setLanguage, t } = useLanguage();
@@ -43,9 +44,8 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
   const [passwordError, setPasswordError] = useState('');
   const [passwordLoading, setPasswordLoading] = useState(false);
   const [failedPhotoUrl, setFailedPhotoUrl] = useState('');
-  const [todayLabel] = useState(() =>
-    new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date())
-  );
+  const [todayDate] = useState(() => new Date());
+  const todayLabel = formatEthiopianDate(todayDate, language, { style: 'long' });
   const menuRef = useRef(null);
   const notificationsRef = useRef(null);
 
@@ -123,12 +123,12 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
           ...memberRequests.map((request) => ({
             id: `transaction-${request.id}`,
             title: `${request.member_name || 'Member'} · ${request.account_type?.replace(/_/g, ' ') || 'Savings'} ${request.tx_type || 'request'}`,
-            detail: `${Number(request.amount || 0).toLocaleString()} ETB${request.reference_no ? ` · Ref: ${request.reference_no}` : ''}`,
+            detail: `${formatCurrency(request.amount, language)}${request.reference_no ? ` · Ref: ${request.reference_no}` : ''}`,
           })),
           ...payrollBatches.map((batch) => ({
             id: `payroll-${batch.batch_id}`,
             title: `Payroll approval · ${batch.payroll_period || 'Payroll batch'}`,
-            detail: `${Number(batch.member_count || 0)} members · ${Number(batch.total_amount || 0).toLocaleString()} ETB`,
+            detail: `${Number(batch.member_count || 0)} members · ${formatCurrency(batch.total_amount, language)}`,
           })),
         ];
       } else if (user.role === 'member' && notificationMemberId) {
@@ -143,7 +143,7 @@ export default function Topbar({ user, memberProfile, onToggleSidebar, onOpenPro
           .map((transaction) => ({
             id: `member-transaction-${transaction.id}`,
             title: `${transaction.account_type?.replace(/_/g, ' ') || 'Savings'} ${transaction.tx_type || 'request'}`,
-            detail: `${Number(transaction.amount || 0).toLocaleString()} ETB · ${
+            detail: `${formatCurrency(transaction.amount, language)} · ${
               transaction.approval_status_label ||
               (transaction.approval_status === 'rejected' || transaction.status === 'rejected'
                 ? 'Rejected'

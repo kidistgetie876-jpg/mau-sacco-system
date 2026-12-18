@@ -12,11 +12,62 @@ const {
   normalizeIds,
   unlinkUserReferences,
 } = require('../utils/deletionHelpers');
+const { normalizePhone } = require('../utils/staffRecords');
+const { findApprovedMemberMatches } = require('../utils/memberPhoneMatch');
 
 const router = express.Router();
 const ALLOWED_ROLES = ['admin', 'chairperson', 'loan_committee', 'accountant', 'finance', 'auditor', 'member'];
 const profilePhotoDirectory = path.join(__dirname, '..', 'uploads', 'profile-photos');
 const profilePhotoUrlPrefix = '/uploads/profile-photos/';
+
+function findApprovedMembersByPhone(phone) {
+  const members = db.prepare(`
+    SELECT id, phone, status, user_id
+    FROM members
+    WHERE lower(trim(status)) IN ('approved', 'active')
+  `).all();
+  return findApprovedMemberMatches(members, phone);
+}
+
+function resolveMemberForUser(userId, phone, linkedMember = null) {
+  const normalizedPhone = normalizePhone(phone);
+  if (!normalizedPhone) {
+    return { error: 'A valid Ethiopian mobile phone number is required for a member account.', status: 400 };
+  }
+
+  if (linkedMember) {
+    const conflictingMatch = findApprovedMembersByPhone(normalizedPhone)
+      .some((member) => Number(member.id) !== Number(linkedMember.id));
+    if (conflictingMatch) {
+      return {
+        error: 'This phone number already matches another approved member record.',
+        status: 409,
+      };
+    }
+    return { member: linkedMember, phone: normalizedPhone };
+  }
+
+  const matches = findApprovedMembersByPhone(normalizedPhone);
+  if (matches.length === 0) {
+    return {
+      error: 'No approved member record matches this phone number. Check the member phone and approval status.',
+      status: 409,
+    };
+  }
+  if (matches.length > 1) {
+    return {
+      error: 'More than one approved member record matches this phone number. Resolve the duplicate member phone first.',
+      status: 409,
+    };
+  }
+  if (
+    matches[0].user_id != null &&
+    (userId == null || Number(matches[0].user_id) !== Number(userId))
+  ) {
+    return { error: 'This approved member is already linked to another user account.', status: 409 };
+  }
+  return { member: matches[0], phone: normalizedPhone };
+}
 
 async function updateProfilePhoto(req, res) {
   const image = parseValidatedImageDataUrl(req.body?.imageData);
@@ -108,7 +159,17 @@ router.get('/next-employee-id', authenticateToken, authorizeRoles('admin'), (req
 
 router.get('/', authenticateToken, authorizeRoles('admin'), (req, res) => {
   const users = db
-    .prepare('SELECT id, username, full_name, email, employee_id, role, is_active, profile_photo_url, created_at FROM users ORDER BY id DESC')
+    .prepare(`
+      SELECT users.id, users.username, users.full_name, users.email, users.employee_id,
+        users.phone_number, users.role, users.is_active, users.profile_photo_url,
+        users.created_at, users.updated_at,
+        members.approved_at AS member_approved_at,
+        members.updated_at AS member_updated_at,
+        (members.id IS NOT NULL) AS has_member_record
+      FROM users
+      LEFT JOIN members ON members.user_id = users.id
+      ORDER BY users.id DESC
+    `)
     .all();
   res.set('Cache-Control', 'no-store');
   res.json(users);
@@ -234,6 +295,19 @@ function updateUserAccount(req, res) {
   const submittedEmployeeId = hasEmployeeId && typeof req.body[employeeIdKey] === 'string'
     ? req.body[employeeIdKey].trim()
     : '';
+  const hasPhoneNumber = Object.prototype.hasOwnProperty.call(req.body || {}, 'phone_number');
+  if (hasPhoneNumber && req.body.phone_number != null && typeof req.body.phone_number !== 'string') {
+    return res.status(400).json({ error: 'Phone number must be text.' });
+  }
+  const submittedPhoneNumber = hasPhoneNumber && typeof req.body.phone_number === 'string'
+    ? req.body.phone_number.trim()
+    : '';
+  const normalizedSubmittedPhone = submittedPhoneNumber
+    ? normalizePhone(submittedPhoneNumber)
+    : null;
+  if (submittedPhoneNumber && !normalizedSubmittedPhone) {
+    return res.status(400).json({ error: 'Enter a valid Ethiopian mobile phone number.' });
+  }
   const role = req.body?.role;
   const status = req.body?.status;
   if (
@@ -283,7 +357,7 @@ function updateUserAccount(req, res) {
   db.exec('BEGIN IMMEDIATE');
   try {
     const targetUser = db.prepare(`
-      SELECT id, username, role, is_active, email, employee_id
+      SELECT id, username, role, is_active, email, employee_id, phone_number
       FROM users
       WHERE id = ?
     `).get(userId);
@@ -319,6 +393,27 @@ function updateUserAccount(req, res) {
       }
     }
 
+    const linkedMember = db.prepare(`
+      SELECT id, phone, status FROM members WHERE user_id = ?
+    `).get(userId);
+    let phoneNumber = hasPhoneNumber ? normalizedSubmittedPhone : targetUser.phone_number;
+    let memberToLink = null;
+    if (role === 'member') {
+      let memberPhone = hasPhoneNumber
+        ? normalizedSubmittedPhone
+        : normalizePhone(targetUser.phone_number);
+      if (!hasPhoneNumber && !memberPhone && linkedMember) {
+        memberPhone = normalizePhone(linkedMember.phone);
+      }
+      const link = resolveMemberForUser(userId, memberPhone, linkedMember);
+      if (link.error) {
+        db.exec('ROLLBACK');
+        return res.status(link.status).json({ error: link.error });
+      }
+      memberToLink = link.member;
+      phoneNumber = link.phone;
+    }
+
     const leavesActiveAdminRole =
       targetUser.role === 'admin' &&
       Number(targetUser.is_active) === 1 &&
@@ -336,7 +431,7 @@ function updateUserAccount(req, res) {
     db.prepare(`
       UPDATE users
       SET full_name = ?, username = ?, email = ?, employee_id = ?, role = ?, is_active = ?,
-          status = ?, updated_at = CURRENT_TIMESTAMP
+          status = ?, phone_number = ?, updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `).run(
       fullName,
@@ -346,8 +441,29 @@ function updateUserAccount(req, res) {
       role,
       isActive ? 1 : 0,
       isActive ? 'Active' : 'Inactive',
+      phoneNumber,
       userId
     );
+    if (role === 'member') {
+      const linked = db.prepare(`
+        UPDATE members
+        SET user_id = ?, phone = ?,
+            approved_at = CASE
+              WHEN lower(trim(status)) IN ('approved', 'active')
+                THEN COALESCE(approved_at, CURRENT_TIMESTAMP)
+              ELSE approved_at
+            END,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND (user_id IS NULL OR user_id = ?)
+      `).run(userId, phoneNumber, memberToLink.id, userId);
+      if (linked.changes !== 1) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'The member record could not be linked to this user account.' });
+      }
+    } else if (linkedMember) {
+      db.prepare('UPDATE members SET user_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?')
+        .run(linkedMember.id, userId);
+    }
     db.prepare(`
       UPDATE university_staff SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?
     `).run(isActive ? 'Active' : 'Inactive', userId);
@@ -356,7 +472,8 @@ function updateUserAccount(req, res) {
     }
     logAudit(req.user.id, 'UPDATE_USER_ACCOUNT', 'users', userId, `Updated account details for ${username}.`);
     const updatedUser = db.prepare(`
-      SELECT id, username, full_name, email, employee_id, role, is_active, profile_photo_url, created_at
+      SELECT id, username, full_name, email, employee_id, phone_number, role, is_active,
+        profile_photo_url, created_at
       FROM users WHERE id = ?
     `).get(userId);
     db.exec('COMMIT');
@@ -430,10 +547,18 @@ router.post('/', authenticateToken, authorizeRoles('admin'), (req, res) => {
   ) {
     return res.status(400).json({ error: 'Valid full name, username, password, and role are required.' });
   }
-  if (role === 'member') {
-    return res.status(409).json({
-      error: 'Member accounts are created only after Chairperson approval of a membership application.',
-    });
+  if (body.phone_number != null && typeof body.phone_number !== 'string') {
+    return res.status(400).json({ error: 'Phone number must be text.' });
+  }
+  const submittedPhoneNumber = typeof body.phone_number === 'string'
+    ? body.phone_number.trim()
+    : '';
+  const normalizedPhone = submittedPhoneNumber ? normalizePhone(submittedPhoneNumber) : null;
+  if (submittedPhoneNumber && !normalizedPhone) {
+    return res.status(400).json({ error: 'Enter a valid Ethiopian mobile phone number.' });
+  }
+  if (role === 'member' && !normalizedPhone) {
+    return res.status(400).json({ error: 'A valid phone number matching an approved member is required for a member account.' });
   }
   const cleanUsername = username.trim();
   const cleanFullName = full_name.trim();
@@ -471,33 +596,61 @@ router.post('/', authenticateToken, authorizeRoles('admin'), (req, res) => {
       });
     }
 
-    const employeeId = cleanEmployeeId || nextEmployeeId();
-    const duplicateEmployeeId = db.prepare(`
-      SELECT 1 FROM users WHERE lower(trim(employee_id)) = lower(trim(?))
-      UNION ALL
-      SELECT 1 FROM university_staff WHERE lower(trim(employee_id)) = lower(trim(?))
-      LIMIT 1
-    `).get(employeeId, employeeId);
-    if (duplicateEmployeeId) {
-      db.exec('ROLLBACK');
-      return res.status(409).json({ error: 'That employee ID is already assigned to a user or staff record.' });
+    let memberToLink = null;
+    if (role === 'member') {
+      const link = resolveMemberForUser(null, normalizedPhone);
+      if (link.error) {
+        db.exec('ROLLBACK');
+        return res.status(link.status).json({ error: link.error });
+      }
+      memberToLink = link.member;
+    }
+
+    const employeeId = cleanEmployeeId || (role === 'member' ? null : nextEmployeeId());
+    if (employeeId) {
+      const duplicateEmployeeId = db.prepare(`
+        SELECT 1 FROM users WHERE lower(trim(employee_id)) = lower(trim(?))
+        UNION ALL
+        SELECT 1 FROM university_staff WHERE lower(trim(employee_id)) = lower(trim(?))
+        LIMIT 1
+      `).get(employeeId, employeeId);
+      if (duplicateEmployeeId) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'That employee ID is already assigned to a user or staff record.' });
+      }
     }
 
     const hash = bcrypt.hashSync(password, 10);
     const result = db.prepare(`
-      INSERT INTO users (username, password_hash, full_name, employee_id, role)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(cleanUsername, hash, cleanFullName, employeeId, role);
+      INSERT INTO users (username, password_hash, full_name, employee_id, role, phone_number)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(cleanUsername, hash, cleanFullName, employeeId, role, normalizedPhone);
     const newId = Number(result.lastInsertRowid);
+    if (memberToLink) {
+      const linked = db.prepare(`
+        UPDATE members
+        SET user_id = ?, phone = ?, approved_at = COALESCE(approved_at, CURRENT_TIMESTAMP),
+          updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND user_id IS NULL
+          AND lower(trim(status)) IN ('approved', 'active')
+      `).run(newId, normalizedPhone, memberToLink.id);
+      if (linked.changes !== 1) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'The member record could not be linked to this user account.' });
+      }
+    }
     const createdUser = db.prepare(`
-      SELECT id, username, full_name, email, employee_id, role, is_active, profile_photo_url, created_at
+      SELECT id, username, full_name, email, employee_id, phone_number, role, is_active,
+        profile_photo_url, created_at
       FROM users WHERE id = ?
     `).get(newId);
     const nextEmployeeIdValue = nextEmployeeId();
     logAudit(req.user.id, 'CREATE_USER', 'users', newId, `Created ${role} user: ${cleanUsername}`);
     db.exec('COMMIT');
     return res.status(201).json({
-      message: `User account created with employee ID ${employeeId}.`,
+      message: employeeId
+        ? `User account created with employee ID ${employeeId}.`
+        : 'Member user account created and linked to the approved member record.',
       user: createdUser,
       next_employee_id: nextEmployeeIdValue,
       ...createdUser,
@@ -562,6 +715,9 @@ router.patch('/:id/status', authenticateToken, authorizeRoles('admin'), (req, re
 router.patch('/:id/role', authenticateToken, authorizeRoles('admin'), (req, res) => {
   const userId = Number(req.params.id);
   const { role } = req.body;
+  if (!Number.isSafeInteger(userId) || userId < 1) {
+    return res.status(400).json({ error: 'A valid user ID is required.' });
+  }
   if (!ALLOWED_ROLES.includes(role)) {
     return res.status(400).json({ error: 'Invalid role selected.' });
   }
@@ -569,9 +725,71 @@ router.patch('/:id/role', authenticateToken, authorizeRoles('admin'), (req, res)
     return res.status(400).json({ error: 'You cannot remove your own admin role.' });
   }
 
-  db.prepare('UPDATE users SET role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(role, userId);
-  logAudit(req.user.id, 'UPDATE_USER_ROLE', 'users', userId, `Assigned role: ${role}`);
-  res.json({ message: `User role updated to ${role}.` });
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const targetUser = db.prepare(`
+      SELECT id, phone_number FROM users WHERE id = ?
+    `).get(userId);
+    if (!targetUser) {
+      db.exec('ROLLBACK');
+      return res.status(404).json({ error: 'User account not found.' });
+    }
+
+    const linkedMember = db.prepare(`
+      SELECT id, phone, status FROM members WHERE user_id = ?
+    `).get(userId);
+    let memberToLink = null;
+    let phoneNumber = targetUser.phone_number;
+    if (role === 'member') {
+      const link = resolveMemberForUser(
+        userId,
+        normalizePhone(targetUser.phone_number) || linkedMember?.phone,
+        linkedMember
+      );
+      if (link.error) {
+        db.exec('ROLLBACK');
+        return res.status(link.status).json({ error: link.error });
+      }
+      memberToLink = link.member;
+      phoneNumber = link.phone;
+    }
+
+    db.prepare(`
+      UPDATE users SET role = ?, phone_number = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+    `).run(role, phoneNumber, userId);
+    if (role === 'member') {
+      const linked = db.prepare(`
+        UPDATE members
+        SET user_id = ?, phone = ?,
+            approved_at = CASE
+              WHEN lower(trim(status)) IN ('approved', 'active')
+                THEN COALESCE(approved_at, CURRENT_TIMESTAMP)
+              ELSE approved_at
+            END,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND (user_id IS NULL OR user_id = ?)
+      `).run(userId, phoneNumber, memberToLink.id, userId);
+      if (linked.changes !== 1) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'The member record could not be linked to this user account.' });
+      }
+    } else if (linkedMember) {
+      db.prepare('UPDATE members SET user_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?')
+        .run(linkedMember.id, userId);
+    }
+    logAudit(req.user.id, 'UPDATE_USER_ROLE', 'users', userId, `Assigned role: ${role}`);
+    db.exec('COMMIT');
+    return res.json({ message: `User role updated to ${role}.` });
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch (rollbackError) {
+      return res.status(500).json({
+        error: `User role update failed and database rollback could not complete: ${rollbackError.message}`,
+      });
+    }
+    return res.status(500).json({ error: `User role could not be updated: ${error.message}` });
+  }
 });
 
 router.patch('/:id/reset-password', authenticateToken, authorizeRoles('admin'), (req, res) => {

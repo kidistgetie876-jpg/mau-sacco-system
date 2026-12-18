@@ -4,6 +4,7 @@ const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/a
 const { getSetting, getIntegerSetting } = require('../utils/settingsHelper');
 const { logSystemEvent } = require('../utils/systemLogger');
 const { buildSaccoLedgerResponse } = require('../utils/saccoLedger');
+const { sqlTimestampOrder } = require('../utils/sqlTimestampOrder');
 
 const router = express.Router();
 
@@ -75,6 +76,7 @@ function getSaccoLedgerEvents() {
       )
       AND NOT (
         lower(trim(f.category)) IN ('loan_interest', 'service_charge')
+        AND f.loan_schedule_id IS NULL
         AND (
           lower(COALESCE(f.description, '')) LIKE 'loan % installment #%'
           OR lower(COALESCE(f.description, '')) LIKE 'payroll % - % #%'
@@ -105,7 +107,11 @@ function getSaccoLedgerEvents() {
       displayCategory = 'Expense / Fee';
     } else if (entry.entry_type === 'expense') {
       displayCategory = 'Expense / Fee';
-    } else if (['loan_interest', 'service_charge'].includes(category)) {
+    } else if (['loan_installment', 'loan_interest', 'service_charge'].includes(category)) {
+      displayCategory = 'Loan Repayment';
+    } else if (category === 'loan_principal') {
+      displayCategory = 'Loan Disbursed';
+    } else if (category === 'loan repayment') {
       displayCategory = 'Loan Repayment';
     }
     events.push({
@@ -214,11 +220,15 @@ function getSaccoLedgerEvents() {
 
   const loanDisbursements = db.prepare(`
     SELECT loan.id, loan.loan_code, loan.disbursed_at, loan.disbursement_ref,
-      COALESCE(loan.approved_amount, loan.requested_amount) AS amount,
+      COALESCE(NULLIF(loan.principal_amount, 0), loan.approved_amount, loan.requested_amount) AS amount,
       member.full_name AS member_name, member.member_code
     FROM loans loan
     JOIN members member ON member.id = loan.member_id
     WHERE loan.disbursed_at IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM financial_ledger ledger
+        WHERE ledger.loan_id = loan.id AND ledger.category = 'loan_principal'
+      )
     ORDER BY loan.disbursed_at, loan.id
   `).all();
   for (const loan of loanDisbursements) {
@@ -250,6 +260,17 @@ function getSaccoLedgerEvents() {
     LEFT JOIN payroll_approval_batches batch ON batch.id = item.batch_id
     LEFT JOIN financial_ledger treasury ON treasury.id = batch.finance_ledger_entry_id
     WHERE schedule.is_paid = 1
+      AND schedule.total_payment > 0
+      AND EXISTS (
+        SELECT 1 FROM loan_repayment_records repayment
+        WHERE repayment.loan_schedule_id = schedule.id
+          AND repayment.transfer_status = 'transferred'
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM financial_ledger ledger
+        WHERE ledger.loan_schedule_id = schedule.id
+          AND ledger.category = 'loan_installment' AND ledger.affects_treasury = 1
+      )
       AND (
         schedule.payment_method = 'bank_transfer'
         OR schedule.payment_method = 'settlement'
@@ -313,7 +334,10 @@ router.get(
   authenticateToken,
   authorizeRoles('accountant', 'chairperson', 'auditor'),
   (req, res) => {
-    const entries = db.prepare('SELECT * FROM financial_ledger ORDER BY id DESC').all();
+    const entries = db.prepare(`
+      SELECT * FROM financial_ledger
+      ORDER BY ${sqlTimestampOrder('entry_date')} DESC, id DESC
+    `).all();
     res.json(entries);
   }
 );
@@ -478,7 +502,7 @@ router.get('/audit-logs', authenticateToken, authorizeRoles('auditor', 'chairper
       SELECT a.*, u.username, u.role
       FROM audit_logs a
       LEFT JOIN users u ON a.user_id = u.id
-      ORDER BY a.id DESC
+      ORDER BY ${sqlTimestampOrder('a.created_at')} DESC, a.id DESC
       LIMIT 200
     `)
     .all();
@@ -910,7 +934,9 @@ router.get(
           COALESCE(SUM(CASE WHEN status = 'disbursed' THEN 1 ELSE 0 END), 0) AS active_disbursed_loans,
           COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0) AS completed_loans,
           COALESCE(SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END), 0) AS rejected_loans,
-          COALESCE(SUM(CASE WHEN disbursed_at IS NOT NULL THEN COALESCE(approved_amount, requested_amount) ELSE 0 END), 0) AS total_disbursed_amount,
+          COALESCE(SUM(CASE WHEN disbursed_at IS NOT NULL
+            THEN COALESCE(NULLIF(principal_amount, 0), approved_amount, requested_amount)
+            ELSE 0 END), 0) AS total_disbursed_amount,
           COALESCE(SUM(CASE WHEN status = 'disbursed' THEN remaining_balance ELSE 0 END), 0) AS total_outstanding_balance
         FROM loans
       `)
@@ -919,10 +945,13 @@ router.get(
     const repaymentStats = db
       .prepare(`
         SELECT
-          COUNT(*) AS paid_installments,
-          COALESCE(SUM(principal_amount), 0) AS total_repaid_principal,
+          SUM(CASE WHEN total_payment > 0 THEN 1 ELSE 0 END) + COALESCE((SELECT COUNT(*) FROM loan_repayment_records
+            WHERE transfer_status = 'transferred' AND loan_schedule_id IS NULL), 0) AS paid_installments,
+          COALESCE(SUM(principal_amount), 0) + COALESCE((SELECT SUM(amount) FROM loan_repayment_records
+            WHERE transfer_status = 'transferred' AND loan_schedule_id IS NULL), 0) AS total_repaid_principal,
           COALESCE(SUM(interest_amount), 0) AS total_repaid_interest,
-          COALESCE(SUM(total_payment), 0) AS total_repaid_amount
+          COALESCE(SUM(total_payment), 0) + COALESCE((SELECT SUM(amount) FROM loan_repayment_records
+            WHERE transfer_status = 'transferred' AND loan_schedule_id IS NULL), 0) AS total_repaid_amount
         FROM loan_schedule WHERE is_paid = 1
       `)
       .get();

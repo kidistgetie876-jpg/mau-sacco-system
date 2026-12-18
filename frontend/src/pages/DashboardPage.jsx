@@ -4,6 +4,7 @@ import { ArrowUpRight, X } from 'lucide-react';
 import api from '../api/client';
 import OfficialReceipt from '../components/OfficialReceipt';
 import { useLanguage } from '../i18n/useLanguage';
+import { formatAccountingNumber, formatCurrency, formatEthiopianDate, formatEthiopianTimestamp, getCurrencyUnit } from '../utils/ethiopianAccounting';
 
 function completedMembershipMonths(joinedAt, referenceDate = new Date()) {
   const joinedDate = new Date(joinedAt);
@@ -20,10 +21,7 @@ function completedMembershipMonths(joinedAt, referenceDate = new Date()) {
 }
 
 function formatActivityEtb(value) {
-  const amount = Number(value);
-  return Number.isFinite(amount)
-    ? amount.toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-    : '—';
+  return formatCurrency(value);
 }
 
 function ClickableSummaryCard({ children, className = '', onClick }) {
@@ -445,13 +443,13 @@ export default function DashboardPage({
             <ClickableSummaryCard onClick={() => navigate('/savings')}>
               <p className="text-xs font-medium text-slate-500 uppercase">{t('Total Savings')}</p>
               <h3 className="text-2xl font-bold text-sky-700 mt-1">
-                {(reportSummary.members.total_regular_saving + reportSummary.members.total_non_regular_saving).toLocaleString()} ETB
+                {formatCurrency(reportSummary.members.total_regular_saving + reportSummary.members.total_non_regular_saving)}
               </h3>
             </ClickableSummaryCard>
             <ClickableSummaryCard onClick={() => navigate('/chairperson/loans')}>
               <p className="text-xs font-medium text-slate-500 uppercase">{t('Total Outstanding Loans')}</p>
               <h3 className="text-2xl font-bold text-indigo-700 mt-1">
-                {reportSummary.loans.total_outstanding_balance.toLocaleString()} ETB
+                {formatCurrency(reportSummary.loans.total_outstanding_balance)}
               </h3>
             </ClickableSummaryCard>
             <ClickableSummaryCard
@@ -460,10 +458,10 @@ export default function DashboardPage({
             >
               <p className="text-xs font-medium text-slate-500 uppercase">{t('MAU SACCO Bank Account / Total Treasury Balance')}</p>
               <h3 className="text-xl font-bold text-blue-900 mt-1">
-                {Number(treasurySummary?.net_balance ?? reportSummary.ledger.net_balance).toLocaleString()} ETB
+                {formatCurrency(treasurySummary?.net_balance ?? reportSummary.ledger.net_balance)}
               </h3>
               <p className="mt-1 text-xs text-slate-500">
-                {t('Income')} {Number(treasurySummary?.total_income ?? reportSummary.ledger.total_income).toLocaleString()} · {t('Expense')} {Number(treasurySummary?.total_expense ?? reportSummary.ledger.total_expense).toLocaleString()}
+                {t('Income')} {formatCurrency(treasurySummary?.total_income ?? reportSummary.ledger.total_income)} · {t('Expense')} {formatCurrency(treasurySummary?.total_expense ?? reportSummary.ledger.total_expense)}
               </p>
               <span className="mt-2 block break-words text-xs font-medium text-slate-600">
                 {officialBankDetailsSummary}
@@ -475,7 +473,7 @@ export default function DashboardPage({
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="font-bold text-slate-900">{t('Establishment / Seed Capital in Treasury')}</h2>
               <span className="text-sm font-semibold text-blue-900">
-                {Number(treasurySummary?.establishment_capital_total ?? reportSummary.ledger.establishment_capital_total ?? 0).toLocaleString()} ETB
+                {formatCurrency(treasurySummary?.establishment_capital_total ?? reportSummary.ledger.establishment_capital_total ?? 0)}
               </span>
             </div>
             <div className="overflow-x-auto">
@@ -483,7 +481,7 @@ export default function DashboardPage({
                 <thead className="bg-slate-50 text-xs uppercase text-slate-600">
                   <tr>
                     <th className="px-3 py-2">{t('Date')}</th>
-                    <th className="px-3 py-2">{t('Amount (ETB)')}</th>
+                    <th className="px-3 py-2">{t('Amount')} ({getCurrencyUnit()})</th>
                     <th className="px-3 py-2">{t('Reference / Voucher Number')}</th>
                     <th className="px-3 py-2">{t('Source Note')}</th>
                   </tr>
@@ -493,8 +491,8 @@ export default function DashboardPage({
                     ?? reportSummary.ledger.establishment_capital_entries
                     ?? []).map((entry) => (
                     <tr key={entry.id}>
-                      <td className="px-3 py-2">{String(entry.entry_date || '').slice(0, 10) || '—'}</td>
-                      <td className="px-3 py-2 font-semibold">{Number(entry.amount).toLocaleString()}</td>
+                      <td className="px-3 py-2">{formatEthiopianDate(entry.entry_date)}</td>
+                      <td className="px-3 py-2 font-semibold">{formatCurrency(entry.amount)}</td>
                       <td className="px-3 py-2 font-mono text-xs">{entry.bank_reference || '—'}</td>
                       <td className="px-3 py-2 text-slate-600">{entry.description || '—'}</td>
                     </tr>
@@ -598,9 +596,9 @@ export default function DashboardPage({
                           </p>
                           <p className="text-xs text-slate-500">
                             {requestLabel}
-                            {' · '}{Number(transaction.amount).toLocaleString()} ETB
+                            {' · '}{formatCurrency(transaction.amount)}
                             {isSavingPlanChange && Number.isFinite(Number(transaction.current_monthly_regular_saving))
-                              ? ` · Current deduction: ${Number(transaction.current_monthly_regular_saving).toLocaleString()} ETB/month`
+                              ? ` · Current deduction: ${formatCurrency(transaction.current_monthly_regular_saving)}/month`
                               : ''}
                             {transaction.requested_by_name ? ` · ${transaction.requested_by_name}` : ''}
                             {transaction.reference_no ? ` · Bank ref: ${transaction.reference_no}` : ''}
@@ -654,7 +652,7 @@ export default function DashboardPage({
                             {batch.payroll_period} · {batch.member_count} members
                           </p>
                           <p className="text-xs text-slate-500">
-                            {Number(batch.total_amount).toLocaleString()} ETB
+                            {formatCurrency(batch.total_amount)}
                             {batch.requested_by_name ? ` · Authorized by ${batch.requested_by_name}` : ''}
                             {batch.deposit_reference ? ` · CBE Ref: ${batch.deposit_reference}` : ''}
                           </p>
@@ -709,7 +707,7 @@ export default function DashboardPage({
             <ClickableSummaryCard onClick={() => navigate('/loan-committee/reviews')} className="sm:col-span-2">
               <p className="text-xs font-medium text-indigo-700 uppercase">{t('Outstanding Loan Overview')}</p>
               <h3 className="text-xl font-bold text-indigo-800 mt-1">
-                {activeLoans.length} Active ({totalOutstanding.toLocaleString()} ETB)
+                {activeLoans.length} Active ({formatCurrency(totalOutstanding)})
                 {overdueLoansCount > 0 && (
                   <span className="ml-2 text-sm text-red-600">• {overdueLoansCount} Overdue!</span>
                 )}
@@ -738,29 +736,29 @@ export default function DashboardPage({
           <ClickableSummaryCard onClick={() => navigate('/profile')}>
             <p className="text-xs font-medium text-slate-500 uppercase">{t('Monthly Salary')}</p>
             <h3 className="text-2xl font-bold text-indigo-700 mt-1">
-              {Number(memberProfile.monthly_salary || 0).toLocaleString()} ETB
+              {formatCurrency(memberProfile.monthly_salary)}
             </h3>
           </ClickableSummaryCard>
           <ClickableSummaryCard onClick={() => navigate('/passbook')}>
             <p className="text-xs font-medium text-slate-500 uppercase">{t('Remaining Salary')}</p>
             <h3 className="text-2xl font-bold text-emerald-700 mt-1">
-              {Number(memberProfile.remaining_salary ?? memberProfile.monthly_salary ?? 0).toLocaleString()} ETB
+              {formatCurrency(memberProfile.remaining_salary ?? memberProfile.monthly_salary ?? 0)}
             </h3>
             <p className="mt-1 text-xs text-slate-500">
               {Number(memberProfile.latest_deduction_total || 0) > 0
                 ? [
                     Number(memberProfile.latest_active_deduction_total || 0) > 0
-                      ? `Includes active payroll order ${Number(memberProfile.latest_active_deduction_total).toLocaleString()} ETB`
-                      : `Deducted ${Number(memberProfile.latest_deduction_total).toLocaleString()} ETB`,
+                      ? `Includes active payroll order ${formatCurrency(memberProfile.latest_active_deduction_total)}`
+                      : `Deducted ${formatCurrency(memberProfile.latest_deduction_total)}`,
                     memberProfile.latest_deduction_period ? `(${memberProfile.latest_deduction_period})` : '',
                     Number(memberProfile.latest_share_deduction || 0) > 0
-                      ? `Share ${Number(memberProfile.latest_share_deduction).toLocaleString()} ETB`
+                      ? `Share ${formatCurrency(memberProfile.latest_share_deduction)}`
                       : '',
                     Number(memberProfile.latest_regular_saving_deduction || 0) > 0
-                      ? `Saving ${Number(memberProfile.latest_regular_saving_deduction).toLocaleString()} ETB`
+                      ? `Saving ${formatCurrency(memberProfile.latest_regular_saving_deduction)}`
                       : '',
                     Number(memberProfile.latest_loan_repayment_deduction || 0) > 0
-                      ? `Loan ${Number(memberProfile.latest_loan_repayment_deduction).toLocaleString()} ETB`
+                      ? `Loan ${formatCurrency(memberProfile.latest_loan_repayment_deduction)}`
                       : '',
                   ].filter(Boolean).join(' · ')
                 : 'No payroll deduction yet'}
@@ -769,7 +767,7 @@ export default function DashboardPage({
           <ClickableSummaryCard onClick={() => navigate('/savings')}>
             <p className="text-xs font-medium text-slate-500 uppercase">{t('Regular Saving')}</p>
             <h3 className="text-2xl font-bold text-blue-900 mt-1">
-              {memberProfile.regular_saving_balance.toLocaleString()} ETB
+              {formatCurrency(memberProfile.regular_saving_balance)}
             </h3>
           </ClickableSummaryCard>
           <ClickableSummaryCard onClick={() => navigate('/savings')}>
@@ -777,13 +775,13 @@ export default function DashboardPage({
               {t('Share Capital')} ({memberProfile.share_count} {t('shares')})
             </p>
             <h3 className="text-2xl font-bold text-sky-700 mt-1">
-              {memberProfile.share_balance.toLocaleString()} ETB
+              {formatCurrency(memberProfile.share_balance)}
             </h3>
           </ClickableSummaryCard>
           <ClickableSummaryCard onClick={() => navigate('/loans')}>
             <p className="text-xs font-medium text-slate-500 uppercase">{t('Active Loan Remaining')}</p>
             <h3 className="text-2xl font-bold text-sky-700 mt-1">
-              {memberActiveLoan ? `${memberActiveLoan.remaining_balance.toLocaleString()} ETB` : '0 ETB'}
+              {memberActiveLoan ? formatCurrency(memberActiveLoan.remaining_balance) : formatCurrency(0)}
             </h3>
           </ClickableSummaryCard>
           <ClickableSummaryCard onClick={openWarnings} className="border-amber-200">
@@ -815,19 +813,19 @@ export default function DashboardPage({
             <div className="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
               <div className="rounded-lg bg-slate-50 p-3">
                 <p className="text-xs font-medium text-slate-500">{t('Savings + Share Capital')}</p>
-                <p className="mt-1 font-bold text-slate-900">{memberOwnCapital.toLocaleString()} ETB</p>
+                <p className="mt-1 font-bold text-slate-900">{formatCurrency(memberOwnCapital)}</p>
               </div>
               <div className="rounded-lg bg-slate-50 p-3">
                 <p className="text-xs font-medium text-slate-500">{t('Capital × Policy Multiplier ({{multiplier}}×)', { multiplier: loanMultiplier })}</p>
-                <p className="mt-1 font-bold text-slate-900">{multiplierEligibleAmount.toLocaleString()} ETB</p>
+                <p className="mt-1 font-bold text-slate-900">{formatCurrency(multiplierEligibleAmount)}</p>
               </div>
               <div className="rounded-lg bg-slate-50 p-3">
                 <p className="text-xs font-medium text-slate-500">{t('Policy Maximum Loan Cap')}</p>
-                <p className="mt-1 font-bold text-slate-900">{maximumLoanCap.toLocaleString()} ETB</p>
+                <p className="mt-1 font-bold text-slate-900">{formatCurrency(maximumLoanCap)}</p>
               </div>
               <div className="rounded-lg bg-sky-50 p-3">
                 <p className="text-xs font-medium text-sky-800">{t('Maximum Eligible Loan')}</p>
-                <p className="mt-1 font-bold text-sky-900">{memberMaximumEligibleLoan.toLocaleString()} ETB</p>
+                <p className="mt-1 font-bold text-sky-900">{formatCurrency(memberMaximumEligibleLoan)}</p>
               </div>
               <div className="rounded-lg bg-slate-50 p-3">
                 <p className="text-xs font-medium text-slate-500">{t('Membership Tenure')}</p>
@@ -865,7 +863,7 @@ export default function DashboardPage({
                 '/accountant/ledger',
               ],
               [t('Total Savings'), financialDashboard.total_savings, '/accountant/savings'],
-              [`${t('Share Capital')} (${financialDashboard.total_share_count} ${t('shares')} × ${financialDashboard.share_unit_price} ETB)`, financialDashboard.total_share_capital, '/accountant/savings'],
+              [`${t('Share Capital')} (${financialDashboard.total_share_count} ${t('shares')} × ${formatCurrency(financialDashboard.share_unit_price)})`, financialDashboard.total_share_capital, '/accountant/savings'],
               [t('Total Loan Disbursed'), financialDashboard.total_loan_disbursed, '/accountant/loans'],
               [t('Total Loan Repaid'), financialDashboard.total_loan_repaid, '/accountant/loans'],
               [t('Outstanding Loan Balance'), financialDashboard.outstanding_loan_balance, '/accountant/loans'],
@@ -877,7 +875,7 @@ export default function DashboardPage({
               >
                 <p className="text-xs font-medium text-slate-500 uppercase">{label}</p>
                 <h3 className="text-2xl font-bold text-blue-900 mt-1">
-                  {Number(value).toLocaleString()} {label === 'Pending Transactions' ? '' : 'ETB'}
+                  {label === 'Pending Transactions' ? formatAccountingNumber(value) : formatCurrency(value)}
                 </h3>
               </ClickableSummaryCard>
             ))}
@@ -909,7 +907,7 @@ export default function DashboardPage({
               {t('MAU SACCO Bank Account / Total Treasury Balance')}
             </p>
             <h3 className="mt-1 text-2xl font-bold text-blue-900">
-              {Number(treasurySummary.net_balance).toLocaleString()} ETB
+              {formatCurrency(treasurySummary.net_balance)}
             </h3>
             <span className="mt-2 block break-words text-xs font-medium text-slate-600">
               {officialBankDetailsSummary}
@@ -918,7 +916,7 @@ export default function DashboardPage({
           <ClickableSummaryCard onClick={() => navigate('/opening-capital')}>
             <p className="text-xs font-medium uppercase text-slate-500">{t('Establishment / Seed Capital')}</p>
             <h3 className="mt-1 text-2xl font-bold text-sky-700">
-              {Number(treasurySummary.establishment_capital_total || 0).toLocaleString()} ETB
+              {formatCurrency(treasurySummary.establishment_capital_total || 0)}
             </h3>
           </ClickableSummaryCard>
         </div>
@@ -940,13 +938,13 @@ export default function DashboardPage({
           <ClickableSummaryCard onClick={() => navigate('/ledger')}>
             <p className="text-xs font-medium text-slate-500 uppercase">{t('Total Regular Savings')}</p>
             <h3 className="text-2xl font-bold text-sky-700 mt-1">
-              {totalRegularSavings.toLocaleString()} ETB
+              {formatCurrency(totalRegularSavings)}
             </h3>
           </ClickableSummaryCard>
           <ClickableSummaryCard onClick={() => navigate('/ledger')}>
             <p className="text-xs font-medium text-slate-500 uppercase">{t('Total Share Capital')}</p>
             <h3 className="text-2xl font-bold text-sky-700 mt-1">
-              {totalShares.toLocaleString()} ETB
+              {formatCurrency(totalShares)}
             </h3>
           </ClickableSummaryCard>
           <ClickableSummaryCard onClick={() => navigate('/ledger')}>
@@ -1002,7 +1000,7 @@ export default function DashboardPage({
               <div key={label} className="rounded-lg border border-slate-100 bg-slate-50 p-3">
                 <p className="text-[11px] font-semibold uppercase text-slate-500">{label}</p>
                 <p className={`mt-1 text-lg font-bold ${tone}`}>
-                  {activitySummary ? formatActivityEtb(amount) : '—'} ETB
+                  {activitySummary ? formatActivityEtb(amount) : '—'}
                 </p>
               </div>
             ))}
@@ -1105,7 +1103,7 @@ export default function DashboardPage({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="font-semibold text-slate-900">Warning #{warning.warning_number}</p>
                       <time className="text-xs text-slate-500" dateTime={warning.issued_at}>
-                        {new Date(warning.issued_at).toLocaleString()}
+                        {formatEthiopianTimestamp(warning.issued_at)}
                       </time>
                     </div>
                     <p className="mt-2 text-sm capitalize text-sky-800">

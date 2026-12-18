@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, Clock3, FileCheck2, TrendingDown, TrendingUp, X } from 'lucide-react';
 import api from '../../api/client';
+import { formatAccountingNumber, formatCurrency, formatEthiopianTimestamp, getCurrencyUnit } from '../../utils/ethiopianAccounting';
 
 const SHARE_PRICE = 100;
 
 function formatAmount(value) {
-  return `${Number(value || 0).toLocaleString()} ETB`;
+  return formatCurrency(value);
 }
 
 function formatDate(value) {
-  if (!value) return '—';
-  return new Date(`${String(value).replace(' ', 'T')}Z`).toLocaleString();
+  return formatEthiopianTimestamp(value);
 }
 
 function statusClass(status) {
@@ -161,7 +161,7 @@ export default function ShareCommitmentsPage({ user, memberProfile, onNotify }) 
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <p className="text-sm font-medium text-slate-500">Current committed shares</p>
             <p className="mt-2 text-2xl font-bold text-slate-900">
-              {Number(currentCommitment.share_count || 0).toLocaleString()}
+              {formatAccountingNumber(currentCommitment.share_count || 0)}
             </p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -253,9 +253,9 @@ export default function ShareCommitmentsPage({ user, memberProfile, onNotify }) 
                         : `${request.member_name_snapshot} · ${request.member_code_snapshot}`}
                     </p>
                     <p className="mt-1 text-sm text-slate-600">
-                      {request.previous_share_count.toLocaleString()} shares ({formatAmount(request.previous_share_amount)})
+                      {formatAccountingNumber(request.previous_share_count)} shares ({formatAmount(request.previous_share_amount)})
                       {' → '}
-                      {request.requested_share_count.toLocaleString()} shares ({formatAmount(request.requested_share_amount)})
+                      {formatAccountingNumber(request.requested_share_count)} shares ({formatAmount(request.requested_share_amount)})
                     </p>
                   </div>
                   <span className={`rounded-full px-3 py-1 text-xs font-bold capitalize ${statusClass(request.status)}`}>
@@ -308,7 +308,7 @@ export default function ShareCommitmentsPage({ user, memberProfile, onNotify }) 
                       {formatAmount(Number(approvedShareCounts[request.id] ?? request.requested_share_count) * SHARE_PRICE)}
                     </p>
                     <span className="mt-1 block text-xs font-normal text-slate-500">
-                      Calculated at {SHARE_PRICE} ETB per share.
+                      Calculated at {formatCurrency(SHARE_PRICE)} per share.
                     </span>
                   </div>
                 </div>

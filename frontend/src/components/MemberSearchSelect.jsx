@@ -109,6 +109,7 @@ export default function MemberSearchSelect({
           autoComplete="off"
           value={query}
           placeholder={t('Search by Member ID or Name...')}
+          onClick={() => setIsOpen(true)}
           onFocus={() => setIsOpen(true)}
           onChange={(event) => {
             setQuery(event.target.value);

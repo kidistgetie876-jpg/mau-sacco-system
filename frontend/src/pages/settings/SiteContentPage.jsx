@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Save, RefreshCw } from 'lucide-react';
 import api from '../../api/client';
 import { useLanguage } from '../../i18n/useLanguage';
+import { formatEthiopianTimestamp } from '../../utils/ethiopianAccounting';
 import { DEFAULT_SITE_CONTENT, mergeBilingualSiteContent } from '../../i18n/siteContent';
 
 const SECTIONS = [
@@ -252,7 +253,7 @@ export default function SiteContentPage({ onNotify }) {
           <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
             <span className="text-xs text-slate-500">
               {lastSaved
-                ? `${t('Last saved')}: ${new Date(lastSaved).toLocaleString()}`
+                ? `${t('Last saved')}: ${formatEthiopianTimestamp(lastSaved)}`
                 : t('Using default content until changes are saved.')}
             </span>
             <button

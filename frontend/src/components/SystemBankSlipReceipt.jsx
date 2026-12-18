@@ -1,22 +1,18 @@
 import { Building2, Printer, X } from 'lucide-react';
 import OfficialBankAccount from './OfficialBankAccount';
 import { amountInWords } from '../utils/amountInWords';
+import { formatCurrency, formatEthiopianTimestamp } from '../utils/ethiopianAccounting';
 
 function formatReceiptDate(value) {
   const dateValue = typeof value === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)
     ? `${value.replace(' ', 'T')}Z`
     : value;
-  const date = new Date(dateValue);
-  return Number.isNaN(date.getTime())
-    ? String(value || 'Date unavailable')
-    : new Intl.DateTimeFormat('en-ET', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  return formatEthiopianTimestamp(dateValue);
 }
 
 function formatAmount(value) {
   const amount = Number(value);
-  return Number.isFinite(amount)
-    ? `ETB ${amount.toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-    : '—';
+  return formatCurrency(amount);
 }
 
 function titleCase(value) {
@@ -119,7 +115,7 @@ export default function SystemBankSlipReceipt({ slip, settings = [], onClose }) 
               <tr><th scope="row" className="bg-slate-50 px-3 py-2 text-left font-semibold text-slate-700">Member Account No:</th><td className="px-3 py-2">{slip.account_no || 'Not on file'}</td></tr>
               <tr><th scope="row" className="bg-slate-50 px-3 py-2 text-left font-semibold text-slate-700">Amount:</th><td className="px-3 py-2 text-base font-extrabold text-[#0B3C6D]">{formatAmount(amount)}</td></tr>
               <tr><th scope="row" className="bg-slate-50 px-3 py-2 text-left font-semibold text-slate-700">Amount in Words:</th><td className="px-3 py-2 capitalize">{amountWords}</td></tr>
-              <tr><th scope="row" className="bg-slate-50 px-3 py-2 text-left font-semibold text-slate-700">Service Charge:</th><td className="px-3 py-2">ETB 0.00</td></tr>
+              <tr><th scope="row" className="bg-slate-50 px-3 py-2 text-left font-semibold text-slate-700">Service Charge:</th><td className="px-3 py-2">{formatCurrency(0)}</td></tr>
               <tr><th scope="row" className="bg-slate-50 px-3 py-2 text-left font-semibold text-slate-700">Previous Balance:</th><td className="px-3 py-2">{formatAmount(previousBalance)}</td></tr>
               <tr style={{ backgroundColor: '#D5F3F0' }}>
                 <th scope="row" className="px-3 py-2 text-left font-bold text-[#0B3C6D]">

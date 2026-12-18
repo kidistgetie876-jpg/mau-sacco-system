@@ -11,6 +11,7 @@ import {
 import api from '../../api/client';
 import PasswordInput from '../../components/PasswordInput';
 import { useLanguage } from '../../i18n/useLanguage';
+import { formatCurrency, formatEthiopianDate, formatEthiopianTimestamp } from '../../utils/ethiopianAccounting';
 import StaffDatabaseUpload from './StaffDatabaseUpload';
 
 const ROLES = [
@@ -27,6 +28,14 @@ function generateTemporaryPassword() {
   return Array.from(crypto.getRandomValues(new Uint8Array(24)))
     .map((value) => value.toString(16).padStart(2, '0'))
     .join('');
+}
+
+function formatDatabaseDate(value) {
+  return formatEthiopianDate(value);
+}
+
+function formatDatabaseDateTime(value) {
+  return formatEthiopianTimestamp(value);
 }
 
 export default function UsersPage({
@@ -69,6 +78,7 @@ export default function UsersPage({
     username: '',
     password: '',
     full_name: '',
+    phone_number: '',
     role: 'accountant',
   });
 
@@ -150,7 +160,7 @@ export default function UsersPage({
       setNextEmployeeIdPreview(nextEmployeeId);
       setEmployeeIdPreviewError('');
       onNotify('success', response.data.message || `User "${newUser.username}" (${newUser.role}) created successfully.`);
-      setNewUser({ username: '', password: '', full_name: '', role: 'accountant' });
+      setNewUser({ username: '', password: '', full_name: '', phone_number: '', role: 'accountant' });
       await onRefresh?.();
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Failed to create user.');
@@ -263,6 +273,7 @@ export default function UsersPage({
       full_name: targetUser.full_name || '',
       username: targetUser.username || '',
       email: targetUser.email || '',
+      phone_number: targetUser.phone_number || '',
       employee_id: targetUser.employee_id || '',
       role: targetUser.role || 'member',
       status: targetUser.is_active ? 'active' : 'disabled',
@@ -277,6 +288,7 @@ export default function UsersPage({
     const fullName = editUserForm.full_name.trim();
     const username = editUserForm.username.trim().toLowerCase();
     const email = editUserForm.email.trim().toLowerCase();
+    const phoneNumber = editUserForm.phone_number.trim();
     const employeeId = editUserForm.employee_id.trim();
     if (!fullName || fullName.length > 200) {
       setEditUserError('Enter a full name of 200 characters or fewer.');
@@ -306,6 +318,7 @@ export default function UsersPage({
         full_name: fullName,
         username,
         email,
+        phone_number: phoneNumber,
         employee_id: employeeId,
         role: editUserForm.role,
         status: editUserForm.status,
@@ -360,6 +373,9 @@ export default function UsersPage({
   const getDeleteGuardMessage = (targetUser) => {
     if (Number(targetUser.id) === Number(user.id)) return 'You cannot delete your own account.';
     if (targetUser.username === 'admin') return 'The bootstrap admin account cannot be deleted.';
+    if (Number(targetUser.has_member_record) === 1) {
+      return t('This user is linked to a member record. Disable the account instead of deleting it.');
+    }
     if (targetUser.role === 'admin' && Number(targetUser.is_active) === 1 && activeAdminCount <= 1) {
       return 'The last active admin account cannot be deleted.';
     }
@@ -378,7 +394,7 @@ export default function UsersPage({
     ].some((value) => String(value ?? '').toLowerCase().includes(normalizedStaffSearch)))
     : universityStaff;
   const selectableUsers = filteredUsers.filter(
-    (u) => u.username !== 'admin' && Number(u.id) !== Number(user.id)
+    (targetUser) => targetUser.username !== 'admin' && Number(targetUser.id) !== Number(user.id)
   );
   const selectableUserIds = selectableUsers.map((u) => Number(u.id));
   const allSelectableUsersSelected =
@@ -501,7 +517,7 @@ export default function UsersPage({
                       <td className="px-3 py-3">{staffRecord.job_title || staffRecord.staff_type}</td>
                       <td className="px-3 py-3">{staffRecord.nationality}</td>
                       <td className="px-3 py-3">{staffRecord.joining_date}</td>
-                      <td className="px-3 py-3 whitespace-nowrap">{Number(staffRecord.monthly_salary).toLocaleString()} ETB</td>
+                      <td className="px-3 py-3 whitespace-nowrap">{formatCurrency(staffRecord.monthly_salary)}</td>
                       <td className="px-3 py-3">{staffRecord.status}</td>
                       <td className="px-3 py-3">
                         {staffRecord.account_user_id
@@ -551,16 +567,18 @@ export default function UsersPage({
           <ShieldCheck size={20} className="text-blue-900" /> {t('Create User Account & Assign Role')}
         </h3>
         <form onSubmit={handleCreateUser} className="space-y-4">
-          <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
-            <p className="text-sm font-semibold text-blue-900">
-              Next Employee ID:{' '}
-              <span className="font-mono">{nextEmployeeIdPreview || 'Loading…'}</span>
-            </p>
-            {employeeIdPreviewError && (
-              <p role="alert" className="mt-1 text-xs text-red-700">{employeeIdPreviewError}</p>
-            )}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {newUser.role !== 'member' && (
+            <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
+              <p className="text-sm font-semibold text-blue-900">
+                Next Employee ID:{' '}
+                <span className="font-mono">{nextEmployeeIdPreview || 'Loading…'}</span>
+              </p>
+              {employeeIdPreviewError && (
+                <p role="alert" className="mt-1 text-xs text-red-700">{employeeIdPreviewError}</p>
+              )}
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Full Name *')}</label>
               <input
@@ -569,6 +587,25 @@ export default function UsersPage({
                 required
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                {t('Phone Number')}{newUser.role === 'member' ? ' *' : ''}
+              </label>
+              <input
+                type="tel"
+                autoComplete="tel"
+                value={newUser.phone_number}
+                onChange={(e) => setNewUser({ ...newUser, phone_number: e.target.value })}
+                required={newUser.role === 'member'}
+                placeholder="0912345678 / +251912345678"
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+              <p className="mt-1 text-xs text-slate-500">
+                {newUser.role === 'member'
+                  ? t('Use the phone number recorded on the approved member profile.')
+                  : t('Phone number is optional for staff accounts.')}
+              </p>
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Username *')}</label>
@@ -596,14 +633,14 @@ export default function UsersPage({
                 onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
               >
-                {ROLES.filter((r) => r.value !== 'member').map((r) => (
+                {ROLES.map((r) => (
                   <option key={r.value} value={r.value}>
                     {t(r.label)}
                   </option>
                 ))}
               </select>
               <p className="mt-1 text-xs text-slate-500">
-                Member accounts are created automatically after Chairperson approval of a membership application.
+                {t('Member accounts require a phone match to an approved member record.')}
               </p>
             </div>
           </div>
@@ -696,6 +733,9 @@ export default function UsersPage({
                 <th className="px-3 py-3">Database ID</th>
                 <th className="px-3 py-3">EMPLOYEE ID</th>
                 <th className="px-3 py-3">{t('Full Name')}</th>
+                <th className="px-3 py-3">{t('Phone Number')}</th>
+                <th className="px-3 py-3">{t('Approved On')}</th>
+                <th className="px-3 py-3">{t('Last Member Update')}</th>
                 <th className="px-3 py-3">{t('Username')}</th>
                 <th className="px-3 py-3">{t('Email')}</th>
                 <th className="px-3 py-3">{t('Role (Editable)')}</th>
@@ -725,6 +765,9 @@ export default function UsersPage({
                   <td className="px-3 py-3">{u.id}</td>
                   <td className="px-3 py-3 font-mono">{u.employee_id || '—'}</td>
                   <td className="px-3 py-3 font-medium">{u.full_name}</td>
+                  <td className="px-3 py-3">{u.phone_number || '—'}</td>
+                  <td className="px-3 py-3">{formatDatabaseDate(u.member_approved_at)}</td>
+                  <td className="px-3 py-3">{formatDatabaseDateTime(u.member_updated_at)}</td>
                   <td className="px-3 py-3">
                     <form
                       onSubmit={(event) => handleSaveUsername(event, u)}
@@ -894,6 +937,17 @@ export default function UsersPage({
                   spellCheck={false}
                   value={editUserForm.email}
                   onChange={(event) => setEditUserForm((form) => ({ ...form, email: event.target.value }))}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-100"
+                />
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                {t('Phone Number')}
+                <input
+                  type="tel"
+                  autoComplete="tel"
+                  required={editUserForm.role === 'member'}
+                  value={editUserForm.phone_number}
+                  onChange={(event) => setEditUserForm((form) => ({ ...form, phone_number: event.target.value }))}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-100"
                 />
               </label>

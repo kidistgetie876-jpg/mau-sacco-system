@@ -9,6 +9,7 @@ import { CALENDAR_MONTHS, getCurrentCalendarPeriod } from '../../utils/calendar'
 import {
   subscribeToSavingInterestPeriodChanges,
 } from '../../utils/savingInterestPeriods';
+import { formatAccountingNumber, formatCurrency, formatEthiopianDate, formatEthiopianTimestamp, getCurrencyUnit } from '../../utils/ethiopianAccounting';
 import { useLanguage } from '../../i18n/useLanguage';
 
 export default function SavingsManagementPage({ user, memberProfile, membersList, settings = [], onRefresh, onNotify }) {
@@ -414,7 +415,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
       onNotify(
         'error',
         Number.isFinite(minimumMonthlySaving)
-          ? `Monthly saving plan must be 0 or at least ${minimumMonthlySaving} ETB.`
+          ? `Monthly saving plan must be 0 or at least ${formatCurrency(minimumMonthlySaving)}.`
           : 'The minimum monthly saving setting is missing. Contact the system administrator.'
       );
       return;
@@ -434,7 +435,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
         return;
       }
       if (monthlyRegularSaving > memberSalary) {
-        onNotify('error', `Monthly saving deduction cannot exceed the member's monthly salary of ${memberSalary.toLocaleString()} ETB.`);
+        onNotify('error', `Monthly saving deduction cannot exceed the member's monthly salary of ${formatCurrency(memberSalary)}.`);
         return;
       }
     }
@@ -488,11 +489,11 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
         String(res.data.credited_at || '').slice(0, 10);
       const runDate = res.data.effective_date || 'unknown';
       const dateSummary = res.data.members_credited > 0
-        ? `Credited on ${periodCreditedDate || runDate}.`
-        : `No members credited on ${runDate}.`;
+        ? `Credited on ${formatEthiopianDate(periodCreditedDate || runDate)}.`
+        : `No members credited on ${runDate === 'unknown' ? runDate : formatEthiopianDate(runDate)}.`;
       onNotify(
         'success',
-        `${res.data.message} ${dateSummary} Total interest credited: ${res.data.total_interest_etb} ETB.`
+        `${res.data.message} ${dateSummary} Total interest credited: ${formatCurrency(res.data.total_interest_etb)}.`
       );
       if (res.data.period_queue) setInterestPeriodQueue(res.data.period_queue);
       try {
@@ -528,13 +529,13 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                 {t('Interest run verification')} · {lastInterestRun.period}
               </h2>
               <p className="mt-1 text-xs text-slate-600">
-                {t('Run completed')} {lastInterestRun.run_at ? new Date(lastInterestRun.run_at).toLocaleString() : ''}
+                {t('Run completed')} {lastInterestRun.run_at ? formatEthiopianTimestamp(lastInterestRun.run_at) : ''}
               </p>
             </div>
             <div className="text-right">
               <p className="text-xs font-semibold uppercase text-slate-500">{t('SACCO fund expense')}</p>
               <p className="text-lg font-bold text-emerald-800">
-                {Number(lastInterestRun.treasury_expense_etb ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+                {formatCurrency(lastInterestRun.treasury_expense_etb ?? 0)}
               </p>
               <p className="text-xs text-slate-600">
                 {lastInterestRun.treasury_expense_recorded
@@ -547,10 +548,10 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
             <p><span className="text-slate-500">{t('Members credited')}</span><br /><strong>{lastInterestRun.members_credited}</strong></p>
             <p><span className="text-slate-500">{t('Members eligible')}</span><br /><strong>{lastInterestRun.members_eligible ?? lastInterestRun.members_credited}</strong></p>
             <p><span className="text-slate-500">{t('Members skipped')}</span><br /><strong>{lastInterestRun.members_skipped}</strong></p>
-            <p><span className="text-slate-500">{t('Total interest credited')}</span><br /><strong>{Number(lastInterestRun.total_interest_etb ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</strong></p>
-            <p><span className="text-slate-500">{t('Authorized Start Date')}</span><br /><strong>{lastInterestRun.interest_start_date}</strong></p>
-            <p><span className="text-slate-500">{t('End Date')}</span><br /><strong>{lastInterestRun.interest_end_date}</strong></p>
-            <p><span className="text-slate-500">{t('Interest Credited Date')}</span><br /><strong>{lastInterestRun.interest_credited_date}</strong></p>
+            <p><span className="text-slate-500">{t('Total interest credited')}</span><br /><strong>{formatCurrency(lastInterestRun.total_interest_etb ?? 0)}</strong></p>
+            <p><span className="text-slate-500">{t('Authorized Start Date')}</span><br /><strong>{formatEthiopianDate(lastInterestRun.interest_start_date)}</strong></p>
+            <p><span className="text-slate-500">{t('End Date')}</span><br /><strong>{formatEthiopianDate(lastInterestRun.interest_end_date)}</strong></p>
+            <p><span className="text-slate-500">{t('Interest Credited Date')}</span><br /><strong>{formatEthiopianDate(lastInterestRun.interest_credited_date)}</strong></p>
           </div>
           {(lastInterestRun.eligible_member_details || lastInterestRun.credited_member_details || []).length ? (
             <div className="overflow-x-auto border-t border-slate-200">
@@ -573,12 +574,12 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                       <td className="py-2 pr-3 font-medium text-slate-800">
                         {member.full_name} <span className="text-slate-500">({member.member_code})</span>
                       </td>
-                      <td className="py-2 pr-3">{member.start_date || lastInterestRun.interest_start_date || '—'}</td>
-                      <td className="py-2 pr-3">{member.end_date || lastInterestRun.interest_end_date || '—'}</td>
+                      <td className="py-2 pr-3">{formatEthiopianDate(member.start_date || lastInterestRun.interest_start_date)}</td>
+                      <td className="py-2 pr-3">{formatEthiopianDate(member.end_date || lastInterestRun.interest_end_date)}</td>
                       <td className="py-2 pr-3 text-right">{member.eligible_days}</td>
-                      <td className="py-2 pr-3 text-right">{Number(member.balance_before_etb).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                      <td className="py-2 pr-3 text-right font-semibold text-emerald-800">{Number(member.interest_etb).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                      <td className="py-2 text-right">{Number(member.balance_after_etb).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                      <td className="py-2 pr-3 text-right">{formatCurrency(member.balance_before_etb)}</td>
+                      <td className="py-2 pr-3 text-right font-semibold text-emerald-800">{formatCurrency(member.interest_etb)}</td>
+                      <td className="py-2 text-right">{formatCurrency(member.balance_after_etb)}</td>
                       <td className="py-2 text-right">{member.credited === false ? t('Not credited (rounded to zero)') : t('Credited')}</td>
                     </tr>
                   ))}
@@ -608,31 +609,31 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
             <div className="rounded-lg bg-white/10 p-3">
               <p className="text-xs font-medium text-blue-100">{t('Monthly Salary')}</p>
               <p className="mt-1 text-lg font-bold">
-                {Number(selectedMemberData.monthly_salary ?? 0).toLocaleString()} ETB
+                {formatCurrency(selectedMemberData.monthly_salary ?? 0)}
               </p>
             </div>
             <div className="rounded-lg bg-white/10 p-3">
               <p className="text-xs font-medium text-blue-100">{t('Planned Monthly Saving')}</p>
               <p className="mt-1 text-lg font-bold">
-                {Number(selectedMemberData.monthly_regular_saving ?? 0).toLocaleString()} ETB
+                {formatCurrency(selectedMemberData.monthly_regular_saving ?? 0)}
               </p>
             </div>
             <div className="rounded-lg bg-white/10 p-3">
               <p className="text-xs font-medium text-blue-100">{t('Regular Savings Balance')}</p>
               <p className="mt-1 text-lg font-bold">
-                {Number(selectedMemberData.regular_saving_balance ?? 0).toLocaleString()} ETB
+                {formatCurrency(selectedMemberData.regular_saving_balance ?? 0)}
               </p>
             </div>
             <div className="rounded-lg bg-white/10 p-3">
               <p className="text-xs font-medium text-blue-100">{t('Non-Regular Savings Balance')}</p>
               <p className="mt-1 text-lg font-bold">
-                {Number(selectedMemberData.non_regular_saving_balance ?? 0).toLocaleString()} ETB
+                {formatCurrency(selectedMemberData.non_regular_saving_balance ?? 0)}
               </p>
             </div>
             <div className="rounded-lg bg-white/10 p-3">
               <p className="text-xs font-medium text-blue-100">{t('Total (አጠቃላይ ድምር)')}</p>
               <p className="mt-1 text-lg font-bold">
-                {selectedMemberCombinedTotal.toLocaleString()} ETB
+                {formatCurrency(selectedMemberCombinedTotal)}
               </p>
             </div>
             <div className="rounded-lg bg-white/10 p-3">
@@ -770,11 +771,11 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                     <thead className="sticky top-0 z-10 bg-slate-50 text-[10px] uppercase text-slate-600">
                       <tr>
                         <th className="min-w-[220px] whitespace-nowrap px-3 py-2">Member</th>
-                        <th className="min-w-[145px] whitespace-nowrap px-3 py-2 text-right">Saving (ETB)</th>
+                        <th className="min-w-[145px] whitespace-nowrap px-3 py-2 text-right">Saving ({getCurrencyUnit()})</th>
                         <th className="min-w-[115px] whitespace-nowrap px-3 py-2">Start Date</th>
                         <th className="min-w-[115px] whitespace-nowrap px-3 py-2">End Date</th>
                         <th className="min-w-[80px] whitespace-nowrap px-3 py-2 text-right">Days</th>
-                        <th className="min-w-[155px] whitespace-nowrap px-3 py-2 text-right">Interest (ETB)</th>
+                        <th className="min-w-[155px] whitespace-nowrap px-3 py-2 text-right">Interest ({getCurrencyUnit()})</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -784,12 +785,12 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                             {member.full_name} <span className="text-slate-500">({member.member_code})</span>
                           </td>
                           <td className="whitespace-nowrap px-3 py-2 text-right">
-                            {Number(member.saving_amount_etb ?? member.balance_before_etb).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            {formatCurrency(member.saving_amount_etb ?? member.balance_before_etb)}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2">{member.start_date}</td>
-                          <td className="whitespace-nowrap px-3 py-2">{member.end_date}</td>
+                          <td className="whitespace-nowrap px-3 py-2">{formatEthiopianDate(member.start_date)}</td>
+                          <td className="whitespace-nowrap px-3 py-2">{formatEthiopianDate(member.end_date)}</td>
                           <td className="whitespace-nowrap px-3 py-2 text-right">{member.eligible_days}</td>
-                          <td className="whitespace-nowrap px-3 py-2 text-right font-semibold">{Number(member.interest_etb).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</td>
+                          <td className="whitespace-nowrap px-3 py-2 text-right font-semibold">{formatCurrency(member.interest_etb)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -834,7 +835,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
           <h3 className="text-lg font-bold text-slate-800">{t('Buy Share / Share Capital')}</h3>
           <p className="mt-1 text-sm text-slate-600">
             {Number.isFinite(sharePrice) && sharePrice > 0
-              ? `Each share costs ${sharePrice.toLocaleString()} ETB. Create a system bank slip; the Accountant confirms the deposit before balances update.`
+              ? `Each share costs ${formatCurrency(sharePrice)}. Create a system bank slip; the Accountant confirms the deposit before balances update.`
               : 'The share price is unavailable. Please contact an accountant before purchasing.'}
           </p>
           <OfficialBankAccount settings={settings} className="mt-4" />
@@ -848,11 +849,11 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">{t('Current Share Capital')}</p>
               <p className="mt-1 text-lg font-bold text-indigo-900">
-                {selectedMemberShareBalance.toLocaleString()} ETB
+                {formatCurrency(selectedMemberShareBalance)}
               </p>
             </div>
             <p className="text-sm font-semibold text-indigo-800">
-              {selectedMemberShareCount.toLocaleString()} {selectedMemberShareCount === 1 ? t('share') : t('shares')} {t('owned')}
+              {formatAccountingNumber(selectedMemberShareCount)} {selectedMemberShareCount === 1 ? t('share') : t('shares')} {t('owned')}
             </p>
           </div>
           <form onSubmit={handleSharePurchase} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -872,9 +873,9 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
                 className="w-full cursor-not-allowed rounded-lg border border-slate-300 bg-slate-100 px-3 py-2 text-sm"
               />
               <p className="mt-1 text-xs font-semibold text-slate-600">
-                {t('Committed Shares')}: {requestedShareQuantity.toLocaleString()} {requestedShareQuantity === 1 ? t('share') : t('shares')} (
+                {t('Committed Shares')}: {formatAccountingNumber(requestedShareQuantity)} {requestedShareQuantity === 1 ? t('share') : t('shares')} (
                 {Number.isFinite(sharePrice) && sharePrice > 0
-                  ? `${(requestedShareQuantity * sharePrice).toLocaleString()} ETB`
+                  ? formatCurrency(requestedShareQuantity * sharePrice)
                   : '—'}
                 )
               </p>
@@ -892,7 +893,7 @@ export default function SavingsManagementPage({ user, memberProfile, membersList
               })}</span>
               <span>
                 {Number.isFinite(sharePrice) && sharePrice > 0 && Number.isSafeInteger(requestedShareQuantity) && requestedShareQuantity >= 1
-                  ? `${(requestedShareQuantity * sharePrice).toLocaleString()} ETB`
+                  ? formatCurrency(requestedShareQuantity * sharePrice)
                   : '—'}
               </span>
             </div>

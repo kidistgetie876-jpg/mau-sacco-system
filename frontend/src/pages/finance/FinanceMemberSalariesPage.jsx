@@ -3,11 +3,9 @@ import { Link } from 'react-router-dom';
 import api from '../../api/client';
 import { useLanguage } from '../../i18n/useLanguage';
 import { getCurrentCalendarPeriod } from '../../utils/calendar';
+import { formatCurrency, getCurrencyUnit } from '../../utils/ethiopianAccounting';
 
-const formatEtb = (value) => Number(value || 0).toLocaleString(undefined, {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+const formatEtb = (value) => formatCurrency(value);
 
 export default function FinanceMemberSalariesPage() {
   const { t } = useLanguage();
@@ -106,7 +104,7 @@ export default function FinanceMemberSalariesPage() {
                         <dd className="mt-1 font-semibold text-slate-900">{row.full_name || '—'}</dd>
                       </div>
                       <div>
-                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Monthly Salary (ETB)')}</dt>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Monthly Salary')} ({getCurrencyUnit()})</dt>
                         <dd className="mt-1 font-semibold tabular-nums text-slate-900">
                           {hasSalary ? formatEtb(salary) : t('Not set')}
                         </dd>
@@ -117,23 +115,23 @@ export default function FinanceMemberSalariesPage() {
                     <h2 className="mb-3 text-sm font-bold text-emerald-950">{t('Salary Deductions')}</h2>
                     <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
                       <div>
-                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Share Deduction (ETB)')}</dt>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Share Deduction')} ({getCurrencyUnit()})</dt>
                         <dd className="mt-1 font-semibold tabular-nums text-slate-900">{formatEtb(row.share_amount)}</dd>
                       </div>
                       <div>
-                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Regular Saving Deduction (ETB)')}</dt>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Regular Saving Deduction')} ({getCurrencyUnit()})</dt>
                         <dd className="mt-1 font-semibold tabular-nums text-slate-900">{formatEtb(row.saving_amount)}</dd>
                       </div>
                       <div>
-                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Loan Repayment (ETB)')}</dt>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Loan Repayment')} ({getCurrencyUnit()})</dt>
                         <dd className="mt-1 font-semibold tabular-nums text-slate-900">{formatEtb(row.loan_repayment_amount)}</dd>
                       </div>
                       <div>
-                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Total Deduction (ETB)')}</dt>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Total Deduction')} ({getCurrencyUnit()})</dt>
                         <dd className="mt-1 font-bold tabular-nums text-blue-900">{formatEtb(totalDeduction)}</dd>
                       </div>
                       <div>
-                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Remaining Salary (ETB)')}</dt>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('Remaining Salary')} ({getCurrencyUnit()})</dt>
                         <dd className="mt-1 font-bold tabular-nums text-emerald-900">
                           {hasSalary ? formatEtb(salary - totalDeduction) : '—'}
                         </dd>

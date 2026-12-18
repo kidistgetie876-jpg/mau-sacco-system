@@ -44,6 +44,7 @@ function unlinkUserReferences(userId) {
 function deleteMemberRecords(memberId, actorUserId, { deleteLinkedUser = true } = {}) {
   db.prepare('DELETE FROM member_transaction_requests WHERE member_id = ?').run(memberId);
   db.prepare('DELETE FROM saving_withdrawal_requests WHERE member_id = ?').run(memberId);
+  db.prepare('DELETE FROM saving_amount_change_requests WHERE member_id = ?').run(memberId);
   db.prepare('DELETE FROM bank_slips WHERE member_id = ?').run(memberId);
   db.prepare('DELETE FROM financial_vouchers WHERE member_id = ?').run(memberId);
   db.prepare('DELETE FROM payroll_approval_items WHERE member_id = ?').run(memberId);

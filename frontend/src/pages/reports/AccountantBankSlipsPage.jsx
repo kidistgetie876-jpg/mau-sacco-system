@@ -6,6 +6,7 @@ import PayrollDepositProof from '../../components/PayrollDepositProof';
 import SystemBankSlipReceipt from '../../components/SystemBankSlipReceipt';
 import NonRegularSavingDepositReview from '../../components/NonRegularSavingDepositReview';
 import { useLanguage } from '../../i18n/useLanguage';
+import { formatCurrency, formatEthiopianTimestamp, getCurrencyUnit } from '../../utils/ethiopianAccounting';
 
 const SYSTEM_REFERENCE_RE = /^CBE-REF-\d{8}-\d{4}$/;
 
@@ -16,19 +17,9 @@ const formatPayrollDeductionType = (value) => ({
   loan_repayment: 'Loan Repayment',
 }[value] || 'Legacy payroll');
 
-const formatEtb = (value) => {
-  if (value === null || value === undefined || value === '') return '—';
-  const amount = Number(value);
-  return Number.isFinite(amount)
-    ? `${amount.toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`
-    : '—';
-};
+const formatEtb = (value) => formatCurrency(value);
 
-const formatDate = (value) => {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString();
-};
+const formatDate = (value) => formatEthiopianTimestamp(value);
 
 const isValidSystemSlip = (slip) => (
   slip
@@ -425,7 +416,7 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
 
           <form onSubmit={handleVerify} className="mt-5 grid gap-4 md:grid-cols-2">
             <label className="text-sm font-medium text-slate-700">
-              Amount confirmed on CBE statement (ETB)
+              Amount confirmed on CBE statement ({getCurrencyUnit()})
               <input
                 type="number"
                 min="0.01"
@@ -529,12 +520,12 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
                 <thead className="bg-slate-50 text-xs uppercase text-slate-600">
                   <tr>
                     <th className="px-3 py-3">Member ID &amp; Full Name</th>
-                    <th className="px-3 py-3 text-right">Monthly Salary (ETB)</th>
-                    <th className="px-3 py-3 text-right">Share Deduction (ETB)</th>
-                    <th className="px-3 py-3 text-right">Regular Saving Deduction (ETB)</th>
-                    <th className="px-3 py-3 text-right">Loan Repayment (ETB)</th>
-                    <th className="px-3 py-3 text-right">Total Deduction (ETB)</th>
-                    <th className="px-3 py-3 text-right">Net Salary After Deduction (ETB)</th>
+                    <th className="px-3 py-3 text-right">Monthly Salary ({getCurrencyUnit()})</th>
+                    <th className="px-3 py-3 text-right">Share Deduction ({getCurrencyUnit()})</th>
+                    <th className="px-3 py-3 text-right">Regular Saving Deduction ({getCurrencyUnit()})</th>
+                    <th className="px-3 py-3 text-right">Loan Repayment ({getCurrencyUnit()})</th>
+                    <th className="px-3 py-3 text-right">Total Deduction ({getCurrencyUnit()})</th>
+                    <th className="px-3 py-3 text-right">Net Salary After Deduction ({getCurrencyUnit()})</th>
                     <th className="px-3 py-3">Status / Actions</th>
                   </tr>
                 </thead>
@@ -568,7 +559,7 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
                           {salary === null ? '—' : formatEtb(Math.max(0, salary - priorDeduction - total))}
                           {priorDeduction > 0 && (
                             <span className="block text-[10px] text-slate-500">
-                              Prior: {formatEtb(priorDeduction)} ETB
+                              Prior: {formatEtb(priorDeduction)}
                             </span>
                           )}
                         </td>
@@ -593,7 +584,7 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
           </div>
           <form onSubmit={(event) => handlePayrollReview(event, 'approve')} className="mt-5 grid gap-4 md:grid-cols-2">
             <label className="text-sm font-medium text-slate-700">
-              Bank statement amount confirmed by Accountant (ETB)
+              Bank statement amount confirmed by Accountant ({getCurrencyUnit()})
               <input
                 type="number"
                 min="0.01"
@@ -698,12 +689,12 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
                       <thead className="bg-slate-50 text-xs uppercase text-slate-600">
                         <tr>
                           <th className="px-3 py-3">Member ID &amp; Full Name</th>
-                          <th className="px-3 py-3 text-right">Monthly Salary (ETB)</th>
-                          <th className="px-3 py-3 text-right">Share Deduction (ETB)</th>
-                          <th className="px-3 py-3 text-right">Regular Saving Deduction (ETB)</th>
-                          <th className="px-3 py-3 text-right">Loan Repayment (ETB)</th>
-                          <th className="px-3 py-3 text-right">Total Deducted (ETB)</th>
-                          <th className="px-3 py-3 text-right">Remaining Salary (ETB)</th>
+                          <th className="px-3 py-3 text-right">Monthly Salary ({getCurrencyUnit()})</th>
+                          <th className="px-3 py-3 text-right">Share Deduction ({getCurrencyUnit()})</th>
+                          <th className="px-3 py-3 text-right">Regular Saving Deduction ({getCurrencyUnit()})</th>
+                          <th className="px-3 py-3 text-right">Loan Repayment ({getCurrencyUnit()})</th>
+                          <th className="px-3 py-3 text-right">Total Deducted ({getCurrencyUnit()})</th>
+                          <th className="px-3 py-3 text-right">Remaining Salary ({getCurrencyUnit()})</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -736,7 +727,7 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
                                 {salary === null ? '—' : formatEtb(Math.max(0, salary - priorDeduction - total))}
                                 {priorDeduction > 0 && (
                                   <span className="block text-[10px] text-slate-500">
-                                    Prior: {formatEtb(priorDeduction)} ETB
+                                    Prior: {formatEtb(priorDeduction)}
                                   </span>
                                 )}
                               </td>
@@ -753,7 +744,7 @@ export default function AccountantBankSlipsPage({ settings = [], onNavigate, onN
                   className="mt-5 grid gap-4 md:grid-cols-2"
                 >
                   <label className="text-sm font-medium text-slate-700">
-                    Bank statement amount confirmed by Accountant (ETB)
+                    Bank statement amount confirmed by Accountant ({getCurrencyUnit()})
                     <input
                       type="number"
                       min="0.01"

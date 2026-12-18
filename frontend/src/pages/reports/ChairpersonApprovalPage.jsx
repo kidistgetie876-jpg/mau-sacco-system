@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import api from '../../api/client';
 import { useLanguage } from '../../i18n/useLanguage';
+import { formatCurrency, formatEthiopianDate } from '../../utils/ethiopianAccounting';
 
 export default function ChairpersonApprovalPage({ user, onNotify }) {
   const { t } = useLanguage();
@@ -180,17 +181,17 @@ export default function ChairpersonApprovalPage({ user, onNotify }) {
                       ['Gender', application.gender],
                       ['Department', application.department],
                       ['Job title', application.job_title],
-                      ['Monthly salary', `${Number(application.monthly_salary || 0).toLocaleString()} ETB`],
+                      ['Monthly salary', formatCurrency(application.monthly_salary)],
                       ['Verified monthly salary', application.verified_monthly_salary == null
                         ? '—'
-                        : `${Number(application.verified_monthly_salary).toLocaleString()} ETB`],
+                        : formatCurrency(application.verified_monthly_salary)],
                       ['Interest preference', application.interest_preference],
                       ['Address', [application.zone, application.woreda, application.kebele, application.house_no].filter(Boolean).join(', ')],
                       ['Monthly saving', application.monthly_saving_percentage != null
                         ? `${application.monthly_saving_percentage}% of salary`
-                        : `${Number(application.monthly_regular_saving || 0).toLocaleString()} ETB`],
-                      ['Requested shares', `${application.requested_share_count} (${Number(application.requested_share_amount || 0).toLocaleString()} ETB)`],
-                      ['Registration fee', `${Number(application.registration_fee || 0).toLocaleString()} ETB`],
+                        : formatCurrency(application.monthly_regular_saving)],
+                      ['Requested shares', `${application.requested_share_count} (${formatCurrency(application.requested_share_amount)})`],
+                      ['Registration fee', formatCurrency(application.registration_fee)],
                       ['Beneficiary', `${application.beneficiary_name || '—'}${application.beneficiary_relation ? ` · ${application.beneficiary_relation}` : ''}`],
                       ['Verified staff phone', application.verified_phone_number || '—'],
                       ['Verified staff status', application.staff_status || 'Not found'],
@@ -268,7 +269,7 @@ export default function ChairpersonApprovalPage({ user, onNotify }) {
                 <div>
                   <h2 className="font-bold text-slate-900">{request.member_name} · {request.member_code}</h2>
                   <p className="mt-1 text-sm text-slate-600">
-                    {t('Requested')}: {Number(request.amount).toLocaleString()} ETB · {request.requested_date}
+                    {t('Requested')}: {formatCurrency(request.amount)} · {formatEthiopianDate(request.requested_date)}
                   </p>
                 </div>
                 <span className={`rounded-full px-3 py-1 text-xs font-semibold ${
@@ -284,7 +285,7 @@ export default function ChairpersonApprovalPage({ user, onNotify }) {
                 <p className="mt-1 whitespace-pre-wrap text-slate-700">{request.reason}</p>
               </div>
               <p className="mt-3 text-sm text-slate-600">
-                {t('Requested amount')}: {Number(request.amount).toLocaleString()} ETB
+                {t('Requested amount')}: {formatCurrency(request.amount)}
               </p>
               <p role="status" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
                 {t('Regular Saving withdrawals are not permitted. Use the Non-Regular Saving transaction workflow instead. This legacy request cannot be approved or paid.')}
