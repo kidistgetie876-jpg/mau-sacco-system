@@ -1,5 +1,8 @@
 /.env
 backend/uploads/bank-slips/
 /backend/node_modules/
-/backend/database/mau_sacco.db-shm
-/backend/database/mau_sacco.db-wal
+/backend/database/*.db-shm
+/backend/database/*.db-wal
+/backend/database/**/*.db-shm
+/backend/database/**/*.db-wal
+*.bak

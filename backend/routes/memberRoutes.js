@@ -131,12 +131,29 @@ function findUsernameConflict(username) {
   return pendingApplication ? { id: null, is_pending_application: 1 } : null;
 }
 
+function nullableNumber(value) {
+  if (value == null || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
 function getPendingMembershipApplications() {
   return db.prepare(`
-    SELECT m.*, COALESCE(u.username, m.application_username) AS username,
-      s.phone_number AS verified_phone_number,
-      s.monthly_salary AS verified_monthly_salary,
-      s.status AS staff_status
+    SELECT m.id, m.member_code, m.full_name, m.employee_id,
+      COALESCE(u.username, m.application_username) AS username,
+      m.joined_at AS submitted_at, m.status, m.phone, m.gender, m.department,
+      m.job_title, m.monthly_salary, s.monthly_salary AS verified_monthly_salary,
+      m.interest_preference, m.zone, m.woreda, m.town, m.kebele, m.house_no,
+      m.monthly_regular_saving AS monthly_saving,
+      m.monthly_saving_percentage,
+      m.requested_share_count AS requested_shares_count,
+      m.requested_share_amount AS requested_shares_amount,
+      m.registration_fee, m.beneficiary_name, m.beneficiary_relation,
+      s.phone_number AS verified_staff_phone,
+      s.status AS verified_staff_status,
+      m.id_card_photo AS front_id_photo_url,
+      m.back_id_photo AS back_id_photo_url,
+      m.selfie_photo AS live_selfie_photo_url
     FROM members m
     LEFT JOIN users u ON u.id = m.user_id
     LEFT JOIN university_staff s
@@ -144,9 +161,43 @@ function getPendingMembershipApplications() {
     WHERE m.status = 'pending'
     ORDER BY m.joined_at ASC, m.id ASC
   `).all().map((row) => {
-    const application = { ...row };
-    delete application.application_password_hash;
-    delete application.application_username;
+    const application = {
+      id: row.id,
+      member_code: row.member_code,
+      full_name: row.full_name,
+      employee_id: row.employee_id,
+      username: row.username,
+      submitted_at: row.submitted_at,
+      status: row.status,
+      phone: row.phone,
+      gender: row.gender,
+      department: row.department,
+      job_title: row.job_title,
+      monthly_salary: nullableNumber(row.monthly_salary),
+      verified_monthly_salary: nullableNumber(row.verified_monthly_salary),
+      interest_preference: row.interest_preference,
+      address: {
+        zone: row.zone || null,
+        woreda: row.woreda || null,
+        town: row.town || null,
+        kebele: row.kebele || null,
+        house_no: row.house_no || null,
+      },
+      monthly_saving: nullableNumber(row.monthly_saving),
+      monthly_saving_percentage: nullableNumber(row.monthly_saving_percentage),
+      requested_shares_count: nullableNumber(row.requested_shares_count),
+      requested_shares_amount: nullableNumber(row.requested_shares_amount),
+      registration_fee: nullableNumber(row.registration_fee),
+      beneficiary: {
+        name: row.beneficiary_name || null,
+        relation: row.beneficiary_relation || null,
+      },
+      verified_staff_phone: row.verified_staff_phone,
+      verified_staff_status: row.verified_staff_status,
+      front_id_photo_url: row.front_id_photo_url || null,
+      back_id_photo_url: row.back_id_photo_url || null,
+      live_selfie_photo_url: row.live_selfie_photo_url || null,
+    };
     return {
       ...application,
       approval_eligible: Boolean(

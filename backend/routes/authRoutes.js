@@ -187,7 +187,12 @@ function addMemberSalarySummary(memberProfile) {
 function logSmtpError(context, error) {
   console.error(context, {
     code: error?.code,
+    causeCode: error?.cause?.code,
   });
+}
+
+function isSmtpConfigurationError(error) {
+  return ['SMTP_NOT_CONFIGURED', 'SMTP_CA_CERT_UNREADABLE'].includes(error?.code);
 }
 
 async function sendPasswordResetCode(email, code) {
@@ -276,11 +281,27 @@ async function requestPasswordReset(req, res) {
   try {
     await sendPasswordResetCode(email, code);
   } catch (error) {
+    if (
+      isSmtpConfigurationError(error) &&
+      process.env.NODE_ENV !== 'production' &&
+      process.env.PASSWORD_RESET_DEV_MODE === 'true'
+    ) {
+      return res.json({
+        message: 'SMTP is not configured. Use this development-only reset code to continue.',
+        development_code: code,
+      });
+    }
+
     db.prepare('DELETE FROM password_reset_codes WHERE user_id = ? AND code_hash = ?')
       .run(targetUser.id, codeHash);
     logSmtpError('[password-reset] Failed to send verification code:', error);
     return res.status(error.statusCode || 503).json({
-      error: 'Unable to send a password reset email right now. Check the email service configuration or try again later.',
+      code: error.code || 'SMTP_SEND_FAILED',
+      error: isSmtpConfigurationError(error) && process.env.NODE_ENV !== 'production'
+        ? error.code === 'SMTP_CA_CERT_UNREADABLE'
+          ? 'The configured SMTP_CA_CERT file cannot be read. Correct or remove that setting, or set PASSWORD_RESET_DEV_MODE=true for local development.'
+          : 'SMTP is not configured. Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS and SMTP_FROM, or set PASSWORD_RESET_DEV_MODE=true for local development.'
+        : 'Unable to send a password reset email right now. Check the email service configuration or try again later.',
     });
   }
 

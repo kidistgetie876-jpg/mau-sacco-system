@@ -389,6 +389,16 @@ function updateUserAccount(req, res) {
         db.exec('ROLLBACK');
         return res.status(409).json({ error: 'That employee ID is already assigned to another user.' });
       }
+      const duplicateStaffEmployeeId = db.prepare(`
+        SELECT id FROM university_staff
+        WHERE lower(trim(employee_id)) = lower(trim(?))
+          AND (user_id IS NULL OR user_id != ?)
+        LIMIT 1
+      `).get(employeeId, userId);
+      if (duplicateStaffEmployeeId) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'That employee ID is already assigned to a university staff record.' });
+      }
     }
 
     const linkedMember = db.prepare(`

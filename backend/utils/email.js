@@ -26,7 +26,16 @@ async function sendSmtpMail({ to, subject, text, html }) {
 
   const tlsOptions = { rejectUnauthorized: true };
   const caFile = process.env.SMTP_CA_CERT?.trim();
-  if (caFile) tlsOptions.ca = [...tls.rootCertificates, fs.readFileSync(caFile)];
+  if (caFile) {
+    try {
+      tlsOptions.ca = [...tls.rootCertificates, fs.readFileSync(caFile)];
+    } catch (cause) {
+      const error = new Error('The configured SMTP_CA_CERT file cannot be read.', { cause });
+      error.statusCode = 503;
+      error.code = 'SMTP_CA_CERT_UNREADABLE';
+      throw error;
+    }
+  }
 
   const transporter = nodemailer.createTransport({
     host: config.host,

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import api from '../../api/client';
 import { useLanguage } from '../../i18n/useLanguage';
-import { formatCurrency, formatEthiopianDate } from '../../utils/ethiopianAccounting';
+import { formatCurrency, formatEthiopianDate, formatEthiopianTimestamp } from '../../utils/ethiopianAccounting';
 
 export default function ChairpersonApprovalPage({ user, onNotify }) {
   const { t } = useLanguage();
@@ -155,24 +155,21 @@ export default function ChairpersonApprovalPage({ user, onNotify }) {
               {membershipRequests.map((application) => (
                 <article key={application.id} className="rounded-lg border border-slate-200 p-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h3 className="font-bold text-slate-900">
-                        {application.full_name} · {application.member_code}
-                      </h3>
-                      <p className="mt-1 text-sm text-slate-600">
-                        Employee ID: {application.employee_id} · Username: {application.username || '—'}
-                      </p>
-                      <p className="text-sm text-slate-600">
-                        Submitted: {application.joined_at || '—'}
-                      </p>
-                    </div>
-                    <span className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                      application.approval_eligible
-                        ? 'bg-amber-100 text-amber-900'
-                        : 'bg-red-100 text-red-800'
-                    }`}>
-                      {application.approval_eligible ? 'Pending review' : 'Staff details need re-verification'}
-                    </span>
+                    <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                      {[
+                        ['Member code', application.member_code],
+                        ['Full name', application.full_name],
+                        ['Employee ID', application.employee_id],
+                        ['Username', application.username],
+                        ['Submitted', formatEthiopianTimestamp(application.submitted_at)],
+                        ['Status', application.status],
+                      ].map(([label, value]) => (
+                        <div key={label}>
+                          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</dt>
+                          <dd className="mt-1 break-words font-medium text-slate-900">{value || '—'}</dd>
+                        </div>
+                      ))}
+                    </dl>
                   </div>
 
                   <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
@@ -181,20 +178,39 @@ export default function ChairpersonApprovalPage({ user, onNotify }) {
                       ['Gender', application.gender],
                       ['Department', application.department],
                       ['Job title', application.job_title],
-                      ['Monthly salary', formatCurrency(application.monthly_salary)],
+                      ['Monthly salary', formatCurrency(application.monthly_salary, 'en')],
                       ['Verified monthly salary', application.verified_monthly_salary == null
                         ? '—'
-                        : formatCurrency(application.verified_monthly_salary)],
+                        : formatCurrency(application.verified_monthly_salary, 'en')],
                       ['Interest preference', application.interest_preference],
-                      ['Address', [application.zone, application.woreda, application.kebele, application.house_no].filter(Boolean).join(', ')],
-                      ['Monthly saving', application.monthly_saving_percentage != null
-                        ? `${application.monthly_saving_percentage}% of salary`
-                        : formatCurrency(application.monthly_regular_saving)],
-                      ['Requested shares', `${application.requested_share_count} (${formatCurrency(application.requested_share_amount)})`],
-                      ['Registration fee', formatCurrency(application.registration_fee)],
-                      ['Beneficiary', `${application.beneficiary_name || '—'}${application.beneficiary_relation ? ` · ${application.beneficiary_relation}` : ''}`],
-                      ['Verified staff phone', application.verified_phone_number || '—'],
-                      ['Verified staff status', application.staff_status || 'Not found'],
+                      ['Monthly saving', formatCurrency(application.monthly_saving, 'en')],
+                      ['Monthly saving percentage', application.monthly_saving_percentage == null
+                        ? '—'
+                        : `${application.monthly_saving_percentage}%`],
+                      ['Requested shares count', application.requested_shares_count],
+                      ['Requested shares amount', formatCurrency(application.requested_shares_amount, 'en')],
+                      ['Registration fee', formatCurrency(application.registration_fee, 'en')],
+                      ['Verified staff phone', application.verified_staff_phone],
+                      ['Verified staff status', application.verified_staff_status],
+                    ].map(([label, value]) => (
+                      <div key={label} className="rounded-md bg-slate-50 px-3 py-2">
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</dt>
+                        <dd className="mt-1 break-words text-slate-800">
+                          {value == null || value === '' ? '—' : value}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+
+                  <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+                    {[
+                      ['Zone', application.address?.zone],
+                      ['Woreda', application.address?.woreda],
+                      ['Town', application.address?.town],
+                      ['Kebele', application.address?.kebele],
+                      ['House number', application.address?.house_no],
+                      ['Beneficiary name', application.beneficiary?.name],
+                      ['Beneficiary relation', application.beneficiary?.relation],
                     ].map(([label, value]) => (
                       <div key={label} className="rounded-md bg-slate-50 px-3 py-2">
                         <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</dt>
@@ -205,9 +221,9 @@ export default function ChairpersonApprovalPage({ user, onNotify }) {
 
                   <div className="mt-4 grid gap-3 sm:grid-cols-3">
                     {[
-                      ['Front of staff ID', application.id_card_photo],
-                      ['Back of staff ID', application.back_id_photo],
-                      ['Live selfie', application.selfie_photo],
+                      ['Front of staff ID', application.front_id_photo_url],
+                      ['Back of staff ID', application.back_id_photo_url],
+                      ['Live selfie', application.live_selfie_photo_url],
                     ].map(([label, photo]) => (
                       <figure key={label} className="rounded-md border border-slate-200 bg-slate-50 p-2">
                         <figcaption className="mb-2 text-xs font-semibold text-slate-700">{label}</figcaption>
@@ -230,6 +246,11 @@ export default function ChairpersonApprovalPage({ user, onNotify }) {
                       This application no longer exactly matches an active university staff record. Do not approve it.
                     </p>
                   )}
+                  <p className={`mt-3 text-sm font-semibold ${
+                    application.approval_eligible ? 'text-amber-900' : 'text-red-800'
+                  }`}>
+                    Eligibility: {application.approval_eligible ? 'Pending review' : 'Staff details need re-verification'}
+                  </p>
                   <div className="mt-4 flex flex-wrap gap-2">
                     <button
                       type="button"

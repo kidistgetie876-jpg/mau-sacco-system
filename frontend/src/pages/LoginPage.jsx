@@ -189,7 +189,9 @@ export default function LoginPage({ onLogin }) {
     try {
       const response = await api.post('/auth/forgot-password', { email: adminResetEmail });
       setAdminResetStep('verify');
-      setAdminResetNotice(response.data.message);
+      setAdminResetNotice(response.data.development_code
+        ? `${response.data.message} Development reset code: ${response.data.development_code}`
+        : response.data.message);
     } catch (requestError) {
       setAdminResetError(
         requestError.response?.data?.detail ||
