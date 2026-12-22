@@ -119,11 +119,27 @@
       "roles": ["member"]
     },
     {
+      "key": "saving_amount_change_request",
+      "label": "Saving Amount Change Request",
+      "group": "requests-approvals",
+      "icon": "FileClock",
+      "route": "/saving-amount-change-request",
+      "roles": ["member"]
+    },
+    {
       "key": "chairperson_share_commitments",
       "label": "Share Commitment Approvals",
       "group": "requests-approvals",
       "icon": "FileClock",
       "route": "/chairperson/share-commitments",
+      "roles": ["chairperson"]
+    },
+    {
+      "key": "chairperson_saving_amount_approvals",
+      "label": "Saving Amount Change Approvals",
+      "group": "requests-approvals",
+      "icon": "FileClock",
+      "route": "/chairperson/saving-amount-approvals",
       "roles": ["chairperson"]
     },
     {
@@ -296,7 +312,7 @@
     },
     {
       "key": "users",
-      "label": "User Management",
+      "label": "Users",
       "group": "settings",
       "icon": "ShieldCheck",
       "route": "/users",

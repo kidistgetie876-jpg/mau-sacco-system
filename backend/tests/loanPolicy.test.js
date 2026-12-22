@@ -27,11 +27,8 @@ test('repayment schedules use the configured annual interest and service charge 
     annualInterestRate: 12,
     serviceChargeRate: 0,
     termMonths: 12,
-<<<<<<< HEAD
-=======
     shareCapital: 4000,
     regularSaving: 6000,
->>>>>>> 4ab1f7b (Update feature by Genanew)
     startDate: '2024-01-01',
   });
   const atTwentyFourPercent = generateLoanSchedule({
@@ -40,10 +37,6 @@ test('repayment schedules use the configured annual interest and service charge 
     annualInterestRate: 24,
     serviceChargeRate: 0,
     termMonths: 12,
-<<<<<<< HEAD
-    startDate: '2024-01-01',
-  });
-=======
     shareCapital: 4000,
     regularSaving: 6000,
     startDate: '2024-01-01',
@@ -58,7 +51,6 @@ test('repayment schedules use the configured annual interest and service charge 
     regularSaving: 6000,
     startDate: '2024-01-31',
   });
->>>>>>> 4ab1f7b (Update feature by Genanew)
   const serviceChargeSchedule = generateLoanSchedule({
     principal: 12000,
     loanType: 'interest_free_service_10',
@@ -69,11 +61,6 @@ test('repayment schedules use the configured annual interest and service charge 
   });
 
   assert.ok(atTwentyFourPercent.schedule[0].interest_amount > atTwelvePercent.schedule[0].interest_amount);
-<<<<<<< HEAD
-  assert.equal(serviceChargeSchedule.totalPayable, 12360);
-});
-
-=======
   assert.equal(atFifteenPercent.schedule[0].interest_amount, 150);
   assert.equal(atFifteenPercent.schedule[0].days, 30);
   assert.equal(serviceChargeSchedule.totalPayable, 12360);
@@ -184,7 +171,6 @@ test('small service charges never produce a negative final installment fee', () 
   assert.equal(schedule.totalPayable, 0.69);
 });
 
->>>>>>> 4ab1f7b (Update feature by Genanew)
 test('loan installment capacity is one-third of monthly salary', () => {
   assert.equal(getLoanSalaryInstallmentLimit(30000, 100 / 3), 10000);
   assert.equal(getLoanSalaryInstallmentLimit(10000, 25), 2500);

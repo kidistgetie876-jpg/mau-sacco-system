@@ -1565,8 +1565,12 @@ router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
     start_date,
   } = req.body;
 
+  const normalizedMemberPhone = formatPhoneNumber(phone);
   if (employee_id != null && typeof employee_id !== 'string') {
     return res.status(400).json({ error: 'Employee ID must be text.' });
+  }
+  if (!normalizedMemberPhone) {
+    return res.status(400).json({ error: 'Enter a valid Ethiopian mobile phone number.' });
   }
   const minSalary = getSetting('min_monthly_salary');
   if (!Number.isFinite(minSalary) || minSalary < 0) {
@@ -1599,7 +1603,7 @@ router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
   }
 
   const existingMember = db
-    .prepare('SELECT id, status, share_count, monthly_regular_saving FROM members WHERE id = ?')
+    .prepare('SELECT id, user_id, status, share_count, monthly_regular_saving FROM members WHERE id = ?')
     .get(memberId);
   if (!existingMember) return res.status(404).json({ error: 'Member not found.' });
   if (
@@ -1660,32 +1664,44 @@ router.put('/:id', authenticateToken, authorizeRoles('chairperson', 'accountant'
     }
   }
 
-  db.prepare(`
-    UPDATE members
-    SET full_name = ?, gender = ?, interest_preference = ?, ledger_no = ?, employee_id = ?, phone = ?, email = ?, department = ?,
-        staff_category = ?, employment_type = ?, monthly_salary = ?,
-        monthly_regular_saving = ?, bank_account = ?, beneficiary_name = ?, beneficiary_relation = ?,
-        joined_at = COALESCE(?, joined_at)
-    WHERE id = ?
-  `).run(
-    full_name.trim(),
-    gender,
-    interest_preference,
-    ledger_no || null,
-    cleanEmployeeId,
-    phone.trim(),
-    email || null,
-    department.trim(),
-    staff_category,
-    employment_type,
-    salary,
-    monthlyRegularSaving,
-    bank_account || null,
-    beneficiary_name || null,
-    beneficiary_relation || null,
-    start_date ? `${String(start_date).trim()}T00:00:00.000Z` : null,
-    memberId
-  );
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare(`
+      UPDATE members
+      SET full_name = ?, gender = ?, interest_preference = ?, ledger_no = ?, employee_id = ?, phone = ?, email = ?, department = ?,
+          staff_category = ?, employment_type = ?, monthly_salary = ?,
+          monthly_regular_saving = ?, bank_account = ?, beneficiary_name = ?, beneficiary_relation = ?,
+          joined_at = COALESCE(?, joined_at), updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(
+      full_name.trim(),
+      gender,
+      interest_preference,
+      ledger_no || null,
+      cleanEmployeeId,
+      normalizedMemberPhone,
+      email || null,
+      department.trim(),
+      staff_category,
+      employment_type,
+      salary,
+      monthlyRegularSaving,
+      bank_account || null,
+      beneficiary_name || null,
+      beneficiary_relation || null,
+      start_date ? `${String(start_date).trim()}T00:00:00.000Z` : null,
+      memberId
+    );
+    if (existingMember.user_id) {
+      db.prepare(`
+        UPDATE users SET phone_number = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+      `).run(normalizedMemberPhone, existingMember.user_id);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    return res.status(500).json({ error: `Member profile could not be updated: ${error.message}` });
+  }
 
   logAudit(req.user.id, 'UPDATE_MEMBER', 'members', memberId, `Updated profile for member ID ${memberId}`);
   res.json({ message: 'Member profile updated successfully.' });
@@ -1696,7 +1712,7 @@ router.get('/:id/salary-history', authenticateToken, authorizeRoles('chairperson
   if (!Number.isSafeInteger(memberId) || memberId <= 0) {
     return res.status(400).json({ error: 'A valid member ID is required.' });
   }
-  const member = db.prepare('SELECT id, member_code, full_name FROM members WHERE id = ?').get(memberId);
+  const member = db.prepare('SELECT id, member_code, full_name, approved_at FROM members WHERE id = ?').get(memberId);
   if (!member) return res.status(404).json({ error: 'Member not found.' });
   const history = db.prepare(`
     SELECT salary_update.id, salary_update.member_id,
@@ -1706,8 +1722,11 @@ router.get('/:id/salary-history', authenticateToken, authorizeRoles('chairperson
     FROM member_salary_updates salary_update
     LEFT JOIN users updater ON updater.id = salary_update.updated_by
     WHERE salary_update.member_id = ?
+      AND (
+        ? IS NULL OR date(salary_update.updated_at) >= date(?)
+      )
     ORDER BY salary_update.updated_at DESC, salary_update.id DESC
-  `).all(memberId);
+  `).all(memberId, member.approved_at, member.approved_at);
   return res.json({ member, history });
 });
 
@@ -1928,7 +1947,9 @@ router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson'), (
       db.prepare(`
         UPDATE members
         SET status = ?, approved_by = ?, rejection_reason = ?, phone = ?, monthly_salary = ?,
-            user_id = ?, application_username = NULL, application_password_hash = NULL
+              user_id = ?, application_username = NULL, application_password_hash = NULL,
+              approved_at = CASE WHEN ? = 'active' THEN COALESCE(approved_at, CURRENT_TIMESTAMP) ELSE approved_at END,
+              updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
       `).run(
         status,
@@ -1937,15 +1958,18 @@ router.patch('/:id/approve', authenticateToken, authorizeRoles('chairperson'), (
         formatPhoneNumber(verifiedStaff.phone_number),
         Number(verifiedStaff.monthly_salary),
         approvedUserId,
+        status,
         memberId
       );
     } else {
       db.prepare(`
         UPDATE members
         SET status = ?, approved_by = ?, rejection_reason = ?,
-            application_password_hash = CASE WHEN ? = 'rejected' THEN NULL ELSE application_password_hash END
+            application_password_hash = CASE WHEN ? = 'rejected' THEN NULL ELSE application_password_hash END,
+            approved_at = CASE WHEN ? = 'active' THEN COALESCE(approved_at, CURRENT_TIMESTAMP) ELSE approved_at END,
+            updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
-      `).run(status, req.user.id, reason, status, memberId);
+      `).run(status, req.user.id, reason, status, status, memberId);
     }
 
     if (approvedUserId && status === 'active') {

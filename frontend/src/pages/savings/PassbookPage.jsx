@@ -307,7 +307,7 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
             <div className="passbook-section-label border-b px-4 py-2 text-xs font-bold uppercase tracking-[0.16em]">
               {t('Member Particulars')}
             </div>
-            <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
+            <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5">
               <div className="passbook-particular border-b px-4 py-3 sm:border-r">
                 <dt className="text-[0.65rem] font-bold uppercase tracking-wider">{t('Account Holder')}</dt>
                 <dd className="mt-1 font-semibold">{member.full_name || '—'}</dd>
@@ -319,6 +319,12 @@ export default function PassbookPage({ user, memberProfile, membersList, onNotif
               <div className="passbook-particular border-b px-4 py-3 sm:border-r lg:border-b-0">
                 <dt className="text-[0.65rem] font-bold uppercase tracking-wider">{t('Membership Status')}</dt>
                 <dd className="mt-1 font-semibold capitalize">{member.status || '—'}</dd>
+              </div>
+              <div className="passbook-particular border-b px-4 py-3 sm:border-r lg:border-b-0">
+                <dt className="text-[0.65rem] font-bold uppercase tracking-wider">{t('Approved On')}</dt>
+                <dd className="mt-1 font-semibold">
+                  {member.approved_at ? formatTransactionDate({ tx_date: member.approved_at }) : '—'}
+                </dd>
               </div>
               <div className="passbook-particular border-b px-4 py-3 lg:border-b-0">
                 <dt className="text-[0.65rem] font-bold uppercase tracking-wider">{t('Account Type')}</dt>

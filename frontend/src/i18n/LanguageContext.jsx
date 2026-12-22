@@ -26,11 +26,8 @@ const adminSettingsEnglish = {
   'adminSettings.loanSalaryDeductionLimit.description': 'Maximum scheduled monthly loan installment as a percentage of the member’s monthly salary.',
   'adminSettings.minimumMembershipMonthsForLoan.label': 'Minimum Membership Period Before Applying for a Loan (Months)',
   'adminSettings.minimumMembershipMonthsForLoan.description': 'Completed membership tenure required before a member can apply for a loan. Set to zero to allow immediate eligibility.',
-<<<<<<< HEAD
-=======
   'adminSettings.minimumSavingMonthsForLoan.label': 'Minimum Saving Tenure for Loan Recommendation (Months)',
   'adminSettings.minimumSavingMonthsForLoan.description': 'Completed saving tenure required before the Loan Committee can recommend a loan. Based on the first savings deposit, or membership date if no deposit is recorded.',
->>>>>>> 4ab1f7b (Update feature by Genanew)
   'adminSettings.maximumLoanAmount.label': 'Maximum Loan Amount (ETB)',
   'adminSettings.maximumLoanAmount.description': 'Highest principal amount that may be approved for a member.',
   'adminSettings.withdrawalThreshold.label': 'Minimum Savings Balance Required to Withdraw (ETB)',
@@ -120,11 +117,8 @@ const adminSettingsAmharic = {
   'adminSettings.loanSalaryDeductionLimit.description': 'የብድር ወርሃዊ ክፍያ ከአባሉ ወርሃዊ ደመወዝ ሊይዝ የሚችለው ከፍተኛ መቶኛ።',
   'adminSettings.minimumMembershipMonthsForLoan.label': 'ለብድር ማመልከት የሚያስፈልግ ዝቅተኛ የአባልነት ጊዜ (ወር)',
   'adminSettings.minimumMembershipMonthsForLoan.description': 'አባል ለብድር ከማመልከቱ በፊት መሟላት ያለበት የአባልነት ጊዜ። ዜሮ ከተደረገ ወዲያውኑ ማመልከት ይቻላል።',
-<<<<<<< HEAD
-=======
   'adminSettings.minimumSavingMonthsForLoan.label': 'ለብድር ምክረ ሀሳብ የሚያስፈልግ ዝቅተኛ የቁጠባ ቆይታ (ወር)',
   'adminSettings.minimumSavingMonthsForLoan.description': 'የብድር ኮሚቴው ብድር ከመምከሩ በፊት መሟላት ያለበት የቁጠባ ቆይታ። ከመጀመሪያው የቁጠባ ግብይት ወይም ግብይት ከሌለ ከአባልነት ቀን ይሰላል።',
->>>>>>> 4ab1f7b (Update feature by Genanew)
   'adminSettings.maximumLoanAmount.label': 'ከፍተኛ የብድር መጠን (ብር)',
   'adminSettings.maximumLoanAmount.description': 'ለአንድ አባል ሊፈቀድ የሚችለው ከፍተኛ የብድር ዋና ገንዘብ።',
   'adminSettings.withdrawalThreshold.label': 'ቁጠባ ለማውጣት የሚያስፈልግ ዝቅተኛ ቀሪ ሂሳብ (ብር)',
@@ -189,10 +183,7 @@ const loanWorkflowAmharic = {
   'Capital × Policy Multiplier ({{multiplier}}×)': 'ካፒታል × የፖሊሲ ማባዣ ({{multiplier}}×)',
   'Policy Maximum Loan Cap': 'በፖሊሲ የተወሰነ ከፍተኛ የብድር ገደብ',
   'Maximum Eligible Loan': 'ከፍተኛ ብቁ ብድር',
-<<<<<<< HEAD
-=======
   'Maximum Active / Pending Loans:': 'ከፍተኛ ንቁ / በመጠባበቅ ላይ ያሉ ብድሮች:',
->>>>>>> 4ab1f7b (Update feature by Genanew)
   'Membership Tenure': 'የአባልነት ጊዜ',
   '{{months}} months completed': '{{months}} ወራት ተሟልተዋል',
   'Membership date unavailable': 'የአባልነት ቀን አልተገኘም',
@@ -205,11 +196,6 @@ const loanWorkflowAmharic = {
   'Membership tenure status:': 'የአባልነት ጊዜ ሁኔታ:',
   'annual interest': 'ዓመታዊ ወለድ',
   'Annual Interest Rate': 'ዓመታዊ የወለድ መጠን',
-<<<<<<< HEAD
-  'Service Charge Rate': 'የአገልግሎት ክፍያ መጠን',
-  'Total Interest / Fee': 'ጠቅላላ ወለድ / ክፍያ',
-  'Repayment Schedule Preview': 'የመክፈያ ሰሌዳ ቅድመ እይታ',
-=======
   'Interest Rate': 'የወለድ መጠን',
   'per year': 'በዓመት',
   'Maximum Monthly Payment': 'ከፍተኛ ወርሃዊ ክፍያ',
@@ -236,7 +222,6 @@ const loanWorkflowAmharic = {
   'Interest formula: Remaining Loan Balance × (Annual Rate ÷ 100) × 30 ÷ 360': 'የወለድ ስሌት፦ የቀረው የብድር ቀሪ × (ዓመታዊ ወለድ ÷ 100) × 30 ÷ 360',
   'Estimated Monthly Salary Deduction': 'የተገመተ ወርሃዊ የደመወዝ ቅናሽ',
   'Payoff Months': 'ብድሩ የሚጠናቀቅባቸው ወራት',
->>>>>>> 4ab1f7b (Update feature by Genanew)
   'Calculating repayment schedule...': 'የመክፈያ ሰሌዳው በማስላት ላይ...',
   'Could not generate the repayment preview.': 'የመክፈያ ቅድመ እይታውን ማዘጋጀት አልተቻለም።',
   'Committee Recommended': 'በኮሚቴ ተመክሯል',
@@ -265,8 +250,6 @@ const loanWorkflowAmharic = {
   'Checking Chairperson authorization...': 'የሰብሳቢውን ፈቃድ በማረጋገጥ ላይ...',
   'Loan applications are closed. SAVING or INTEREST permissions do not authorize loan applications.': 'የብድር ማመልከቻዎች ተዘግተዋል። የቁጠባ ወይም የወለድ ፈቃድ የብድር ማመልከቻን አያስፈቅድም።',
   'Loan Application Form (የብድር ማመልከቻ)': 'የብድር ማመልከቻ ቅጽ',
-<<<<<<< HEAD
-=======
   'Regular Savings Balance:': 'የመደበኛ ቁጠባ ቀሪ ሂሳብ:',
   'Non-Regular Savings Balance:': 'የመደበኛ ያልሆነ ቁጠባ ቀሪ ሂሳብ:',
   'Share Capital:': 'የዕጣ ካፒታል:',
@@ -275,7 +258,6 @@ const loanWorkflowAmharic = {
   'Loan Salary Deduction Limit ({{percent}}%):': 'የብድር የደመወዝ ቅናሽ ገደብ ({{percent}}%):',
   'Minimum Saving / Membership Tenure:': 'ዝቅተኛ የቁጠባ / አባልነት ጊዜ:',
   'service charge': 'የአገልግሎት ክፍያ',
->>>>>>> 4ab1f7b (Update feature by Genanew)
   'Loan parameters are not fully configured. Ask the administrator to complete system settings.': 'የብድር መለኪያዎች ሙሉ በሙሉ አልተዋቀሩም። አስተዳዳሪውን የስርዓት ቅንብሮችን እንዲያጠናቅቅ ይጠይቁ።',
   'Own Capital (Saving + Share):': 'የራስ ካፒታል (ቁጠባ + ዕጣ):',
   'Max Eligible ({{multiplier}}x, Cap {{cap}} ETB):': 'ከፍተኛ ብቁ መጠን ({{multiplier}}x፣ ገደብ {{cap}} ብር):',
@@ -293,10 +275,7 @@ const loanWorkflowAmharic = {
   'Collateral Type *': 'የዋስትና አይነት *',
   'Own Saving & Share Only': 'የራስ ቁጠባና ዕጣ ብቻ',
   'Salaried Guarantors (1–3)': 'ደመወዝተኛ ዋሶች (1–3)',
-<<<<<<< HEAD
-=======
   'Salaried Guarantors (up to {{count}})': 'ደመወዝተኛ ዋሶች (እስከ {{count}})',
->>>>>>> 4ab1f7b (Update feature by Genanew)
   'House Map & Plan (ካርታና ፕላን)': 'የቤት ካርታና ፕላን',
   'Mixed Collateral': 'የተቀላቀለ ዋስትና',
   'Purpose / Business Plan Summary *': 'የብድሩ ዓላማ / የንግድ ዕቅድ ማጠቃለያ *',
@@ -308,10 +287,7 @@ const loanWorkflowAmharic = {
   'Witness 3': 'ምስክር 3',
   'Requested amount exceeds own capital by {{amount}} ETB. Please select Guarantors or House Map above.': 'የተጠየቀው መጠን ከራስ ካፒታል {{amount}} ብር ይበልጣል። ከላይ ዋሶችን ወይም የቤት ካርታን ይምረጡ።',
   'Guarantors (ዋሶች — Max 3)': 'ዋሶች (ከፍተኛው 3)',
-<<<<<<< HEAD
-=======
   'Guarantors (up to {{count}})': 'ዋሶች (እስከ {{count}})',
->>>>>>> 4ab1f7b (Update feature by Genanew)
   'Add Guarantor': 'ዋስ ጨምር',
   'Guarantor Name *': 'የዋስ ስም *',
   'Job / Position': 'ሥራ / የሥራ መደብ',
@@ -322,9 +298,6 @@ const loanWorkflowAmharic = {
   'Guaranteed Amount (ETB)': 'የዋስትና መጠን (ብር)',
   Remove: 'አስወግድ',
   'Submit Loan Application': 'የብድር ማመልከቻ አስገባ',
-<<<<<<< HEAD
-  'Loan Committee Evaluation (ገጽ 22)': 'የብድር ኮሚቴ ግምገማ',
-=======
   'Applicant Declarations': 'የአመልካች ማረጋገጫዎች',
   'Applicant Declarations:': 'የአመልካች ማረጋገጫዎች:',
   'I declare that I have no other active loan.': 'ሌላ ንቁ ብድር እንደሌለብኝ አረጋግጣለሁ።',
@@ -364,7 +337,6 @@ const loanWorkflowAmharic = {
   'Please provide at least 1 guarantor (up to {{count}}).': 'ቢያንስ 1 ዋስ (እስከ {{count}}) ያቅርቡ።',
   'Interest-Free': 'ወለድ አልባ',
   'Interest-Bearing': 'ወለድ ያለው',
->>>>>>> 4ab1f7b (Update feature by Genanew)
   'Saving + Share:': 'ቁጠባ + ዕጣ:',
   'Max Limit ({{multiplier}}x / {{cap}}):': 'ከፍተኛ ገደብ ({{multiplier}}x / {{cap}}):',
   ELIGIBLE: 'ብቁ',
@@ -376,10 +348,6 @@ const loanWorkflowAmharic = {
   'No extra debt': 'ተጨማሪ ዕዳ የለም',
   'Committee Decision *': 'የኮሚቴ ውሳኔ *',
   'Recommended / Forward to Chairperson': 'ተመክሯል / ለሰብሳቢው አስተላልፍ',
-<<<<<<< HEAD
-  'Request Additional Documents / Info': 'ተጨማሪ ሰነዶች / መረጃ ጠይቅ',
-  'Reject Application': 'ማመልከቻውን ውድቅ አድርግ',
-=======
   'Approved / Recommended for Chairperson Review': 'ለሰብሳቢው ግምገማ ጸድቋል / ተመክሯል',
   'Request Additional Documents / Info': 'ተጨማሪ ሰነዶች / መረጃ ጠይቅ',
   'Reject Application': 'ማመልከቻውን ውድቅ አድርግ',
@@ -388,7 +356,6 @@ const loanWorkflowAmharic = {
   'Committee Member Sign-off Names *': 'የኮሚቴ አባላት ፊርማ ስሞች *',
   'Reason / Committee Remarks *': 'ምክንያት / የኮሚቴ አስተያየት *',
   'Reason / Committee Remarks': 'ምክንያት / የኮሚቴ አስተያየት',
->>>>>>> 4ab1f7b (Update feature by Genanew)
   'Recommended Amount (ETB)': 'የተመከረ መጠን (ብር)',
   '3 Committee Members Names *': 'የ3 ኮሚቴ አባላት ስም *',
   'Committee Remarks *': 'የኮሚቴ አስተያየት *',
@@ -425,11 +392,7 @@ const loanWorkflowAmharic = {
   Applicant: 'አመልካች',
   'Type / Term': 'አይነት / ጊዜ',
   Requested: 'የተጠየቀ',
-<<<<<<< HEAD
-  'Monthly PMT': 'ወርሃዊ ክፍያ',
-=======
   'Average Monthly Payment': 'አማካይ ወርሃዊ ክፍያ',
->>>>>>> 4ab1f7b (Update feature by Genanew)
   Remaining: 'ቀሪ',
   Status: 'ሁኔታ',
   Actions: 'ተግባሮች',
@@ -445,8 +408,6 @@ const loanWorkflowAmharic = {
   'Docs requested': 'ሰነዶች ተጠይቀዋል',
   '{{count}} Overdue': '{{count}} ያለፈበት ክፍያ',
   'Loan Agreement & Schedule': 'የብድር ውልና የክፍያ ሰሌዳ',
-<<<<<<< HEAD
-=======
   'Loan Agreement & Guarantors Summary': 'የብድር ውልና የዋሶች ማጠቃለያ',
   Borrower: 'ተበዳሪ',
   'Member Code': 'የአባል ኮድ',
@@ -468,7 +429,6 @@ const loanWorkflowAmharic = {
   Date: 'ቀን',
   Witnesses: 'ምስክሮች',
   'Print Loan Agreement & Schedule': 'የብድር ውልና የክፍያ ሰሌዳ አትም',
->>>>>>> 4ab1f7b (Update feature by Genanew)
   'Monthly Payment': 'ወርሃዊ ክፍያ',
   'Total Payable': 'ጠቅላላ የሚከፈል',
   'CBE Ref': 'የCBE ማጣቀሻ',
@@ -520,10 +480,7 @@ const loanWorkflowAmharic = {
   'Loan purpose is required.': 'የብድሩ ዓላማ ያስፈልጋል።',
   'Recommended amount must be positive and within the requested and eligible limits.': 'የተመከረው መጠን ከዜሮ በላይ ሆኖ በተጠየቀውና ብቁ ገደብ ውስጥ መሆን አለበት።',
   'Member must complete at least {{months}} months of membership before borrowing.': 'ከመበደሩ በፊት አባሉ ቢያንስ {{months}} ወር የአባልነት ጊዜ ማሟላት አለበት።',
-<<<<<<< HEAD
-=======
   'Member must complete at least {{months}} months of saving before a loan can be recommended.': 'ብድር ከመመከሩ በፊት አባሉ ቢያንስ {{months}} ወር የቁጠባ ቆይታ ማሟላት አለበት።',
->>>>>>> 4ab1f7b (Update feature by Genanew)
   'Member already has an active or pending loan.': 'አባሉ አሁን ንቁ ወይም በሂደት ላይ ያለ ብድር አለው።',
   'Only active members can apply.': 'ንቁ አባላት ብቻ ማመልከት ይችላሉ።',
   'Please provide at least 1 guarantor (up to 3).': 'ቢያንስ 1 ዋስ (እስከ 3) ያቅርቡ።',
@@ -864,6 +821,39 @@ const translations = {
     'Processing…': 'በማስኬድ ላይ…',
     'Savings Type': 'የቁጠባ አይነት',
     'Start / Update Monthly Saving Plan (ETB/mo)': 'ወርሃዊ የቁጠባ እቅድ ጀምር / አዘምን (ብር/ወር)',
+    'Saving Amount Change Request': 'የቁጠባ መጠን ለመቀየር ጥያቄ',
+    'Request a change to the saving amount on your existing approved member account. Your current amount remains in effect until the Chairperson approves the request.': 'በነባር የጸደቀ የአባልነት መለያዎ ያለውን የቁጠባ መጠን ለመቀየር ይጠይቁ። ሰብሳቢው እስኪያጸድቀው ድረስ የአሁኑ መጠን ይተገበራል።',
+    'Current / Previous Saving Amount (ETB)': 'የአሁኑ / ቀድሞ የቁጠባ መጠን (ብር)',
+    'New Requested Saving Amount (ETB)': 'አዲስ የተጠየቀ የቁጠባ መጠን (ብር)',
+    'Enter the phone number recorded on your member profile. The Chairperson will verify it before approval.': 'በአባል መገለጫዎ ላይ የተመዘገበውን ስልክ ቁጥር ያስገቡ። ሰብሳቢው ከማጽደቁ በፊት ያረጋግጠዋል።',
+    'Member profile phone': 'በአባል መገለጫ ላይ ያለ ስልክ',
+    'Submit Saving Change Request': 'የቁጠባ ለውጥ ጥያቄ አስገባ',
+    'Saving Amount Request History': 'የቁጠባ መጠን ጥያቄ ታሪክ',
+    'Requested On': 'የተጠየቀበት ቀን',
+    'Previous Amount': 'ቀድሞ የነበረ መጠን',
+    'Current Amount': 'የአሁኑ መጠን',
+    'Requested Amount': 'የተጠየቀ መጠን',
+    'Approved At': 'የጸደቀበት ቀን',
+    'Status': 'ሁኔታ',
+    'No saving amount requests yet.': 'እስካሁን የቁጠባ መጠን ጥያቄ የለም።',
+    'Only active approved members can request a saving amount change.': 'ንቁ እና የጸደቁ አባላት ብቻ የቁጠባ መጠን ለውጥ መጠየቅ ይችላሉ።',
+    'You already have a pending saving amount change request.': 'አስቀድሞ በመጠባበቅ ላይ ያለ የቁጠባ መጠን ለውጥ ጥያቄ አለዎት።',
+    'Saving amount change request submitted.': 'የቁጠባ መጠን ለውጥ ጥያቄው ተልኳል።',
+    'Unable to load saving amount requests.': 'የቁጠባ መጠን ጥያቄዎችን መጫን አልተቻለም።',
+    'Could not submit the saving amount request.': 'የቁጠባ መጠን ጥያቄውን ማስገባት አልተቻለም።',
+    'Saving Amount Change Approvals': 'የቁጠባ መጠን ለውጥ ማጽደቂያዎች',
+    'Compare the submitted phone with the member record and enter the member phone to verify before approval. Approved amounts apply to future savings deductions only.': 'የቀረበውን ስልክ ከአባል መዝገቡ ጋር ያነጻጽሩ፣ ከማጽደቅዎ በፊትም የአባሉን ስልክ ቁጥር በማስገባት ያረጋግጡ። የጸደቀው መጠን ወደፊት ለሚደረጉ ቅናሾች ብቻ ይተገበራል።',
+    'Pending Requests': 'በመጠባበቅ ላይ ያሉ ጥያቄዎች',
+    'No pending saving amount changes.': 'በመጠባበቅ ላይ ያሉ የቁጠባ መጠን ለውጦች የሉም።',
+    'Phone Submitted': 'የቀረበው ስልክ',
+    'Member Record Phone': 'በአባል መዝገብ ያለው ስልክ',
+    'Confirm Member Phone': 'የአባሉን ስልክ ያረጋግጡ',
+    'Enter the phone shown on the member record': 'በአባል መዝገቡ ላይ ያለውን ስልክ ያስገቡ',
+    'Approve After Phone Verification': 'ስልኩን ካረጋገጡ በኋላ ያጽድቁ',
+    'Reject Request': 'ጥያቄውን ውድቅ አድርግ',
+    'Reviewed Requests': 'የተገመገሙ ጥያቄዎች',
+    'Enter a rejection reason before rejecting this request.': 'ይህን ጥያቄ ከመከልከልዎ በፊት ምክንያት ያስገቡ።',
+    'Could not review this saving amount request.': 'ይህን የቁጠባ መጠን ጥያቄ መገምገም አልተቻለም።',
     'Payment method': 'የክፍያ ዘዴ',
     'Remarks': 'ማስታወሻዎች',
     'Target month': 'የታለመው ወር',
@@ -1011,6 +1001,12 @@ const translations = {
     'Loan Application': 'የብድር ማመልከቻ',
     'Phone': 'ስልክ',
     'Phone *': 'ስልክ *',
+    'Phone Number': 'ስልክ ቁጥር',
+    'Use the phone number recorded on the approved member profile.': 'በጸደቀው የአባል መገለጫ ላይ የተመዘገበውን ስልክ ቁጥር ያስገቡ።',
+    'Phone number is optional for staff accounts.': 'ለሰራተኛ መለያዎች የስልክ ቁጥር አማራጭ ነው።',
+    'Member accounts require a phone match to an approved member record.': 'የአባል መለያ ከጸደቀ የአባል መዝገብ ጋር የሚዛመድ ስልክ ቁጥር ይፈልጋል።',
+    'This user is linked to a member record. Disable the account instead of deleting it.': 'ይህ ተጠቃሚ ከአባል መዝገብ ጋር ተያይዟል። ከመሰረዝ ይልቅ መለያውን ያቦዝኑ።',
+    'Approved On': 'የጸደቀበት ቀን',
     'Email': 'ኢሜይል',
     'Department': 'ክፍል',
     'Department *': 'ክፍል *',
@@ -1301,6 +1297,8 @@ const translations = {
     'Opening / Seed Capital': 'መነሻ / መሠረታዊ ካፒታል',
     'Member Salaries & Deductions': 'የአባላት ደመወዝ እና ቅነሳዎች',
     'User Management': 'የተጠቃሚ አስተዳደር',
+    'Users': 'ተጠቃሚዎች',
+    'Last Member Update': 'የአባል መጨረሻ ዝማኔ',
     'Requests & Approvals': 'ጥያቄዎች እና ማጽደቆች',
     'Ledger & Reports': 'የሂሳብ መዝገብ እና ሪፖርቶች',
     'Finance Operations': 'የፋይናንስ ክንውኖች',

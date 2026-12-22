@@ -219,10 +219,6 @@ function generateLoanSchedule({
 
 module.exports = {
   calculateMaxEligibleLoanAmount,
-<<<<<<< HEAD
-  calculateDailyInterest,
-=======
->>>>>>> 4ab1f7b (Update feature by Genanew)
   getCompletedMembershipMonths,
   generateLoanSchedule,
   getLoanSalaryInstallmentLimit,

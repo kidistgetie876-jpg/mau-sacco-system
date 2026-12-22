@@ -15,13 +15,10 @@ const {
   ensureDefaultLoanAuthorization,
   isLoanApplicationAvailable,
 } = require('../utils/loanAuthorizationDefaults');
-<<<<<<< HEAD
-=======
 const {
   getRegularSavingDepositMonths,
   getRegularSavingDepositMonthsByMember,
 } = require('../utils/savingTenure');
->>>>>>> 4ab1f7b (Update feature by Genanew)
 
 const router = express.Router();
 
@@ -189,15 +186,11 @@ router.post('/preview', authenticateToken, authorizeRoles('member'), (req, res) 
   const member = db.prepare('SELECT * FROM members WHERE user_id = ?').get(req.user.id);
   if (!member) return res.status(400).json({ error: 'Member profile not found.' });
 
-<<<<<<< HEAD
-  const { loan_type, requested_amount, term_months } = req.body;
-=======
   const { loan_type, requested_amount, term_months, start_date } = req.body;
   const scheduleStartDate = start_date || new Date().toISOString().slice(0, 10);
   if (!isValidISODate(scheduleStartDate)) {
     return res.status(400).json({ error: 'start_date must be a valid YYYY-MM-DD date.' });
   }
->>>>>>> 4ab1f7b (Update feature by Genanew)
   const loanType = String(loan_type || '');
   if (!['interest_15', 'interest_free_service_10'].includes(loanType)) {
     return res.status(400).json({ error: 'Invalid loan type.' });
@@ -230,18 +223,6 @@ router.post('/preview', authenticateToken, authorizeRoles('member'), (req, res) 
     return res.status(400).json({ error: 'This loan type is disabled in system settings.' });
   }
 
-<<<<<<< HEAD
-  const preview = generateLoanSchedule({
-    principal: amount,
-    loanType,
-    annualInterestRate: loanType === 'interest_15' ? getSetting('loan_interest_rate') : 0,
-    serviceChargeRate: loanType === 'interest_free_service_10'
-      ? getSetting('interest_free_service_charge')
-      : 0,
-    termMonths: months,
-  });
-  res.json(preview);
-=======
   const annualInterestRate = loanType === 'interest_15' ? getSetting('loan_interest_rate') : 0;
   const serviceChargeRate = loanType === 'interest_free_service_10'
     ? getSetting('interest_free_service_charge')
@@ -258,7 +239,6 @@ router.post('/preview', authenticateToken, authorizeRoles('member'), (req, res) 
     ...preview,
     applicableRate: loanType === 'interest_15' ? annualInterestRate : serviceChargeRate,
   });
->>>>>>> 4ab1f7b (Update feature by Genanew)
 });
 
 router.post('/apply', authenticateToken, authorizeRoles('member'), (req, res) => {
@@ -382,12 +362,9 @@ router.post('/apply', authenticateToken, authorizeRoles('member'), (req, res) =>
   if (!loanPurpose) {
     return res.status(400).json({ error: 'Loan purpose is required.' });
   }
-<<<<<<< HEAD
-=======
   if (declaration_no_other_active_loan !== true || declaration_proper_use !== true) {
     return res.status(400).json({ error: 'Both loan application declarations must be acknowledged.' });
   }
->>>>>>> 4ab1f7b (Update feature by Genanew)
   if (loan_type && !['interest_15', 'interest_free_service_10'].includes(loan_type)) {
     return res.status(400).json({ error: 'Invalid loan type.' });
   }
@@ -412,11 +389,7 @@ router.post('/apply', authenticateToken, authorizeRoles('member'), (req, res) =>
   });
   const salaryLimitPercent = getSetting('loan_salary_deduction_limit_percent');
   const salaryInstallmentLimit = getLoanSalaryInstallmentLimit(member.monthly_salary, salaryLimitPercent);
-<<<<<<< HEAD
-  if (!isLoanInstallmentWithinSalaryLimit(preview.monthlyInstallment, member.monthly_salary, salaryLimitPercent)) {
-=======
   if (!isLoanInstallmentWithinSalaryLimit(preview.maxMonthlyInstallment, member.monthly_salary, salaryLimitPercent)) {
->>>>>>> 4ab1f7b (Update feature by Genanew)
     return res.status(400).json({
       error: `Estimated monthly installment exceeds the configured salary limit of ${salaryLimitPercent}% (${salaryInstallmentLimit.toLocaleString()} ETB).`,
     });
@@ -464,14 +437,9 @@ router.post('/apply', authenticateToken, authorizeRoles('member'), (req, res) =>
           collateral_type, collateral_details, own_capital_at_application,
           max_eligible_amount, covered_by_own_capital, extra_guaranteed_amount,
           monthly_installment, total_payable, remaining_balance, status,
-<<<<<<< HEAD
-          spouse_name, witness_1, witness_2, witness_3
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_committee', ?, ?, ?, ?)
-=======
           spouse_name, witness_1, witness_2, witness_3,
           declaration_no_other_active_loan, declaration_proper_use
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_committee', ?, ?, ?, ?, ?, ?)
->>>>>>> 4ab1f7b (Update feature by Genanew)
       `)
       .run(
         loanCode,
@@ -542,9 +510,6 @@ router.patch(
   authorizeRoles('loan_committee'),
   (req, res) => {
     const loanId = Number(req.params.id);
-<<<<<<< HEAD
-    const { decision, approved_amount, committee_note, committee_members_names } = req.body;
-=======
     const {
       decision,
       approved_amount,
@@ -552,7 +517,6 @@ router.patch(
       committee_members_names,
       committee_meeting_date,
     } = req.body;
->>>>>>> 4ab1f7b (Update feature by Genanew)
     if (!['recommend', 'reject', 'request_docs'].includes(decision)) {
       return res.status(400).json({ error: 'Invalid Loan Committee decision.' });
     }
@@ -571,23 +535,15 @@ router.patch(
     if (!String(committee_members_names || '').trim()) {
       return res.status(400).json({ error: 'Committee member names are required.' });
     }
-<<<<<<< HEAD
-=======
     if (!isValidISODate(committee_meeting_date)) {
       return res.status(400).json({ error: 'Committee meeting date must be a valid YYYY-MM-DD date.' });
     }
->>>>>>> 4ab1f7b (Update feature by Genanew)
 
     if (decision === 'request_docs') {
       if (!String(committee_note || '').trim()) {
         return res.status(400).json({ error: 'Please specify what additional documents are needed.' });
       }
       const requestUpdate = db.prepare(`
-<<<<<<< HEAD
-        UPDATE loans SET reviewed_by = ?, committee_request_docs = ?, committee_note = ?, committee_members_names = ?
-        WHERE id = ? AND status = 'pending_committee'
-      `).run(req.user.id, committee_note.trim(), committee_note.trim(), committee_members_names.trim(), loanId);
-=======
         UPDATE loans SET reviewed_by = ?, committee_request_docs = ?, committee_note = ?,
         committee_members_names = ?, committee_meeting_date = ?
         WHERE id = ? AND status = 'pending_committee'
@@ -599,7 +555,6 @@ router.patch(
         committee_meeting_date,
         loanId
       );
->>>>>>> 4ab1f7b (Update feature by Genanew)
       if (requestUpdate.changes !== 1) {
         return res.status(409).json({ error: 'Loan status changed before the document request could be recorded.' });
       }
@@ -612,11 +567,6 @@ router.patch(
         return res.status(400).json({ error: 'Committee remarks are required when rejecting an application.' });
       }
       const rejectUpdate = db.prepare(`
-<<<<<<< HEAD
-        UPDATE loans SET status = 'rejected', reviewed_by = ?, committee_note = ?, committee_members_names = ?, committee_request_docs = NULL
-        WHERE id = ? AND status = 'pending_committee'
-      `).run(req.user.id, committee_note.trim(), committee_members_names.trim(), loanId);
-=======
         UPDATE loans SET status = 'rejected', reviewed_by = ?, committee_note = ?,
         committee_members_names = ?, committee_meeting_date = ?, committee_request_docs = NULL
         WHERE id = ? AND status = 'pending_committee'
@@ -627,7 +577,6 @@ router.patch(
         committee_meeting_date,
         loanId
       );
->>>>>>> 4ab1f7b (Update feature by Genanew)
       if (rejectUpdate.changes !== 1) {
         return res.status(409).json({ error: 'Loan status changed before the committee decision could be recorded.' });
       }
@@ -652,8 +601,6 @@ router.patch(
         error: `Member must complete at least ${minMembershipMonths} months of membership before borrowing.`,
       });
     }
-<<<<<<< HEAD
-=======
     const minSavingMonths = getIntegerSetting('min_saving_months');
     const savingMonths = getRegularSavingDepositMonths(db, member.id);
     if (savingMonths < minSavingMonths) {
@@ -661,7 +608,6 @@ router.patch(
         error: `Member must complete at least ${minSavingMonths} months of saving before a loan can be recommended.`,
       });
     }
->>>>>>> 4ab1f7b (Update feature by Genanew)
     const ownCapital = Number(member.regular_saving_balance || 0) + Number(member.share_balance || 0);
     const maxEligible = calculateMaxEligibleLoanAmount(
       ownCapital,
@@ -693,11 +639,7 @@ router.patch(
     });
     const salaryLimitPercent = getSetting('loan_salary_deduction_limit_percent');
     const salaryLimit = getLoanSalaryInstallmentLimit(member.monthly_salary, salaryLimitPercent);
-<<<<<<< HEAD
-    if (!isLoanInstallmentWithinSalaryLimit(recommendationPreview.monthlyInstallment, member.monthly_salary, salaryLimitPercent)) {
-=======
     if (!isLoanInstallmentWithinSalaryLimit(recommendationPreview.maxMonthlyInstallment, member.monthly_salary, salaryLimitPercent)) {
->>>>>>> 4ab1f7b (Update feature by Genanew)
       return res.status(400).json({
         error: `Recommended installment exceeds the configured salary limit of ${salaryLimitPercent}% (${salaryLimit.toLocaleString()} ETB).`,
       });
@@ -705,12 +647,8 @@ router.patch(
     const recommendationUpdate = db.prepare(`
       UPDATE loans SET status = 'committee_reviewed', approved_amount = ?, reviewed_by = ?,
       annual_interest_rate = ?, service_charge_rate = ?, monthly_installment = ?, total_payable = ?,
-<<<<<<< HEAD
-      committee_note = ?, committee_members_names = ?, committee_request_docs = NULL
-=======
       committee_note = ?, committee_members_names = ?, committee_request_docs = NULL,
       committee_meeting_date = ?
->>>>>>> 4ab1f7b (Update feature by Genanew)
       WHERE id = ? AND status = 'pending_committee'
     `).run(
       recAmount,
@@ -721,10 +659,7 @@ router.patch(
       recommendationPreview.totalPayable,
       committee_note.trim(),
       committee_members_names.trim(),
-<<<<<<< HEAD
-=======
       committee_meeting_date,
->>>>>>> 4ab1f7b (Update feature by Genanew)
       loanId
     );
     if (recommendationUpdate.changes !== 1) {
@@ -849,11 +784,7 @@ router.patch(
       termMonths: loan.term_months,
     });
     const salaryLimitPercent = getSetting('loan_salary_deduction_limit_percent');
-<<<<<<< HEAD
-    if (!isLoanInstallmentWithinSalaryLimit(preview.monthlyInstallment, borrower.monthly_salary, salaryLimitPercent)) {
-=======
     if (!isLoanInstallmentWithinSalaryLimit(preview.maxMonthlyInstallment, borrower.monthly_salary, salaryLimitPercent)) {
->>>>>>> 4ab1f7b (Update feature by Genanew)
       const salaryLimit = getLoanSalaryInstallmentLimit(borrower.monthly_salary, salaryLimitPercent);
       return res.status(400).json({
         error: `Recommended installment exceeds the configured salary limit of ${salaryLimitPercent}% (${salaryLimit.toLocaleString()} ETB).`,
@@ -966,11 +897,7 @@ router.patch(
       termMonths: loan.term_months,
       startDate: loanStart,
     });
-<<<<<<< HEAD
-    if (!isLoanInstallmentWithinSalaryLimit(calc.monthlyInstallment, borrower.monthly_salary, salaryLimitPercent)) {
-=======
     if (!isLoanInstallmentWithinSalaryLimit(calc.maxMonthlyInstallment, borrower.monthly_salary, salaryLimitPercent)) {
->>>>>>> 4ab1f7b (Update feature by Genanew)
       const salaryLimit = getLoanSalaryInstallmentLimit(borrower.monthly_salary, salaryLimitPercent);
       return res.status(400).json({
         error: `Estimated monthly installment exceeds the configured salary limit of ${salaryLimitPercent}% (${salaryLimit.toLocaleString()} ETB).`,

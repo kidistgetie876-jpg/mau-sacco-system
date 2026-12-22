@@ -5,6 +5,7 @@ const fs = require('fs');
 const { systemSettingDefinitions } = require('../utils/systemSettings');
 const { initializeSystemAccessControls } = require('../utils/systemAccessControls');
 const { ensureDefaultLoanAuthorization } = require('../utils/loanAuthorizationDefaults');
+const { initializeMemberTracking } = require('./memberTrackingMigration');
 
 const dbDir = path.join(__dirname);
 const dbPath = path.join(dbDir, 'mau_sacco.db');
@@ -214,7 +215,9 @@ function initializeDatabase() {
       application_username TEXT,
       application_password_hash TEXT,
       approved_by INTEGER,
+      approved_at DATETIME,
       joined_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       terminated_at DATETIME,
       FOREIGN KEY (user_id) REFERENCES users(id),
       FOREIGN KEY (approved_by) REFERENCES users(id)
@@ -243,6 +246,7 @@ function initializeDatabase() {
       remarks TEXT,
       recorded_by INTEGER,
       tx_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (member_id) REFERENCES members(id),
       FOREIGN KEY (recorded_by) REFERENCES users(id)
     );
@@ -276,6 +280,7 @@ function initializeDatabase() {
       reviewed_at DATETIME,
       rejection_reason TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
       FOREIGN KEY (requested_by) REFERENCES users(id) ON DELETE SET NULL,
       FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL
@@ -302,6 +307,7 @@ function initializeDatabase() {
       disbursed_at DATETIME,
       voucher_id INTEGER,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
       FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL,
       FOREIGN KEY (disbursed_by) REFERENCES users(id) ON DELETE SET NULL
@@ -744,6 +750,7 @@ function initializeDatabase() {
       submitted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       approved_by INTEGER,
       approved_at DATETIME,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (member_id) REFERENCES members(id),
       FOREIGN KEY (finance_verified_by) REFERENCES users(id),
       FOREIGN KEY (passbook_transaction_id) REFERENCES passbook_transactions(id),
@@ -986,6 +993,7 @@ function initializeDatabase() {
           submitted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
           approved_by INTEGER,
           approved_at DATETIME,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
           FOREIGN KEY (member_id) REFERENCES members(id),
           FOREIGN KEY (finance_verified_by) REFERENCES users(id),
           FOREIGN KEY (passbook_transaction_id) REFERENCES passbook_transactions(id),
@@ -1000,7 +1008,7 @@ function initializeDatabase() {
           attachment_size, status, finance_verified_amount, finance_bank_reference,
           finance_notes, finance_verified_by, finance_verified_at, decision_reason,
           passbook_transaction_id, ledger_entry_id, voucher_id, submitted_by,
-          submitted_at, approved_by, approved_at
+          submitted_at, approved_by, approved_at, updated_at
         )
         SELECT
           id, member_id, ${nonRegularDepositColumns.has('transaction_type') ? 'transaction_type' : "'deposit'"}, amount, effective_deposit_date, bank_reference, notes,
@@ -1010,7 +1018,8 @@ function initializeDatabase() {
           finance_verified_amount, finance_bank_reference, finance_notes,
           finance_verified_by, finance_verified_at, decision_reason,
           passbook_transaction_id, ledger_entry_id, voucher_id, submitted_by,
-          submitted_at, approved_by, approved_at
+          submitted_at, approved_by, approved_at,
+          ${nonRegularDepositColumns.has('updated_at') ? "COALESCE(updated_at, CURRENT_TIMESTAMP)" : 'CURRENT_TIMESTAMP'}
         FROM non_regular_saving_deposits;
         DROP TABLE non_regular_saving_deposits;
         ALTER TABLE non_regular_saving_deposits_new RENAME TO non_regular_saving_deposits;
@@ -1932,6 +1941,14 @@ function initializeDatabase() {
   const requestedShareAmountValue = memberColumns.has('requested_share_amount')
     ? 'requested_share_amount'
     : '0';
+  const approvedAtValue = memberColumns.has('approved_at') ? 'approved_at' : 'NULL';
+  const updatedAtValue = memberColumns.has('updated_at') ? 'updated_at' : 'NULL';
+  const applicationUsernameValue = memberColumns.has('application_username')
+    ? 'application_username'
+    : 'NULL';
+  const applicationPasswordHashValue = memberColumns.has('application_password_hash')
+    ? 'application_password_hash'
+    : 'NULL';
 
   if (membersDefinition && !membersDefinition.sql.includes("'rejected'")) {
     db.exec('PRAGMA foreign_keys = OFF;');
@@ -1990,8 +2007,12 @@ function initializeDatabase() {
             status IN ('pending', 'active', 'rejected', 'suspended', 'dismissed', 'resigned')
           ),
           rejection_reason TEXT,
+          application_username TEXT,
+          application_password_hash TEXT,
           approved_by INTEGER,
+          approved_at DATETIME,
           joined_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
           terminated_at DATETIME,
           FOREIGN KEY (user_id) REFERENCES users(id),
           FOREIGN KEY (approved_by) REFERENCES users(id)
@@ -2003,8 +2024,9 @@ function initializeDatabase() {
           zone, woreda, town, kebele, house_no, monthly_salary, annual_income_estimate,
           monthly_regular_saving, monthly_saving_percentage, monthly_saving_type, interest_preference, registration_fee, bank_account, beneficiary_name,
           beneficiary_relation, requested_share_count, requested_share_amount, regular_saving_balance, non_regular_saving_balance,
-          share_count, share_balance, warning_count, status, approved_by, joined_at,
-          terminated_at, employee_id, id_card_photo, back_id_photo, selfie_photo, rejection_reason
+          share_count, share_balance, warning_count, status, rejection_reason, application_username, application_password_hash,
+          approved_at, updated_at, approved_by, joined_at,
+          terminated_at, employee_id, id_card_photo, back_id_photo, selfie_photo
         )
         SELECT
           id, user_id, ledger_no, member_code, full_name, ${genderValue}, marital_status, job_title,
@@ -2012,8 +2034,10 @@ function initializeDatabase() {
           ${zoneValue}, ${woredaValue}, town, ${kebeleValue}, ${houseNoValue}, monthly_salary, annual_income_estimate,
           monthly_regular_saving, ${monthlySavingPercentageValue}, ${monthlySavingTypeValue}, ${interestPreferenceValue}, registration_fee, bank_account, beneficiary_name,
           beneficiary_relation, ${requestedShareCountValue}, ${requestedShareAmountValue}, regular_saving_balance, non_regular_saving_balance,
-          share_count, share_balance, warning_count, status, approved_by, joined_at,
-          terminated_at, ${employeeIdValue}, ${idCardPhotoValue}, ${backIdPhotoValue}, ${selfiePhotoValue}, ${rejectionReasonValue}
+          share_count, share_balance, warning_count, status, ${rejectionReasonValue},
+          ${applicationUsernameValue}, ${applicationPasswordHashValue}, ${approvedAtValue},
+          COALESCE(${updatedAtValue}, CURRENT_TIMESTAMP), approved_by, joined_at,
+          terminated_at, ${employeeIdValue}, ${idCardPhotoValue}, ${backIdPhotoValue}, ${selfiePhotoValue}
         FROM members;
 
         DROP TABLE members;
@@ -2459,6 +2483,8 @@ function initializeDatabase() {
       db.exec('PRAGMA foreign_keys = ON;');
     }
   }
+
+  initializeMemberTracking(db);
 
   const adminUser = db.prepare(
     'SELECT id, email FROM users WHERE username = ?'

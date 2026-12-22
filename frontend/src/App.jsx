@@ -29,6 +29,8 @@ import ContactMessagesPage from './pages/settings/ContactMessagesPage';
 import SavingMonthlyManagementPage from './pages/savings/SavingMonthlyManagementPage';
 import ChairpersonApprovalPage from './pages/reports/ChairpersonApprovalPage';
 import WithdrawalRequestsPage from './pages/requests/WithdrawalRequestsPage';
+import SavingAmountChangeRequestPage from './pages/requests/SavingAmountChangeRequestPage';
+import ChairpersonSavingAmountApprovalsPage from './pages/requests/ChairpersonSavingAmountApprovalsPage';
 import ProfilePage from './pages/settings/ProfilePage';
 import StoreSlipPage from './pages/savings/StoreSlipPage';
 import ShareCommitmentsPage from './pages/savings/ShareCommitmentsPage';
@@ -697,6 +699,18 @@ export default function App() {
 
           {activeTab === 'chairperson_withdrawal_approvals' && user.role === 'chairperson' && (
             <ChairpersonApprovalPage user={user} onNotify={notify} />
+          )}
+
+          {activeTab === 'saving_amount_change_request' && user.role === 'member' && (
+            <SavingAmountChangeRequestPage
+              memberProfile={memberProfile}
+              onNotify={notify}
+              onRefresh={() => loadData(user)}
+            />
+          )}
+
+          {activeTab === 'chairperson_saving_amount_approvals' && user.role === 'chairperson' && (
+            <ChairpersonSavingAmountApprovalsPage onNotify={notify} />
           )}
 
           {activeTab === 'withdrawal_requests' && user.role === 'member' && (

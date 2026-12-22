@@ -6,6 +6,7 @@ const { randomUUID } = require('node:crypto');
 const { db } = require('../database/db');
 const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/auth');
 const { getSetting, getIntegerSetting } = require('../utils/settingsHelper');
+const { normalizePhone } = require('../utils/staffRecords');
 const { issueVoucher, voucherCategoryByAccount } = require('../utils/financialVouchers');
 const {
   calculateSavingInterest,
@@ -46,6 +47,50 @@ const CALENDAR_MONTHS = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 const DEFAULT_BANK_NAME = 'Commercial Bank of Ethiopia (CBE)';
+
+function validateSavingAmount(member, amount) {
+  if (!Number.isFinite(amount) || amount < 0 || amount > 1000000000) {
+    return 'Enter a valid monthly saving amount.';
+  }
+  const minimumMonthlySaving = Number(getSetting('min_monthly_saving'));
+  if (!Number.isFinite(minimumMonthlySaving) || minimumMonthlySaving < 0) {
+    return 'The minimum monthly saving setting is invalid.';
+  }
+  if (amount > 0 && amount < minimumMonthlySaving) {
+    return `Monthly saving must be 0 or at least ${minimumMonthlySaving} ETB.`;
+  }
+  const savingType = member.monthly_saving_type === 'non_regular_saving'
+    ? 'non_regular_saving'
+    : 'regular_saving';
+  const savingSetting = savingType === 'regular_saving'
+    ? 'enable_regular_saving'
+    : 'enable_non_regular_saving';
+  if (getSetting(savingSetting) !== 1) {
+    return 'This saving type is disabled in system settings.';
+  }
+  if (amount > 0 && member.monthly_saving_type !== 'non_regular_saving') {
+    const monthlySalary = Number(member.monthly_salary || 0);
+    if (!Number.isFinite(monthlySalary) || monthlySalary <= 0) {
+      return 'A valid member monthly salary is required for regular saving.';
+    }
+    if (amount > monthlySalary) {
+      return `Monthly saving cannot exceed the member's monthly salary of ${monthlySalary.toLocaleString()} ETB.`;
+    }
+    if (Number(member.share_count || 0) <= 0 || Number(member.share_balance || 0) <= 0) {
+      return 'At least one share must be held before a regular saving amount can be set.';
+    }
+  }
+  return null;
+}
+
+function getEffectiveSavingAmount(member) {
+  const salary = Number(member.monthly_salary || 0);
+  const percentage = Number(member.monthly_saving_percentage);
+  if (Number.isFinite(salary) && salary > 0 && Number.isFinite(percentage) && percentage > 0) {
+    return Number((salary * percentage / 100).toFixed(2));
+  }
+  return Number(Number(member.monthly_regular_saving || 0).toFixed(2));
+}
 
 function parseCalendarTimestamp(value) {
   const date = String(value || '').trim();
@@ -757,6 +802,10 @@ const getMemberPassbook = (req, res) => {
         AND EXISTS (
           SELECT 1 FROM members owner
           WHERE owner.id = pt.member_id AND owner.id = ? AND owner.member_code = ?
+            AND (
+              owner.approved_at IS NULL OR
+              date(COALESCE(pt.tx_date, pt.updated_at)) >= date(owner.approved_at)
+            )
         )
       ORDER BY pt.id DESC
     `)
@@ -781,6 +830,10 @@ const getMemberPassbook = (req, res) => {
       AND EXISTS (
         SELECT 1 FROM members owner
         WHERE owner.id = r.member_id AND owner.id = ? AND owner.member_code = ?
+          AND (
+            owner.approved_at IS NULL OR
+            date(COALESCE(r.created_at, r.updated_at)) >= date(owner.approved_at)
+          )
       )
       AND r.status IN ('pending', 'rejected')
     ORDER BY r.id DESC
@@ -804,6 +857,10 @@ const getMemberPassbook = (req, res) => {
       AND EXISTS (
         SELECT 1 FROM members owner
         WHERE owner.id = fl.member_id AND owner.id = ? AND owner.member_code = ?
+          AND (
+            owner.approved_at IS NULL OR
+            date(fl.entry_date) >= date(owner.approved_at)
+          )
       )
     ORDER BY fl.entry_date DESC, fl.id DESC
   `).all(memberId, member.id, member.member_code).map((transaction) => ({
@@ -2752,6 +2809,310 @@ router.get(
 );
 
 router.get(
+  '/amount-change-requests',
+  authenticateToken,
+  authorizeRoles('member', 'chairperson'),
+  (req, res) => {
+    if (req.user.role === 'member') {
+      const member = db.prepare(`
+        SELECT m.id, m.status, m.phone, m.monthly_regular_saving,
+          m.monthly_saving_percentage,
+          COALESCE(NULLIF(m.monthly_salary, 0), u.monthly_salary, m.monthly_salary) AS monthly_salary
+        FROM members m
+        LEFT JOIN users u ON u.id = m.user_id
+        WHERE m.user_id = ?
+      `).get(req.user.id);
+      if (!member) {
+        return res.status(404).json({ error: 'Your member record could not be found.' });
+      }
+      const requests = db.prepare(`
+        SELECT r.id, r.phone, r.previous_amount, r.requested_amount, r.status,
+          r.approved_at, r.reviewed_at, r.rejection_reason, r.created_at,
+          m.member_code, m.full_name AS member_name, m.phone AS member_phone,
+          m.monthly_regular_saving AS current_amount
+        FROM saving_amount_change_requests r
+        JOIN members m ON m.id = r.member_id
+        WHERE r.member_id = ?
+        ORDER BY r.created_at DESC, r.id DESC
+      `).all(member.id);
+      return res.json({
+        current_amount: getEffectiveSavingAmount(member),
+        phone: member.phone,
+        member_status: member.status,
+        requests,
+      });
+    }
+
+    const requests = db.prepare(`
+      SELECT r.id, r.phone, r.previous_amount, r.requested_amount, r.status,
+        r.approved_at, r.reviewed_at, r.rejection_reason, r.created_at,
+        r.phone_verified_at, m.id AS member_id, m.member_code,
+        m.full_name AS member_name, m.phone AS member_phone,
+        m.monthly_regular_saving, m.monthly_saving_percentage,
+        COALESCE(NULLIF(m.monthly_salary, 0), member_user.monthly_salary, m.monthly_salary) AS monthly_salary,
+        requester.full_name AS requester_name
+      FROM saving_amount_change_requests r
+      JOIN members m ON m.id = r.member_id
+      LEFT JOIN users requester ON requester.id = r.requested_by
+      LEFT JOIN users member_user ON member_user.id = m.user_id
+      ORDER BY
+        CASE r.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END,
+        r.created_at DESC, r.id DESC
+    `).all().map((request) => ({
+      ...request,
+      current_amount: getEffectiveSavingAmount(request),
+    }));
+    return res.json({ requests });
+  }
+);
+
+router.post(
+  '/amount-change-requests',
+  authenticateToken,
+  authorizeRoles('member'),
+  (req, res) => {
+    const rawAmount = req.body?.requested_amount;
+    if (
+      !['number', 'string'].includes(typeof rawAmount) ||
+      String(rawAmount).trim() === ''
+    ) {
+      return res.status(400).json({ error: 'Enter the new monthly saving amount.' });
+    }
+    const requestedAmount = Number(rawAmount);
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    const normalizedPhone = normalizePhone(phone);
+    if (!normalizedPhone) {
+      return res.status(400).json({ error: 'Enter a valid Ethiopian mobile phone number.' });
+    }
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const member = db.prepare(`
+        SELECT m.id, m.user_id, m.member_code, m.full_name, m.phone, m.status,
+          m.monthly_regular_saving, m.monthly_saving_type, m.monthly_saving_percentage,
+          COALESCE(NULLIF(m.monthly_salary, 0), u.monthly_salary, m.monthly_salary) AS monthly_salary,
+          m.share_count, m.share_balance
+        FROM members m
+        LEFT JOIN users u ON u.id = m.user_id
+        WHERE m.user_id = ?
+      `).get(req.user.id);
+      if (!member) {
+        db.exec('ROLLBACK');
+        return res.status(404).json({ error: 'Your member record could not be found.' });
+      }
+      if (!['active', 'approved'].includes(String(member.status || '').trim().toLowerCase())) {
+        db.exec('ROLLBACK');
+        return res.status(403).json({ error: 'Only approved active members can request a saving amount change.' });
+      }
+      if (normalizedPhone !== normalizePhone(member.phone)) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'The phone number must match your approved member record.' });
+      }
+      const amountError = validateSavingAmount(member, requestedAmount);
+      if (amountError) {
+        db.exec('ROLLBACK');
+        return res.status(400).json({ error: amountError });
+      }
+
+      const previousAmount = getEffectiveSavingAmount(member);
+      const roundedPreviousAmount = Number(previousAmount.toFixed(2));
+      const roundedRequestedAmount = Number(requestedAmount.toFixed(2));
+      if (roundedPreviousAmount === roundedRequestedAmount) {
+        db.exec('ROLLBACK');
+        return res.status(400).json({ error: 'The requested saving amount must differ from the current amount.' });
+      }
+      const existingRequest = db.prepare(`
+        SELECT id FROM saving_amount_change_requests
+        WHERE member_id = ? AND status = 'pending'
+        LIMIT 1
+      `).get(member.id);
+      if (existingRequest) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'You already have a pending saving amount change request.' });
+      }
+      const existingSavingPlanRequest = db.prepare(`
+        SELECT id FROM member_transaction_requests
+        WHERE member_id = ? AND request_type = 'saving_plan' AND status = 'pending'
+        LIMIT 1
+      `).get(member.id);
+      if (existingSavingPlanRequest) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({
+          error: 'A monthly saving plan request is already pending for this member.',
+        });
+      }
+
+      const result = db.prepare(`
+        INSERT INTO saving_amount_change_requests (
+          member_id, requested_by, phone, previous_amount, requested_amount
+        ) VALUES (?, ?, ?, ?, ?)
+      `).run(
+        member.id,
+        req.user.id,
+        phone,
+        roundedPreviousAmount,
+        roundedRequestedAmount
+      );
+      logAudit(
+        req.user.id,
+        'SAVING_AMOUNT_CHANGE_REQUEST',
+        'saving_amount_change_requests',
+        result.lastInsertRowid,
+        `Member ${member.member_code} requested monthly saving change from ${roundedPreviousAmount} ETB to ${roundedRequestedAmount} ETB`
+      );
+      db.exec('COMMIT');
+      return res.status(201).json({
+        request_id: result.lastInsertRowid,
+        status: 'pending',
+        previous_amount: roundedPreviousAmount,
+        requested_amount: roundedRequestedAmount,
+        message: 'Saving amount change request submitted for Chairperson approval.',
+      });
+    } catch (error) {
+      db.exec('ROLLBACK');
+      return res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+router.post(
+  '/amount-change-requests/:requestId/review',
+  authenticateToken,
+  authorizeRoles('chairperson'),
+  (req, res) => {
+    const requestId = Number(req.params.requestId);
+    const decision = req.body?.decision;
+    const verifiedPhone = typeof req.body?.verified_phone === 'string'
+      ? req.body.verified_phone.trim()
+      : '';
+    const rejectionReason = typeof req.body?.rejection_reason === 'string'
+      ? req.body.rejection_reason.trim()
+      : '';
+    if (!Number.isSafeInteger(requestId) || requestId < 1) {
+      return res.status(400).json({ error: 'A valid saving amount request ID is required.' });
+    }
+    if (!['approve', 'reject'].includes(decision)) {
+      return res.status(400).json({ error: 'Decision must be approve or reject.' });
+    }
+    if (decision === 'approve' && !normalizePhone(verifiedPhone)) {
+      return res.status(400).json({ error: 'Enter the member phone number to verify before approval.' });
+    }
+    if (decision === 'reject' && (
+      !rejectionReason ||
+      rejectionReason.length > 500 ||
+      /[\u0000-\u001f\u007f]/.test(rejectionReason)
+    )) {
+      return res.status(400).json({ error: 'Enter a rejection reason of 500 characters or fewer.' });
+    }
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const request = db.prepare(`
+        SELECT r.*, m.member_code, m.full_name, m.phone AS member_phone,
+        m.status AS member_status, m.monthly_regular_saving, m.monthly_saving_percentage,
+        COALESCE(NULLIF(m.monthly_salary, 0), member_user.monthly_salary, m.monthly_salary) AS monthly_salary,
+        m.monthly_saving_type, m.share_count, m.share_balance
+        FROM saving_amount_change_requests r
+        JOIN members m ON m.id = r.member_id
+        LEFT JOIN users member_user ON member_user.id = m.user_id
+        WHERE r.id = ? AND r.status = 'pending'
+      `).get(requestId);
+      if (!request) {
+        db.exec('ROLLBACK');
+        return res.status(409).json({ error: 'This saving amount request is no longer pending.' });
+      }
+
+      if (decision === 'approve') {
+        if (!['active', 'approved'].includes(String(request.member_status || '').trim().toLowerCase())) {
+          db.exec('ROLLBACK');
+          return res.status(409).json({ error: 'Only active approved members can have saving amounts changed.' });
+        }
+        const normalizedMemberPhone = normalizePhone(request.member_phone);
+        const normalizedRequestPhone = normalizePhone(request.phone);
+        if (
+          !normalizedMemberPhone ||
+          normalizePhone(verifiedPhone) !== normalizedMemberPhone ||
+          normalizedRequestPhone !== normalizedMemberPhone
+        ) {
+          db.exec('ROLLBACK');
+          return res.status(409).json({
+            error: 'The verified phone must match both the member record and the phone submitted with the request.',
+          });
+        }
+        if (
+          getEffectiveSavingAmount(request) !== Number(Number(request.previous_amount).toFixed(2))
+        ) {
+          db.exec('ROLLBACK');
+          return res.status(409).json({
+            error: 'The member saving amount changed after this request was submitted. Submit a new request.',
+          });
+        }
+        const amountError = validateSavingAmount(request, Number(request.requested_amount));
+        if (amountError) {
+          db.exec('ROLLBACK');
+          return res.status(409).json({ error: amountError });
+        }
+
+        db.prepare(`
+          UPDATE members
+          SET monthly_regular_saving = ?, monthly_saving_percentage = NULL,
+            updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `).run(Number(request.requested_amount), request.member_id);
+        db.prepare(`
+          UPDATE saving_amount_change_requests
+          SET status = 'approved', approved_by = ?, approved_at = CURRENT_TIMESTAMP,
+            phone_verified_by = ?, phone_verified_at = CURRENT_TIMESTAMP,
+            reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND status = 'pending'
+        `).run(req.user.id, req.user.id, req.user.id, requestId);
+        logAudit(
+          req.user.id,
+          'SAVING_AMOUNT_CHANGE_APPROVED',
+          'saving_amount_change_requests',
+          requestId,
+          `Approved member ${request.member_code} monthly saving change from ${Number(request.previous_amount)} ETB to ${Number(request.requested_amount)} ETB after phone verification`
+        );
+        const approvedAt = db.prepare(`
+          SELECT approved_at FROM saving_amount_change_requests WHERE id = ?
+        `).get(requestId).approved_at;
+        db.exec('COMMIT');
+        return res.json({
+          request_id: requestId,
+          status: 'approved',
+          approved_at: approvedAt,
+          effective_from: approvedAt,
+          message: `Saving amount approved. ${Number(request.requested_amount)} ETB will apply to future savings deductions.`,
+        });
+      }
+
+      db.prepare(`
+        UPDATE saving_amount_change_requests
+        SET status = 'rejected', rejection_reason = ?, reviewed_by = ?,
+          reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND status = 'pending'
+      `).run(rejectionReason, req.user.id, requestId);
+      logAudit(
+        req.user.id,
+        'SAVING_AMOUNT_CHANGE_REJECTED',
+        'saving_amount_change_requests',
+        requestId,
+        `Rejected member ${request.member_code} saving amount change request: ${rejectionReason}`
+      );
+      db.exec('COMMIT');
+      return res.json({
+        request_id: requestId,
+        status: 'rejected',
+        message: 'Saving amount change request rejected.',
+      });
+    } catch (error) {
+      db.exec('ROLLBACK');
+      return res.status(500).json({ error: error.message });
+    }
+  }
+);
+
+router.get(
   '/withdrawal-requests',
   authenticateToken,
   authorizeRoles('member', 'chairperson', 'accountant'),
@@ -2966,6 +3327,17 @@ router.post(
         if (!member || member.status !== 'active') {
           db.exec('ROLLBACK');
           return res.status(400).json({ error: 'Only active members can start a saving plan.' });
+        }
+        const amountChangeRequest = db.prepare(`
+          SELECT id FROM saving_amount_change_requests
+          WHERE member_id = ? AND status = 'pending'
+          LIMIT 1
+        `).get(member.id);
+        if (amountChangeRequest) {
+          db.exec('ROLLBACK');
+          return res.status(409).json({
+            error: 'A saving amount change request is pending. Review it before approving another saving plan change.',
+          });
         }
         if (!['regular_saving', 'non_regular_saving'].includes(currentRequest.account_type)) {
           db.exec('ROLLBACK');
@@ -3199,6 +3571,17 @@ router.patch(
       const savingTypeLabel =
         savingType === 'regular_saving' ? 'Regular Saving' : 'Non-Regular Saving';
       if (req.user.role === 'member' || savingType === 'regular_saving') {
+        const pendingAmountChange = db.prepare(`
+          SELECT id FROM saving_amount_change_requests
+          WHERE member_id = ? AND status = 'pending'
+          LIMIT 1
+        `).get(memberId);
+        if (pendingAmountChange) {
+          db.exec('ROLLBACK');
+          return res.status(409).json({
+            error: 'A saving amount change request is pending Chairperson approval.',
+          });
+        }
         const result = db.prepare(`
           INSERT INTO member_transaction_requests (
             member_id, request_type, account_type, tx_type, amount, payment_method,

@@ -22,6 +22,7 @@ const ROLES = [
   { value: 'member', label: 'Member' },
   { value: 'admin', label: 'Admin' },
 ];
+const USERS_PER_PAGE = 5;
 
 function generateTemporaryPassword() {
   return Array.from(crypto.getRandomValues(new Uint8Array(24)))
@@ -42,6 +43,7 @@ export default function UsersPage({
 }) {
   const { t } = useLanguage();
   const [roleFilter, setRoleFilter] = useState('all');
+  const [currentPage, setCurrentPage] = useState(1);
   const [selectedUserIds, setSelectedUserIds] = useState([]);
   const [deletingUsers, setDeletingUsers] = useState(false);
   const [emailDrafts, setEmailDrafts] = useState({});
@@ -69,6 +71,9 @@ export default function UsersPage({
     username: '',
     password: '',
     full_name: '',
+    email: '',
+    employee_id: '',
+    phone_number: '',
     role: 'accountant',
   });
 
@@ -85,6 +90,10 @@ export default function UsersPage({
       .then((employeeId) => {
         if (active) {
           setNextEmployeeIdPreview(employeeId);
+          setNewUser((currentUser) => ({
+            ...currentUser,
+            employee_id: currentUser.employee_id || employeeId,
+          }));
           setEmployeeIdPreviewError('');
         }
       })
@@ -150,7 +159,15 @@ export default function UsersPage({
       setNextEmployeeIdPreview(nextEmployeeId);
       setEmployeeIdPreviewError('');
       onNotify('success', response.data.message || `User "${newUser.username}" (${newUser.role}) created successfully.`);
-      setNewUser({ username: '', password: '', full_name: '', role: 'accountant' });
+      setNewUser({
+        username: '',
+        password: '',
+        full_name: '',
+        email: '',
+        employee_id: nextEmployeeId || '',
+        phone_number: '',
+        role: 'accountant',
+      });
       await onRefresh?.();
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Failed to create user.');
@@ -263,6 +280,7 @@ export default function UsersPage({
       full_name: targetUser.full_name || '',
       username: targetUser.username || '',
       email: targetUser.email || '',
+      phone_number: targetUser.phone_number || '',
       employee_id: targetUser.employee_id || '',
       role: targetUser.role || 'member',
       status: targetUser.is_active ? 'active' : 'disabled',
@@ -277,6 +295,7 @@ export default function UsersPage({
     const fullName = editUserForm.full_name.trim();
     const username = editUserForm.username.trim().toLowerCase();
     const email = editUserForm.email.trim().toLowerCase();
+    const phoneNumber = editUserForm.phone_number.trim();
     const employeeId = editUserForm.employee_id.trim();
     if (!fullName || fullName.length > 200) {
       setEditUserError('Enter a full name of 200 characters or fewer.');
@@ -286,16 +305,20 @@ export default function UsersPage({
       setEditUserError('Username must be 3–32 characters and contain only letters, numbers, dots, underscores, or hyphens.');
       return;
     }
-    if (email && !/^[^\s@]+@(mkau\.edu\.et|gmail\.com)$/i.test(email)) {
-      setEditUserError('Enter a valid email address ending in @mkau.edu.et or @gmail.com, or leave it blank.');
+    if (!email || !/^[^\s@]+@(mkau\.edu\.et|gmail\.com)$/i.test(email)) {
+      setEditUserError('Enter a valid email address ending in @mkau.edu.et or @gmail.com.');
       return;
     }
     const hasInvalidEmployeeIdCharacters = Array.from(employeeId).some((character) => {
       const codePoint = character.charCodeAt(0);
       return codePoint <= 31 || codePoint === 127;
     });
-    if (employeeId.length > 64 || hasInvalidEmployeeIdCharacters) {
-      setEditUserError('Employee ID must be 64 characters or fewer and contain no control characters.');
+    if (!employeeId || employeeId.length > 64 || hasInvalidEmployeeIdCharacters) {
+      setEditUserError('Employee ID is required, must be 64 characters or fewer, and contain no control characters.');
+      return;
+    }
+    if (!phoneNumber) {
+      setEditUserError('Phone number is required.');
       return;
     }
 
@@ -306,6 +329,7 @@ export default function UsersPage({
         full_name: fullName,
         username,
         email,
+        phone_number: phoneNumber,
         employee_id: employeeId,
         role: editUserForm.role,
         status: editUserForm.status,
@@ -343,6 +367,7 @@ export default function UsersPage({
       const response = await api.delete(`/users/${deleteTargetUser.id}`);
       setSelectedUserIds((ids) => ids.filter((id) => id !== Number(deleteTargetUser.id)));
       setDeleteTargetUser(null);
+      setCurrentPage(1);
       onNotify('success', response.data.message);
       await onRefresh?.();
     } catch (error) {
@@ -354,12 +379,20 @@ export default function UsersPage({
 
   const filteredUsers =
     roleFilter === 'all' ? usersList : usersList.filter((u) => u.role === roleFilter);
+  const totalPages = Math.ceil(filteredUsers.length / USERS_PER_PAGE);
+  const startIndex = (currentPage - 1) * USERS_PER_PAGE;
+  const pageUsers = filteredUsers.slice(startIndex, startIndex + USERS_PER_PAGE);
+  const showingStart = filteredUsers.length === 0 ? 0 : startIndex + 1;
+  const showingEnd = Math.min(startIndex + USERS_PER_PAGE, filteredUsers.length);
   const activeAdminCount = usersList.filter(
     (u) => u.role === 'admin' && Number(u.is_active) === 1
   ).length;
   const getDeleteGuardMessage = (targetUser) => {
     if (Number(targetUser.id) === Number(user.id)) return 'You cannot delete your own account.';
     if (targetUser.username === 'admin') return 'The bootstrap admin account cannot be deleted.';
+    if (Number(targetUser.has_member_record) === 1) {
+      return t('This user is linked to a member record. Disable the account instead of deleting it.');
+    }
     if (targetUser.role === 'admin' && Number(targetUser.is_active) === 1 && activeAdminCount <= 1) {
       return 'The last active admin account cannot be deleted.';
     }
@@ -378,7 +411,7 @@ export default function UsersPage({
     ].some((value) => String(value ?? '').toLowerCase().includes(normalizedStaffSearch)))
     : universityStaff;
   const selectableUsers = filteredUsers.filter(
-    (u) => u.username !== 'admin' && Number(u.id) !== Number(user.id)
+    (targetUser) => targetUser.username !== 'admin' && Number(targetUser.id) !== Number(user.id)
   );
   const selectableUserIds = selectableUsers.map((u) => Number(u.id));
   const allSelectableUsersSelected =
@@ -397,6 +430,7 @@ export default function UsersPage({
       const res = await api.post('/users/bulk-delete', { ids });
       onNotify('success', res.data.message);
       setSelectedUserIds([]);
+      setCurrentPage(1);
       onRefresh();
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Failed to delete selected users.');
@@ -551,21 +585,69 @@ export default function UsersPage({
           <ShieldCheck size={20} className="text-blue-900" /> {t('Create User Account & Assign Role')}
         </h3>
         <form onSubmit={handleCreateUser} className="space-y-4">
-          <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
-            <p className="text-sm font-semibold text-blue-900">
-              Next Employee ID:{' '}
-              <span className="font-mono">{nextEmployeeIdPreview || 'Loading…'}</span>
-            </p>
-            {employeeIdPreviewError && (
-              <p role="alert" className="mt-1 text-xs text-red-700">{employeeIdPreviewError}</p>
-            )}
-          </div>
+          {newUser.role !== 'member' && (
+            <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
+              <p className="text-sm font-semibold text-blue-900">
+                Next Employee ID:{' '}
+                <span className="font-mono">{nextEmployeeIdPreview || 'Loading…'}</span>
+              </p>
+              {employeeIdPreviewError && (
+                <p role="alert" className="mt-1 text-xs text-red-700">{employeeIdPreviewError}</p>
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Full Name *')}</label>
               <input
                 value={newUser.full_name}
                 onChange={(e) => setNewUser({ ...newUser, full_name: e.target.value })}
+                required
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                {t('Phone Number *')}
+              </label>
+              <input
+                type="tel"
+                autoComplete="tel"
+                value={newUser.phone_number}
+                onChange={(e) => setNewUser({ ...newUser, phone_number: e.target.value })}
+                required
+                placeholder="0912345678 / +251912345678"
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+              <p className="mt-1 text-xs text-slate-500">
+                {newUser.role === 'member'
+                  ? t('Use the phone number recorded on the approved member profile.')
+                  : t('Enter the staff member phone number.')}
+              </p>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Email *')}</label>
+              <input
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                autoCapitalize="none"
+                spellCheck={false}
+                maxLength={254}
+                value={newUser.email}
+                onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
+                required
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Employee ID *')}</label>
+              <input
+                type="text"
+                autoCapitalize="characters"
+                maxLength={64}
+                value={newUser.employee_id}
+                onChange={(e) => setNewUser({ ...newUser, employee_id: e.target.value })}
                 required
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
               />
@@ -596,14 +678,14 @@ export default function UsersPage({
                 onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
               >
-                {ROLES.filter((r) => r.value !== 'member').map((r) => (
+                {ROLES.map((r) => (
                   <option key={r.value} value={r.value}>
                     {t(r.label)}
                   </option>
                 ))}
               </select>
               <p className="mt-1 text-xs text-slate-500">
-                Member accounts are created automatically after Chairperson approval of a membership application.
+                {t('Member accounts require a phone match to an approved member record.')}
               </p>
             </div>
           </div>
@@ -634,7 +716,10 @@ export default function UsersPage({
             )}
             <select
               value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value)}
+              onChange={(e) => {
+                setRoleFilter(e.target.value);
+                setCurrentPage(1);
+              }}
               className="px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
             >
               <option value="all">All Roles</option>
@@ -696,6 +781,7 @@ export default function UsersPage({
                 <th className="px-3 py-3">Database ID</th>
                 <th className="px-3 py-3">EMPLOYEE ID</th>
                 <th className="px-3 py-3">{t('Full Name')}</th>
+                <th className="px-3 py-3">{t('Phone Number')}</th>
                 <th className="px-3 py-3">{t('Username')}</th>
                 <th className="px-3 py-3">{t('Email')}</th>
                 <th className="px-3 py-3">{t('Role (Editable)')}</th>
@@ -704,7 +790,7 @@ export default function UsersPage({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {filteredUsers.map((u) => (
+              {pageUsers.map((u) => (
                 <tr key={u.id}>
                   <td className="px-3 py-3">
                     {u.username !== 'admin' && Number(u.id) !== Number(user.id) && (
@@ -725,6 +811,7 @@ export default function UsersPage({
                   <td className="px-3 py-3">{u.id}</td>
                   <td className="px-3 py-3 font-mono">{u.employee_id || '—'}</td>
                   <td className="px-3 py-3 font-medium">{u.full_name}</td>
+                  <td className="px-3 py-3">{u.phone_number || '—'}</td>
                   <td className="px-3 py-3">
                     <form
                       onSubmit={(event) => handleSaveUsername(event, u)}
@@ -842,6 +929,44 @@ export default function UsersPage({
             </tbody>
           </table>
         </div>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+          <p className="text-sm text-slate-600">
+            Showing {showingStart}–{showingEnd} of {filteredUsers.length} users
+          </p>
+          <nav aria-label="User pages" className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
+              disabled={currentPage === 1}
+              className="rounded border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Previous
+            </button>
+            {Array.from({ length: totalPages }, (_, index) => index + 1).map((page) => (
+              <button
+                key={page}
+                type="button"
+                onClick={() => setCurrentPage(page)}
+                aria-current={currentPage === page ? 'page' : undefined}
+                className={`min-w-9 rounded border px-3 py-1.5 text-sm ${
+                  currentPage === page
+                    ? 'border-blue-900 bg-blue-900 text-white'
+                    : 'border-slate-300 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {page}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))}
+              disabled={currentPage >= totalPages}
+              className="rounded border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Next
+            </button>
+          </nav>
+        </div>
       </div>
       {editingUser && editUserForm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
@@ -888,6 +1013,7 @@ export default function UsersPage({
                 <input
                   type="text"
                   inputMode="email"
+                  required
                   maxLength={254}
                   autoComplete="email"
                   autoCapitalize="none"
@@ -898,9 +1024,21 @@ export default function UsersPage({
                 />
               </label>
               <label className="block text-sm font-medium text-slate-700">
+                {t('Phone Number')}
+                <input
+                  type="tel"
+                  autoComplete="tel"
+                  required
+                  value={editUserForm.phone_number}
+                  onChange={(event) => setEditUserForm((form) => ({ ...form, phone_number: event.target.value }))}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-100"
+                />
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
                 EMPLOYEE ID
                 <input
                   type="text"
+                  required
                   maxLength={64}
                   autoCapitalize="characters"
                   value={editUserForm.employee_id}
