@@ -6,6 +6,7 @@ import OfficialReceipt from '../../components/OfficialReceipt';
 import SystemBankSlipReceipt from '../../components/SystemBankSlipReceipt';
 import NonRegularSavingDepositForm from '../../components/NonRegularSavingDepositForm';
 import NonRegularSavingDepositSlips from '../../components/NonRegularSavingDepositSlips';
+import { formatCurrency, formatEthiopianTimestamp } from '../../utils/ethiopianAccounting';
 import { useLanguage } from '../../i18n/useLanguage';
 
 const SYSTEM_REFERENCE_RE = /^CBE-REF-\d{8}-\d{4}$/;
@@ -21,10 +22,7 @@ function formatSlipDate(value) {
   const dateValue = typeof value === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)
     ? `${value.replace(' ', 'T')}Z`
     : value;
-  const date = new Date(dateValue);
-  return Number.isNaN(date.getTime())
-    ? String(value || 'Date unavailable')
-    : new Intl.DateTimeFormat('en-ET', { dateStyle: 'long', timeStyle: 'short' }).format(date);
+  return formatEthiopianTimestamp(dateValue);
 }
 
 export default function BankSlipsPage({ user, settings = [], onNotify }) {
@@ -211,13 +209,13 @@ export default function BankSlipsPage({ user, settings = [], onNotify }) {
                     <p className="mt-1 text-sm font-bold text-slate-900">
                       {t('Amount')}:{' '}
                       {Number.isFinite(systemAmount) && systemAmount > 0
-                        ? `${systemAmount.toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`
+                        ? formatCurrency(systemAmount)
                         : t('No approved schedule amount available')}
                     </p>
                     <p className="mt-1 text-xs text-slate-500">
-                      {t('Previous Balance')}: {Number(slip.previous_balance || 0).toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+                      {t('Previous Balance')}: {formatCurrency(slip.previous_balance)}
                       {' · '}
-                      {t('New Balance')}: {Number(slip.new_balance || 0).toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+                      {t('New Balance')}: {formatCurrency(slip.new_balance)}
                     </p>
                     {slip.voucher_no && <p className="mt-1 text-xs font-semibold text-green-800">{t('Official Voucher')}: {slip.voucher_no}</p>}
                     {slip.deposit_reference && (
@@ -331,7 +329,7 @@ export default function BankSlipsPage({ user, settings = [], onNotify }) {
                 <div>
                   <p className="font-semibold text-slate-900">{voucher.voucher_no}</p>
                   <p className="text-sm text-slate-600">
-                    {t(voucher.category)} · {Number(voucher.amount).toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+                    {t(voucher.category)} · {formatCurrency(voucher.amount)}
                   </p>
                   <p className="text-xs text-slate-500">{formatSlipDate(voucher.issued_at)}</p>
                 </div>

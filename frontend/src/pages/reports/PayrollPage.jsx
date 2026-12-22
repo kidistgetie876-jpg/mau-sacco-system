@@ -5,12 +5,10 @@ import OfficialBankAccount from '../../components/OfficialBankAccount';
 import OfficialReceipt from '../../components/OfficialReceipt';
 import PayrollDepositProof from '../../components/PayrollDepositProof';
 import { CALENDAR_MONTHS, formatPayrollPeriod, getCurrentCalendarPeriod } from '../../utils/calendar';
+import { formatCurrency, formatEthiopianDate, getCurrencyUnit } from '../../utils/ethiopianAccounting';
 import { useLanguage } from '../../i18n/useLanguage';
 
-const formatEtb = (value) => Number(value || 0).toLocaleString(undefined, {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+const formatEtb = (value) => formatCurrency(value);
 
 const formatDeductionType = (value) => ({
   share: 'Share',
@@ -36,13 +34,13 @@ function PayrollDateSummary({ effectiveDate, payrollPeriod, t, readOnly = false 
         {readOnly ? (
           <input
             type="text"
-            value={effectiveDate || '—'}
+            value={formatEthiopianDate(effectiveDate)}
             readOnly
             aria-readonly="true"
             className="mt-1 w-full rounded border border-blue-200 bg-white px-2.5 py-1.5 font-semibold text-slate-900"
           />
         ) : (
-          <p className="mt-1 font-semibold text-slate-900">{effectiveDate || '—'}</p>
+          <p className="mt-1 font-semibold text-slate-900">{formatEthiopianDate(effectiveDate)}</p>
         )}
       </div>
       <div>
@@ -71,7 +69,7 @@ function exportPayrollSheet(rows, period, settings) {
     ['Official SACCO Account Number', settingValue('official_bank_account_number')],
     ['Official SACCO Account Name', settingValue('official_bank_account_name')],
     [],
-    ['No.', 'Member Name', 'Ledger / Member ID', 'Staff Category', 'Monthly Salary (ETB)', 'Initial Shares', 'Share Unit Price (ETB)', 'Share Deposit (ETB)', 'Regular Saving (ETB)', 'Loan Repayment (ETB)', 'Total Deduction (ETB)', 'Period'],
+    ['No.', 'Member Name', 'Ledger / Member ID', 'Staff Category', `Monthly Salary (${getCurrencyUnit()})`, 'Initial Shares', `Share Unit Price (${getCurrencyUnit()})`, `Share Deposit (${getCurrencyUnit()})`, `Regular Saving (${getCurrencyUnit()})`, `Loan Repayment (${getCurrencyUnit()})`, `Total Deduction (${getCurrencyUnit()})`, 'Period'],
     ...rows.map((row, index) => [
       index + 1,
       row.full_name,
@@ -136,7 +134,7 @@ function PayrollSideBySideRows({ rows, loading, emptyMessage }) {
                   <dd className="mt-1 font-semibold text-slate-900">{row.full_name || '—'}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Monthly Salary (ETB)</dt>
+                  <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Monthly Salary ({getCurrencyUnit()})</dt>
                   <dd className="mt-1 font-semibold tabular-nums text-slate-900">
                     {salary === null || !Number.isFinite(salary) ? '—' : formatEtb(salary)}
                   </dd>
@@ -147,33 +145,33 @@ function PayrollSideBySideRows({ rows, loading, emptyMessage }) {
               <h5 className="mb-3 text-sm font-bold text-emerald-950">Salary Deductions</h5>
               <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
                 <div>
-                  <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Share Deduction (ETB)</dt>
+                  <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Share Deduction ({getCurrencyUnit()})</dt>
                   <dd className="mt-1 font-semibold tabular-nums text-slate-900">{formatEtb(row.share_amount)}</dd>
                   {Number(row.share_qty || 0) > 0 && (
-                    <dd className="text-xs text-slate-500">{row.share_qty} shares × {formatEtb(row.unit_share_price)} ETB</dd>
+                    <dd className="text-xs text-slate-500">{row.share_qty} shares × {formatEtb(row.unit_share_price)}</dd>
                   )}
                 </div>
                 <div>
-                  <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Regular Saving Deduction (ETB)</dt>
+                  <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Regular Saving Deduction ({getCurrencyUnit()})</dt>
                   <dd className="mt-1 font-semibold tabular-nums text-slate-900">{formatEtb(row.saving_amount)}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Loan Repayment (ETB)</dt>
+                  <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Loan Repayment ({getCurrencyUnit()})</dt>
                   <dd className="mt-1 font-semibold tabular-nums text-slate-900">{formatEtb(row.loan_repayment_amount)}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Total Deduction (ETB)</dt>
+                  <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Total Deduction ({getCurrencyUnit()})</dt>
                   <dd className="mt-1 font-bold tabular-nums text-blue-900">{formatEtb(totalDeduction)}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Remaining Salary (ETB)</dt>
+                  <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Remaining Salary ({getCurrencyUnit()})</dt>
                   <dd className="mt-1 font-bold tabular-nums text-emerald-900">
                     {salary === null || !Number.isFinite(salary)
                       ? '—'
                       : formatEtb(Math.max(0, salary - priorDeduction - totalDeduction))}
                   </dd>
                   {priorDeduction > 0 && (
-                    <dd className="text-xs text-slate-500">Prior in period: {formatEtb(priorDeduction)} ETB</dd>
+                    <dd className="text-xs text-slate-500">Prior in period: {formatEtb(priorDeduction)}</dd>
                   )}
                 </div>
               </dl>
@@ -696,13 +694,13 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                   <tr>
                     <th className="px-3 py-3">Pick Member</th>
                     <th className="px-3 py-3">Member ID &amp; Full Name</th>
-                    <th className="px-3 py-3 text-right">Monthly Salary (ETB)</th>
+                    <th className="px-3 py-3 text-right">Monthly Salary ({getCurrencyUnit()})</th>
                     <th className="px-3 py-3 text-right">Share Quantity</th>
-                    <th className="px-3 py-3 text-right">Share Deduction (ETB)</th>
-                    <th className="px-3 py-3 text-right">Regular Saving (ETB)</th>
-                    <th className="px-3 py-3 text-right">Loan Repayment (ETB)</th>
-                    <th className="px-3 py-3 text-right">Total (ETB)</th>
-                    <th className="px-3 py-3 text-right">Remaining Salary (ETB)</th>
+                    <th className="px-3 py-3 text-right">Share Deduction ({getCurrencyUnit()})</th>
+                    <th className="px-3 py-3 text-right">Regular Saving ({getCurrencyUnit()})</th>
+                    <th className="px-3 py-3 text-right">Loan Repayment ({getCurrencyUnit()})</th>
+                    <th className="px-3 py-3 text-right">Total ({getCurrencyUnit()})</th>
+                    <th className="px-3 py-3 text-right">Remaining Salary ({getCurrencyUnit()})</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -809,7 +807,7 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                             : '—'}
                           {Number(row.prior_period_deducted || 0) > 0 && (
                             <span className="block text-[10px] text-slate-500">
-                              Prior: {formatEtb(row.prior_period_deducted)} ETB
+                              Prior: {formatEtb(row.prior_period_deducted)}
                             </span>
                           )}
                         </td>
@@ -822,7 +820,7 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
             <dl className="mt-4 grid gap-3 rounded-lg bg-slate-100 p-4 text-sm sm:grid-cols-3">
               <div><dt className="text-slate-500">Selected members</dt><dd className="font-bold">{selectedRequestRows.length}</dd></div>
               <div><dt className="text-slate-500">Payroll period</dt><dd className="font-bold">{requestRoster?.payroll_period || '—'}</dd></div>
-              <div><dt className="text-slate-500">One-request total</dt><dd className="font-bold text-blue-900">{formatEtb(requestTotal)} ETB</dd></div>
+              <div><dt className="text-slate-500">One-request total</dt><dd className="font-bold text-blue-900">{formatEtb(requestTotal)}</dd></div>
             </dl>
             {!requestRosterLoading
               && requestRoster?.can_submit
@@ -1022,10 +1020,10 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                     )}
                   </td>
                   <td className="px-3 py-3">{batch.member_count}</td>
-                  <td className="px-3 py-3">{formatEtb(batch.total_shares)} ETB</td>
-                  <td className="px-3 py-3">{formatEtb(batch.total_saving)} ETB</td>
-                  <td className="px-3 py-3">{formatEtb(batch.total_loan)} ETB</td>
-                  <td className="px-3 py-3 font-bold text-blue-900">{formatEtb(batch.grand_total)} ETB</td>
+                  <td className="px-3 py-3">{formatEtb(batch.total_shares)}</td>
+                  <td className="px-3 py-3">{formatEtb(batch.total_saving)}</td>
+                  <td className="px-3 py-3">{formatEtb(batch.total_loan)}</td>
+                  <td className="px-3 py-3 font-bold text-blue-900">{formatEtb(batch.grand_total)}</td>
                   <td className="px-3 py-3">
                     <div className="flex min-w-[300px] flex-wrap items-center gap-2">
                       <button
@@ -1085,7 +1083,7 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                         <div className="w-full rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
                           <p className="font-bold">Bank deposit confirmed by Accountant and recorded in Treasury.</p>
                           <p className="mt-1">
-                            Verified {formatEtb(batch.verified_amount ?? batch.grand_total)} ETB
+                            Verified {formatEtb(batch.verified_amount ?? batch.grand_total)}
                             {' · Reference: '}{batch.bank_reference || batch.deposit_reference || '—'}
                             {' · Deposit date: '}{batch.deposit_date || '—'}
                             {batch.reviewed_by_name ? ` · Confirmed by ${batch.reviewed_by_name}` : ''}
@@ -1113,12 +1111,12 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                               <thead className="bg-slate-50 text-xs uppercase text-slate-600">
                                 <tr>
                                   <th className="px-3 py-2.5">Member ID &amp; Full Name</th>
-                                  <th className="px-3 py-2.5 text-right">Monthly Salary (ETB)</th>
-                                  <th className="px-3 py-2.5 text-right">Share Deduction (ETB)</th>
-                                  <th className="px-3 py-2.5 text-right">Regular Saving Deduction (ETB)</th>
-                                  <th className="px-3 py-2.5 text-right">Loan Repayment (ETB)</th>
-                                  <th className="px-3 py-2.5 text-right">Total Deducted from Salary (ETB)</th>
-                                  <th className="px-3 py-2.5 text-right">Remaining Salary (ETB)</th>
+                                  <th className="px-3 py-2.5 text-right">Monthly Salary ({getCurrencyUnit()})</th>
+                                  <th className="px-3 py-2.5 text-right">Share Deduction ({getCurrencyUnit()})</th>
+                                  <th className="px-3 py-2.5 text-right">Regular Saving Deduction ({getCurrencyUnit()})</th>
+                                  <th className="px-3 py-2.5 text-right">Loan Repayment ({getCurrencyUnit()})</th>
+                                  <th className="px-3 py-2.5 text-right">Total Deducted from Salary ({getCurrencyUnit()})</th>
+                                  <th className="px-3 py-2.5 text-right">Remaining Salary ({getCurrencyUnit()})</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100">
@@ -1144,7 +1142,7 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                                         {formatEtb(member.share_amount)}
                                         {Number(member.share_qty || 0) > 0 && (
                                           <span className="block text-[10px] text-slate-500">
-                                            {member.share_qty} shares × {formatEtb(member.unit_share_price)} ETB
+                                            {member.share_qty} shares × {formatEtb(member.unit_share_price)}
                                           </span>
                                         )}
                                       </td>
@@ -1157,7 +1155,7 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
                                           : '—'}
                                         {priorDeduction > 0 && (
                                           <span className="block text-[10px] text-slate-500">
-                                            Prior: {formatEtb(priorDeduction)} ETB
+                                            Prior: {formatEtb(priorDeduction)}
                                           </span>
                                         )}
                                       </td>
@@ -1332,10 +1330,10 @@ export default function PayrollPage({ user, settings = [], onRefresh, onNotify }
           />
           {sheetRows.length > 0 && (
             <dl className="mt-4 grid gap-3 rounded-lg bg-slate-100 p-4 text-sm sm:grid-cols-2 xl:grid-cols-4">
-              <div><dt className="text-slate-500">Share deductions</dt><dd className="font-bold">{formatEtb(sheetSums.shares)} ETB</dd></div>
-              <div><dt className="text-slate-500">Regular saving deductions</dt><dd className="font-bold">{formatEtb(sheetSums.saving)} ETB</dd></div>
-              <div><dt className="text-slate-500">Loan repayments</dt><dd className="font-bold">{formatEtb(sheetSums.loan)} ETB</dd></div>
-              <div><dt className="text-slate-500">Total payroll deduction</dt><dd className="font-bold text-blue-900">{formatEtb(sheetSums.total)} ETB</dd></div>
+              <div><dt className="text-slate-500">Share deductions</dt><dd className="font-bold">{formatEtb(sheetSums.shares)}</dd></div>
+              <div><dt className="text-slate-500">Regular saving deductions</dt><dd className="font-bold">{formatEtb(sheetSums.saving)}</dd></div>
+              <div><dt className="text-slate-500">Loan repayments</dt><dd className="font-bold">{formatEtb(sheetSums.loan)}</dd></div>
+              <div><dt className="text-slate-500">Total payroll deduction</dt><dd className="font-bold text-blue-900">{formatEtb(sheetSums.total)}</dd></div>
             </dl>
           )}
         </section>

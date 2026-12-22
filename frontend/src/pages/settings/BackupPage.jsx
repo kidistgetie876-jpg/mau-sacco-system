@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { HardDriveDownload, Upload, RotateCcw } from 'lucide-react';
 import api from '../../api/client';
 import { useLanguage } from '../../i18n/useLanguage';
+import { formatEthiopianTimestamp } from '../../utils/ethiopianAccounting';
 
 export default function BackupPage({ onNotify }) {
   const { t } = useLanguage();
@@ -130,7 +131,7 @@ export default function BackupPage({ onNotify }) {
                 <tr key={b.filename}>
                   <td className="px-3 py-3 font-medium">{b.filename}</td>
                   <td className="px-3 py-3">{b.size_kb} KB</td>
-                  <td className="px-3 py-3 text-slate-500">{new Date(b.created_at).toLocaleString()}</td>
+                  <td className="px-3 py-3 text-slate-500">{formatEthiopianTimestamp(b.created_at)}</td>
                   <td className="px-3 py-3 space-x-2">
                     <button
                       onClick={() => handleDownload(b.filename)}

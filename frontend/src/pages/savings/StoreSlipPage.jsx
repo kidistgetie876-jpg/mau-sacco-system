@@ -4,6 +4,7 @@ import api from '../../api/client';
 import { useLanguage } from '../../i18n/useLanguage';
 import StoredSlipDocument from '../../components/StoredSlipDocument';
 import { formatPayrollDeductionType } from '../../utils/payrollLabels';
+import { formatCurrency } from '../../utils/ethiopianAccounting';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -349,7 +350,7 @@ export default function StoreSlipPage({ settings = [], user, onNotify }) {
                         <div className="mr-auto grid min-w-56 gap-1 text-xs text-slate-600 sm:grid-cols-2">
                           <span><strong>{t('Period')}:</strong> {slip.payroll_period || '—'}</span>
                           <span><strong>{t('Deduction Type')}:</strong> {formatPayrollDeductionType(slip.payroll_deduction_type)}</span>
-                          <span><strong>{t('Amount')}:</strong> {Number(slip.amount || 0).toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB</span>
+                          <span><strong>{t('Amount')}:</strong> {formatCurrency(slip.amount)}</span>
                           <span>
                             <strong>{isFinanceProof ? t('Submitted By') : t('Verified & Issued By')}:</strong>{' '}
                             {isFinanceProof
@@ -510,7 +511,7 @@ export default function StoreSlipPage({ settings = [], user, onNotify }) {
                 <div className="flex flex-wrap justify-between gap-2">
                   <dt className="font-semibold text-slate-600">{t('Amount')}</dt>
                   <dd className="font-bold text-slate-900">
-                    {Number(detailsSlip.amount || 0).toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB
+                    {formatCurrency(detailsSlip.amount)}
                   </dd>
                 </div>
                 <div className="flex flex-wrap justify-between gap-2">

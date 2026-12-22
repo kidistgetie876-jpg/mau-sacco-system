@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   calculateMaxEligibleLoanAmount,
+  calculateRemainingPrincipal,
   getCompletedMembershipMonths,
   generateLoanSchedule,
   getLoanSalaryInstallmentLimit,
@@ -18,6 +19,18 @@ test('completed membership months use the latest completed calendar anniversary'
   assert.equal(getCompletedMembershipMonths('2024-01-31', new Date('2024-02-27T00:00:00Z')), 0);
   assert.equal(getCompletedMembershipMonths('2024-01-31', new Date('2024-02-29T00:00:00Z')), 1);
   assert.equal(getCompletedMembershipMonths('invalid', new Date('2024-02-29T00:00:00Z')), null);
+});
+
+test('remaining principal uses only the supplied confirmed principal repayments', () => {
+  assert.equal(
+    calculateRemainingPrincipal(5000, [
+      { principal_amount: 125.25 },
+      { principal_amount: 74.75 },
+    ]),
+    4800
+  );
+  assert.equal(calculateRemainingPrincipal(5000, []), 5000);
+  assert.equal(calculateRemainingPrincipal(100, [{ principal_amount: 120 }]), 0);
 });
 
 test('repayment schedules use the configured annual interest and service charge rates', () => {

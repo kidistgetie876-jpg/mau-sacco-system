@@ -217,8 +217,25 @@ function generateLoanSchedule({
   };
 }
 
+function calculateRemainingPrincipal(principalAmount, confirmedRepayments) {
+  const principal = Number(principalAmount);
+  if (!Number.isFinite(principal) || principal < 0 || !Array.isArray(confirmedRepayments)) {
+    throw new Error('A valid principal and confirmed repayment list are required.');
+  }
+  const principalCents = Math.round(principal * 100);
+  const paidCents = confirmedRepayments.reduce((total, repayment) => {
+    const repaymentPrincipal = Number(repayment.principal_amount);
+    if (!Number.isFinite(repaymentPrincipal) || repaymentPrincipal < 0) {
+      throw new Error('Confirmed repayment principal must be a non-negative amount.');
+    }
+    return total + Math.round(repaymentPrincipal * 100);
+  }, 0);
+  return Number((Math.max(0, principalCents - paidCents) / 100).toFixed(2));
+}
+
 module.exports = {
   calculateMaxEligibleLoanAmount,
+  calculateRemainingPrincipal,
   getCompletedMembershipMonths,
   generateLoanSchedule,
   getLoanSalaryInstallmentLimit,

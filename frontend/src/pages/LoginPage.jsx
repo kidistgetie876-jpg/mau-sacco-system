@@ -245,17 +245,17 @@ export default function LoginPage({ onLogin }) {
   };
 
   return (
-    <div className="flex min-h-screen flex-col justify-between bg-slate-100">
-      <header className="sticky top-0 z-50 w-full border-b border-slate-200 bg-white shadow-sm">
-        <div className="bg-sky-600 px-4 py-1.5 text-white sm:px-6">
+    <div className="login-page flex h-dvh flex-col overflow-hidden bg-slate-100">
+      <header className="login-header w-full shrink-0 border-b border-slate-200 bg-white shadow-sm">
+        <div className="bg-sky-600 px-4 py-1 text-white sm:px-6">
           <div className="mx-auto flex max-w-screen-2xl items-center justify-between gap-3 text-[11px] sm:text-xs">
             <p className="truncate">{t('Mekdela Amba University — Staff Saving & Credit Cooperative')}</p>
             <p className="shrink-0">{t('Staff Portal')}</p>
           </div>
         </div>
-        <div className="mx-auto flex w-full max-w-screen-2xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex w-full max-w-screen-2xl items-center justify-between gap-3 px-4 py-2 sm:px-6">
           <Link to="/" className="flex min-w-0 items-center gap-3" aria-label={t('MAU SACCO home')}>
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-100">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-100">
               <Building2 size={21} />
             </span>
             <span className="min-w-0">
@@ -267,13 +267,9 @@ export default function LoginPage({ onLogin }) {
         </div>
       </header>
 
-      <main className="relative isolate flex flex-1 flex-col items-center justify-center gap-6 overflow-hidden px-4 py-8 sm:px-6">
-        <div aria-hidden="true" className="pointer-events-none absolute -left-32 top-[-7rem] -z-10 h-96 w-96 rounded-full bg-blue-400/20 blur-3xl" />
-        <div aria-hidden="true" className="pointer-events-none absolute -bottom-36 -right-20 -z-10 h-[28rem] w-[28rem] rounded-full bg-sky-300/25 blur-3xl" />
-        <div aria-hidden="true" className="pointer-events-none absolute left-1/2 top-1/2 -z-10 h-72 w-72 -translate-x-1/2 -translate-y-1/2 rounded-full bg-indigo-300/15 blur-3xl" />
-
+      <main className="relative isolate flex min-h-0 flex-1 flex-col items-center justify-center px-4 py-1 sm:px-6">
         {loginShutdown ? (
-          <div className="w-full max-w-xl">
+          <div className="my-auto w-full max-w-md">
             <SystemShutdownCard
               reason={loginShutdown.reason}
               onReturnToLogin={() => {
@@ -284,25 +280,25 @@ export default function LoginPage({ onLogin }) {
           </div>
         ) : (
 
-        <section className="w-full max-w-[460px] rounded-3xl border border-white bg-white p-6 shadow-2xl shadow-slate-900/10 sm:p-9">
+        <section className="login-card my-auto w-full max-w-md rounded-3xl border border-white bg-white p-4 shadow-2xl shadow-slate-900/10">
         <div className="text-center">
           <div className="inline-flex items-center gap-2 rounded-full border border-blue-100 bg-blue-50 px-3.5 py-1.5 text-xs font-semibold text-blue-900">
             <GreetingIcon size={15} className="text-sky-700" />
             {greeting.text}
           </div>
 
-          <div className="mx-auto mt-6 flex h-[68px] w-[68px] items-center justify-center rounded-[1.35rem] bg-gradient-to-br from-blue-800 via-blue-900 to-sky-700 text-white shadow-lg shadow-blue-900/25 ring-4 ring-blue-50">
-            <Building2 size={32} strokeWidth={1.7} />
+          <div className="login-card-logo mx-auto mt-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-800 via-blue-900 to-sky-700 text-white shadow-lg shadow-blue-900/25 ring-4 ring-blue-50">
+            <Building2 size={24} strokeWidth={1.7} />
           </div>
 
-          <p className="mt-5 text-xs font-bold uppercase tracking-[0.2em] text-sky-800">Mekdela Amba University</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-950">{t('MAU SACCO Portal')}</h1>
-          <p className="mx-auto mt-2 max-w-xs text-sm leading-6 text-slate-500">
+          <p className="mt-3 text-xs font-bold uppercase tracking-[0.2em] text-sky-800">Mekdela Amba University</p>
+          <h1 className="mt-1 text-xl font-bold tracking-tight text-slate-950 sm:text-2xl">{t('MAU SACCO Portal')}</h1>
+          <p className="mx-auto mt-1 max-w-full text-xs leading-5 text-slate-500">
             {t('Mekdela Amba University Staff Saving & Credit System')}
           </p>
         </div>
 
-        <div className="my-7 flex items-center gap-3">
+        <div className="login-card-divider my-4 flex items-center gap-3">
           <span className="h-px flex-1 bg-slate-200" />
           <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">{t('Staff sign in')}</span>
           <span className="h-px flex-1 bg-slate-200" />
@@ -311,7 +307,7 @@ export default function LoginPage({ onLogin }) {
         {error && (
           <div
             role="alert"
-            className="mau-error-shake mb-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3.5 text-sm text-red-800"
+            className="mb-3 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800"
           >
             <ShieldAlert size={19} className="mt-0.5 shrink-0 text-red-600" />
             <p className="leading-5">{error}</p>
@@ -321,7 +317,7 @@ export default function LoginPage({ onLogin }) {
         {success && (
           <div
             role="status"
-            className="mb-5 flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3.5 text-sm text-sky-800"
+            className="mb-3 flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2 text-sm text-sky-800"
           >
             <CheckCircle2 size={19} className="mt-0.5 shrink-0 text-sky-700" />
             <p className="leading-5">{success}</p>
@@ -329,9 +325,9 @@ export default function LoginPage({ onLogin }) {
         )}
 
         <>
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form onSubmit={handleSubmit} className="space-y-3">
               <div>
-                <label htmlFor="username" className="mb-2 block text-sm font-semibold text-slate-700">
+                <label htmlFor="username" className="mb-1 block text-sm font-semibold text-slate-700">
                   {t('Username')}
                 </label>
                 <div className="relative">
@@ -347,20 +343,20 @@ export default function LoginPage({ onLogin }) {
                     required
                     disabled={loading}
                     aria-invalid={Boolean(error)}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3.5 pl-11 pr-4 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-11 pr-4 text-sm text-slate-900 outline-none placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
                   />
                 </div>
               </div>
 
               <div>
-                <div className="mb-2 flex items-center justify-between gap-3">
+                <div className="mb-1 flex items-center justify-between gap-3">
                   <label htmlFor="password" className="text-sm font-semibold text-slate-700">
                     {t('Password')}
                   </label>
                   <button
                     type="button"
                     onClick={openPasswordReset}
-                    className="text-xs font-semibold text-blue-800 transition hover:text-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
+                    className="text-xs font-semibold text-blue-800 hover:text-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
                   >
                     {t('Forgot Password?')}
                   </button>
@@ -377,7 +373,7 @@ export default function LoginPage({ onLogin }) {
                     required
                     disabled={loading}
                     aria-invalid={Boolean(error)}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3.5 pl-11 pr-12 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-11 pr-12 text-sm text-slate-900 outline-none placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-700 focus:bg-white focus:ring-4 focus:ring-blue-700/10 disabled:cursor-not-allowed disabled:opacity-60"
                   />
                 </div>
               </div>
@@ -385,11 +381,11 @@ export default function LoginPage({ onLogin }) {
               <button
                 type="submit"
                 disabled={loading}
-                className="group mt-2 inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-blue-900 via-blue-800 to-sky-700 px-5 py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-900/20 transition duration-200 hover:-translate-y-0.5 hover:shadow-xl hover:shadow-blue-900/25 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-75 disabled:hover:translate-y-0"
+                className="group mt-1 inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-blue-900 via-blue-800 to-sky-700 px-5 py-2.5 text-sm font-bold text-white shadow-lg shadow-blue-900/20 hover:shadow-xl hover:shadow-blue-900/25 disabled:cursor-not-allowed disabled:opacity-75"
               >
                 {loading ? (
                   <>
-                    <LoaderCircle size={18} className="animate-spin" />
+                    <LoaderCircle size={18} className="motion-safe:animate-spin" />
                     {t('Signing in...')}
                   </>
                 ) : (
@@ -399,26 +395,26 @@ export default function LoginPage({ onLogin }) {
               <button
                 type="button"
                 onClick={openPasswordUpdate}
-                className="w-full text-center text-xs font-semibold text-slate-600 transition hover:text-blue-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
+                className="w-full text-center text-xs font-semibold text-slate-600 hover:text-blue-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
               >
                 Change password using your current password
               </button>
           </form>
 
-          <div className="mt-6 flex items-center justify-center gap-2 text-xs text-slate-500">
+          <div className="login-demo-note mt-3 flex items-center justify-center gap-2 text-xs text-slate-500">
             <ShieldAlert size={14} className="text-sky-700" />
             {t('Local demo access — no server connection')}
           </div>
         </>
 
-        <footer className="mt-7 border-t border-slate-200 pt-5 text-center">
+        <footer className="mt-4 border-t border-slate-200 pt-3 text-center">
           <p className="text-xs leading-5 text-slate-500">
             Mekdela Amba University <span className="px-1 text-slate-300">•</span>
             College of Computing &amp; Informatics
           </p>
           <Link
             to="/"
-            className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-blue-900 transition-colors hover:text-sky-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
+            className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-blue-900 hover:text-sky-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"
           >
             <ChevronLeft size={14} aria-hidden="true" />
             Back to Home
@@ -474,7 +470,7 @@ export default function LoginPage({ onLogin }) {
           {error && (
             <div
               role="alert"
-              className="mau-error-shake mb-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+              className="mb-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
             >
               <ShieldAlert size={18} className="mt-0.5 shrink-0 text-red-600" />
               <p className="leading-5">{error}</p>
@@ -586,7 +582,7 @@ export default function LoginPage({ onLogin }) {
               >
                 {loading ? (
                   <>
-                    <LoaderCircle size={17} className="animate-spin" />
+                    <LoaderCircle size={17} className="motion-safe:animate-spin" />
                     Updating...
                   </>
                 ) : (
@@ -700,7 +696,7 @@ export default function LoginPage({ onLogin }) {
                   disabled={adminResetLoading}
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-900 to-sky-800 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-blue-900/15 transition hover:-translate-y-0.5 hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-75 disabled:hover:translate-y-0"
                 >
-                  {adminResetLoading ? <LoaderCircle size={17} className="animate-spin" /> : <Mail size={17} />}
+                  {adminResetLoading ? <LoaderCircle size={17} className="motion-safe:animate-spin" /> : <Mail size={17} />}
                   {adminResetLoading ? 'Sending...' : 'Send Verification Code'}
                 </button>
               </div>
@@ -797,7 +793,7 @@ export default function LoginPage({ onLogin }) {
                   disabled={adminResetLoading}
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-900 to-sky-800 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-blue-900/15 transition hover:-translate-y-0.5 hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-75 disabled:hover:translate-y-0"
                 >
-                  {adminResetLoading ? <LoaderCircle size={17} className="animate-spin" /> : <ShieldCheck size={17} />}
+                  {adminResetLoading ? <LoaderCircle size={17} className="motion-safe:animate-spin" /> : <ShieldCheck size={17} />}
                   {adminResetLoading ? 'Resetting...' : 'Reset Password'}
                 </button>
               </div>

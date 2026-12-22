@@ -14,6 +14,7 @@ import PassbookPage from './pages/savings/PassbookPage';
 import BankSlipsPage from './pages/savings/BankSlipsPage';
 import SavingsManagementPage from './pages/savings/SavingsManagementPage';
 import LoansPage from './pages/loans/LoansPage';
+import LoanRepaymentsPage from './pages/loans/LoanRepaymentsPage';
 import PayrollPage from './pages/reports/PayrollPage';
 import LedgerAuditPage from './pages/reports/LedgerAuditPage';
 import SaccoLedgerPage from './pages/reports/SaccoLedgerPage';
@@ -815,6 +816,10 @@ export default function App() {
               onRefresh={() => loadData(user)}
               onNotify={notify}
             />
+          )}
+
+          {['loan_repayments', 'finance_loan_repayments', 'accountant_loan_repayments'].includes(activeTab) && TAB_ROLES[activeTab]?.includes(user.role) && (
+            <LoanRepaymentsPage user={user} onNotify={notify} onRefresh={() => loadData(user)} />
           )}
 
           {canSeePayroll && (

@@ -215,6 +215,30 @@
       "roles": ["loan_committee"]
     },
     {
+      "key": "loan_repayments",
+      "label": "My Loan Repayments",
+      "group": "loans",
+      "icon": "Receipt",
+      "route": "/loan-repayments",
+      "roles": ["member"]
+    },
+    {
+      "key": "finance_loan_repayments",
+      "label": "Loan Repayment Progress",
+      "group": "loans",
+      "icon": "Receipt",
+      "route": "/finance/loan-repayments",
+      "roles": ["finance"]
+    },
+    {
+      "key": "accountant_loan_repayments",
+      "label": "Loan Repayment Transfers",
+      "group": "loans",
+      "icon": "Receipt",
+      "route": "/accountant/loan-repayments",
+      "roles": ["accountant"]
+    },
+    {
       "key": "payroll",
       "label": "Monthly Payroll",
       "group": "ledger-reports",

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Activity, RefreshCw } from 'lucide-react';
 import api from '../../api/client';
 import { useLanguage } from '../../i18n/useLanguage';
+import { formatEthiopianTimestamp, sortNewestFirst } from '../../utils/ethiopianAccounting';
 
 export default function ActivityLogsPage({ onNotify }) {
   const { t } = useLanguage();
@@ -18,8 +19,8 @@ export default function ActivityLogsPage({ onNotify }) {
     if (startDate) params.start_date = startDate;
     if (endDate) params.end_date = endDate;
     try {
-      const res = await api.get('/admin/logs', { params });
-      setLogs(Array.isArray(res.data) ? res.data.filter(Boolean) : []);
+        const res = await api.get('/admin/logs', { params });
+        setLogs(sortNewestFirst(Array.isArray(res.data) ? res.data.filter(Boolean) : [], 'created_at'));
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Failed to load activity logs.');
     }
@@ -119,9 +120,7 @@ export default function ActivityLogsPage({ onNotify }) {
             {logs.map((l) => (
               <tr key={l.id}>
                 <td className="px-3 py-2 text-xs text-slate-500">
-                  {l.created_at && !Number.isNaN(new Date(l.created_at).getTime())
-                    ? new Date(l.created_at).toLocaleString()
-                    : '—'}
+                    {formatEthiopianTimestamp(l.created_at)}
                 </td>
                 <td className="px-3 py-2 font-medium">
                   {l.username || 'unknown'} <span className="text-xs text-slate-400">({l.role || '-'})</span>

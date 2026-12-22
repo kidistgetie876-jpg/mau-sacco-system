@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import api from '../../api/client';
 import { useLanguage } from '../../i18n/useLanguage';
+<<<<<<< HEAD
 
 function formatDateTime(value) {
   const dateTime = String(value ?? '').trim().replace('T', ' ');
@@ -10,6 +11,16 @@ function formatDateTime(value) {
 
 function formatAmount(value) {
   return `${Number(value || 0).toLocaleString()} ETB`;
+=======
+import { formatCurrency, formatEthiopianTimestamp } from '../../utils/ethiopianAccounting';
+
+function formatDateTime(value) {
+  return formatEthiopianTimestamp(value);
+}
+
+function formatAmount(value) {
+  return formatCurrency(value);
+>>>>>>> 7b75041235529d4e4e95115b5b6f02cbf85ca553
 }
 
 export default function ChairpersonSavingAmountApprovalsPage({ onNotify }) {

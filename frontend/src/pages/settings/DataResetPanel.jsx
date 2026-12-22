@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, RefreshCw, RotateCcw, X } from 'lucide-react';
 import api from '../../api/client';
+import { formatCurrency } from '../../utils/ethiopianAccounting';
 
 const TARGET_OPTIONS = {
   ledger_treasury: {
@@ -26,10 +27,7 @@ const TARGET_OPTIONS = {
 };
 
 function formatEtb(value) {
-  const amount = Number(value);
-  return Number.isFinite(amount)
-    ? `${amount.toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ETB`
-    : '0.00 ETB';
+  return formatCurrency(value);
 }
 
 function getTargetCount(target, summary) {

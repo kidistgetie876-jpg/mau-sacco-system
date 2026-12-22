@@ -488,6 +488,7 @@ function initializeDatabase() {
       ),
       requested_amount REAL NOT NULL,
       approved_amount REAL,
+      principal_amount REAL NOT NULL DEFAULT 0,
       annual_interest_rate REAL NOT NULL,
       service_charge_rate REAL NOT NULL DEFAULT 0,
       term_months INTEGER NOT NULL CHECK (term_months > 0),
@@ -516,6 +517,11 @@ function initializeDatabase() {
       committee_members_names TEXT,
       committee_meeting_date TEXT,
       approved_by INTEGER,
+      chairperson_approved_by INTEGER,
+      chairperson_approved_at DATETIME,
+      disbursement_status TEXT NOT NULL DEFAULT 'not_ready' CHECK (
+        disbursement_status IN ('not_ready', 'ready_for_finance', 'disbursed')
+      ),
       chairperson_note TEXT,
       disbursement_ref TEXT,
       committee_request_docs TEXT,
@@ -531,7 +537,8 @@ function initializeDatabase() {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (member_id) REFERENCES members(id),
       FOREIGN KEY (reviewed_by) REFERENCES users(id),
-      FOREIGN KEY (approved_by) REFERENCES users(id)
+      FOREIGN KEY (approved_by) REFERENCES users(id),
+      FOREIGN KEY (chairperson_approved_by) REFERENCES users(id)
     );
 
     -- 6. Loan Amortization Schedule & Repayments
@@ -600,6 +607,8 @@ function initializeDatabase() {
       bank_reference TEXT,
       affects_treasury INTEGER NOT NULL DEFAULT 1 CHECK (affects_treasury IN (0, 1)),
       member_id INTEGER,
+      loan_id INTEGER REFERENCES loans(id) ON DELETE SET NULL,
+      loan_schedule_id INTEGER REFERENCES loan_schedule(id) ON DELETE SET NULL,
       recorded_by INTEGER,
       entry_date DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (member_id) REFERENCES members(id),
@@ -649,6 +658,40 @@ function initializeDatabase() {
       FOREIGN KEY (member_id) REFERENCES members(id),
       FOREIGN KEY (issued_by) REFERENCES users(id)
     );
+
+    CREATE TABLE IF NOT EXISTS loan_repayment_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      loan_id INTEGER NOT NULL,
+      member_id INTEGER NOT NULL,
+      loan_schedule_id INTEGER UNIQUE,
+      repayment_type TEXT NOT NULL CHECK (
+        repayment_type IN ('installment', 'extra_principal', 'early_settlement')
+      ),
+      amount REAL NOT NULL CHECK (amount > 0),
+        payment_method TEXT,
+      payroll_period TEXT,
+      remaining_balance REAL NOT NULL DEFAULT 0,
+      transfer_status TEXT NOT NULL DEFAULT 'pending_accountant' CHECK (
+        transfer_status IN ('pending_accountant', 'transferred')
+      ),
+      transfer_reference TEXT,
+      deducted_by INTEGER,
+      deducted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      transferred_by INTEGER,
+      transferred_at DATETIME,
+      receipt_voucher_id INTEGER,
+      FOREIGN KEY (loan_id) REFERENCES loans(id),
+      FOREIGN KEY (member_id) REFERENCES members(id),
+      FOREIGN KEY (loan_schedule_id) REFERENCES loan_schedule(id),
+      FOREIGN KEY (deducted_by) REFERENCES users(id),
+      FOREIGN KEY (transferred_by) REFERENCES users(id),
+      FOREIGN KEY (receipt_voucher_id) REFERENCES financial_vouchers(id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_loan_repayment_records_member
+      ON loan_repayment_records(member_id, deducted_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_loan_repayment_records_transfer
+      ON loan_repayment_records(transfer_status, id DESC);
 
     CREATE INDEX IF NOT EXISTS idx_financial_vouchers_issued_at
       ON financial_vouchers(issued_at, id);
@@ -1417,6 +1460,14 @@ function initializeDatabase() {
       ALTER TABLE financial_ledger
       ADD COLUMN affects_treasury INTEGER NOT NULL DEFAULT 1 CHECK (affects_treasury IN (0, 1));
     `);
+  }
+  for (const [column, definition] of [
+    ['loan_id', 'INTEGER REFERENCES loans(id) ON DELETE SET NULL'],
+    ['loan_schedule_id', 'INTEGER REFERENCES loan_schedule(id) ON DELETE SET NULL'],
+  ]) {
+    if (!treasuryLedgerColumns.has(column)) {
+      db.exec(`ALTER TABLE financial_ledger ADD COLUMN ${column} ${definition};`);
+    }
   }
 
   for (const [column, definition] of [
@@ -2314,14 +2365,54 @@ function initializeDatabase() {
   );
   const newLoanColumns = [
     ['committee_meeting_date', 'TEXT'],
+    ['principal_amount', 'REAL NOT NULL DEFAULT 0'],
     ['declaration_no_other_active_loan', 'INTEGER NOT NULL DEFAULT 0 CHECK (declaration_no_other_active_loan IN (0, 1))'],
     ['declaration_proper_use', 'INTEGER NOT NULL DEFAULT 0 CHECK (declaration_proper_use IN (0, 1))'],
+    ['chairperson_approved_by', 'INTEGER REFERENCES users(id)'],
+    ['chairperson_approved_at', 'DATETIME'],
+    ['disbursement_status', "TEXT NOT NULL DEFAULT 'not_ready' CHECK (disbursement_status IN ('not_ready', 'ready_for_finance', 'disbursed'))"],
   ];
   for (const [column, definition] of newLoanColumns) {
     if (!loanColumns.has(column)) {
       db.exec(`ALTER TABLE loans ADD COLUMN ${column} ${definition};`);
     }
   }
+  const repaymentRecordColumns = new Set(
+    db.prepare('PRAGMA table_info(loan_repayment_records)').all().map((column) => column.name)
+  );
+  if (!repaymentRecordColumns.has('payment_method')) {
+    db.exec('ALTER TABLE loan_repayment_records ADD COLUMN payment_method TEXT;');
+  }
+  db.exec(`
+    UPDATE loans
+    SET principal_amount = COALESCE(approved_amount, requested_amount)
+    WHERE principal_amount <= 0
+      AND status IN ('approved', 'disbursed', 'completed', 'defaulted');
+  `);
+  const legacyApprovedAtColumn = loanColumns.has('approved_at') ? 'approved_at' : 'NULL';
+  db.exec(`
+    UPDATE loans
+    SET disbursement_status = CASE
+      WHEN disbursed_at IS NOT NULL OR status IN ('disbursed', 'completed', 'defaulted')
+        THEN 'disbursed'
+      WHEN status = 'approved' THEN 'ready_for_finance'
+      ELSE 'not_ready'
+    END
+    WHERE disbursement_status = 'not_ready'
+      AND (disbursed_at IS NOT NULL OR status IN ('approved', 'disbursed', 'completed', 'defaulted'));
+
+    UPDATE loans
+    SET chairperson_approved_by = approved_by
+    WHERE chairperson_approved_by IS NULL
+      AND status IN ('approved', 'disbursed', 'completed', 'defaulted')
+      AND approved_by IS NOT NULL;
+
+    UPDATE loans
+    SET chairperson_approved_at = COALESCE(chairperson_approved_at, ${legacyApprovedAtColumn}, disbursed_at)
+    WHERE chairperson_approved_at IS NULL
+      AND status IN ('approved', 'disbursed', 'completed', 'defaulted');
+
+  `);
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS password_reset_codes (
@@ -2392,6 +2483,197 @@ function initializeDatabase() {
       throw error;
     } finally {
       db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_loans_disbursement_queue
+      ON loans(disbursement_status, chairperson_approved_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_financial_ledger_loan_schedule
+      ON financial_ledger(loan_id, loan_schedule_id);
+  `);
+
+  const missingDisbursementLedgerRows = db.prepare(`
+    SELECT l.id, l.loan_code, l.member_id, l.principal_amount, l.disbursement_ref,
+      l.disbursed_at, l.approved_by,
+      (
+        SELECT a.user_id FROM audit_logs a
+        WHERE a.entity_type = 'loans' AND a.entity_id = l.id AND a.action = 'LOAN_DISBURSED'
+        ORDER BY a.id DESC LIMIT 1
+      ) AS disbursed_by
+    FROM loans l
+    WHERE l.disbursed_at IS NOT NULL AND l.principal_amount > 0
+      AND NOT EXISTS (
+        SELECT 1 FROM financial_ledger f
+        WHERE f.category = 'loan_principal'
+          AND (
+            f.loan_id = l.id
+            OR (
+              f.loan_id IS NULL AND f.member_id = l.member_id
+              AND f.bank_reference = l.disbursement_ref
+            )
+          )
+      )
+  `).all();
+  const inconsistentPendingInstallments = db.prepare(`
+    SELECT r.id AS repayment_id, r.loan_id, r.loan_schedule_id, r.deducted_by,
+      r.payment_method, s.payment_method AS schedule_payment_method,
+      l.loan_code, l.member_id, l.principal_amount, s.installment_no, s.is_paid
+    FROM loan_repayment_records r
+    JOIN loans l ON l.id = r.loan_id
+    JOIN loan_schedule s ON s.id = r.loan_schedule_id
+    WHERE r.transfer_status = 'pending_accountant'
+      AND r.repayment_type = 'installment'
+      AND (
+        s.is_paid = 1
+        OR EXISTS (
+          SELECT 1 FROM financial_ledger f
+          WHERE f.entry_type = 'income'
+            AND lower(f.category) IN ('loan_interest', 'service_charge', 'loan_installment', 'loan repayment')
+            AND f.description = 'Loan ' || l.loan_code || ' installment #' || s.installment_no
+        )
+      )
+  `).all();
+  if (missingDisbursementLedgerRows.length || inconsistentPendingInstallments.length) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const insertDisbursementLedger = db.prepare(`
+        INSERT INTO financial_ledger (
+          entry_type, category, amount, description, bank_reference, member_id,
+          loan_id, recorded_by, entry_date, affects_treasury
+        ) VALUES ('expense', 'loan_principal', ?, ?, ?, ?, ?, ?, ?, 1)
+      `);
+      for (const loan of missingDisbursementLedgerRows) {
+        insertDisbursementLedger.run(
+          loan.principal_amount,
+          `Loan ${loan.loan_code} disbursement`,
+          loan.disbursement_ref,
+          loan.member_id,
+          loan.id,
+          loan.disbursed_by || loan.approved_by || null,
+          loan.disbursed_at
+        );
+        db.prepare(`
+          INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details)
+          VALUES (?, 'LOAN_DISBURSEMENT_LEDGER_BACKFILLED', 'loans', ?, ?)
+        `).run(
+          loan.disbursed_by || loan.approved_by || null,
+          loan.id,
+          `Backfilled loan_principal ledger entry for ${loan.principal_amount} ETB using disbursed_at ${loan.disbursed_at}.`
+        );
+      }
+
+      const unconfirmedLedgerCategories = new Map([
+        ['loan_interest', 'loan_interest_unconfirmed'],
+        ['service_charge', 'service_charge_unconfirmed'],
+        ['loan_installment', 'loan_installment_unconfirmed'],
+        ['loan repayment', 'loan_repayment_unconfirmed'],
+      ]);
+      const resetPendingInstallment = db.prepare(`
+        UPDATE loan_schedule
+        SET is_paid = 0, paid_at = NULL, payment_method = NULL,
+          recorded_by = NULL, payment_reference = NULL
+        WHERE id = ? AND is_paid = 1
+      `);
+      const findUnconfirmedLedger = db.prepare(`
+        SELECT id, category, amount, description, affects_treasury
+        FROM financial_ledger
+        WHERE entry_type = 'income'
+          AND lower(category) IN ('loan_interest', 'service_charge', 'loan_installment', 'loan repayment')
+          AND (
+            (loan_id = ? AND loan_schedule_id = ?)
+            OR (
+              loan_id IS NULL AND loan_schedule_id IS NULL
+              AND description = ?
+            )
+          )
+      `);
+      const isolateUnconfirmedLedger = db.prepare(`
+        UPDATE financial_ledger
+        SET category = ?, affects_treasury = 0, loan_id = ?, loan_schedule_id = ?,
+          description = 'Unconfirmed repayment isolated; ' || COALESCE(description, '')
+        WHERE id = ?
+      `);
+      for (const repayment of inconsistentPendingInstallments) {
+        let changed = false;
+        if (!repayment.payment_method && repayment.schedule_payment_method) {
+          db.prepare(`
+            UPDATE loan_repayment_records SET payment_method = ? WHERE id = ?
+          `).run(repayment.schedule_payment_method, repayment.repayment_id);
+        }
+        const scheduleUpdate = resetPendingInstallment.run(repayment.loan_schedule_id);
+        if (scheduleUpdate.changes) {
+          changed = true;
+          db.prepare(`
+            INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details)
+            VALUES (NULL, 'LOAN_PENDING_INSTALLMENT_RESTORED', 'loan_repayment_records', ?, ?)
+          `).run(
+            repayment.repayment_id,
+            `Restored installment #${repayment.installment_no} to unpaid schedule state; Accountant confirmation is still pending.`
+          );
+        }
+
+        const legacyDescription = `Loan ${repayment.loan_code} installment #${repayment.installment_no}`;
+        for (const ledgerRow of findUnconfirmedLedger.all(
+          repayment.loan_id,
+          repayment.loan_schedule_id,
+          legacyDescription
+        )) {
+          const isolatedCategory = unconfirmedLedgerCategories.get(
+            String(ledgerRow.category).toLowerCase()
+          );
+          if (!isolatedCategory) continue;
+          isolateUnconfirmedLedger.run(
+            isolatedCategory,
+            repayment.loan_id,
+            repayment.loan_schedule_id,
+            ledgerRow.id
+          );
+          changed = true;
+          db.prepare(`
+            INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details)
+            VALUES (NULL, 'LOAN_UNCONFIRMED_LEDGER_ISOLATED', 'financial_ledger', ?, ?)
+          `).run(
+            ledgerRow.id,
+            `Isolated ${ledgerRow.category} ${ledgerRow.amount} ETB for pending repayment #${repayment.repayment_id}; original affects_treasury=${ledgerRow.affects_treasury}; original description: ${ledgerRow.description || ''}`
+          );
+        }
+
+        if (changed) {
+          const confirmedPrincipal = db.prepare(`
+            SELECT COALESCE(SUM(
+              CASE WHEN r.repayment_type = 'installment'
+                THEN COALESCE(s.principal_amount, 0)
+                ELSE r.amount
+              END
+            ), 0) AS amount
+            FROM loan_repayment_records r
+            LEFT JOIN loan_schedule s ON s.id = r.loan_schedule_id
+            WHERE r.loan_id = ? AND r.transfer_status = 'transferred'
+          `).get(repayment.loan_id);
+          const principalCents = Math.round(Number(repayment.principal_amount) * 100);
+          const paidCents = Math.round(Number(confirmedPrincipal.amount) * 100);
+          const remainingPrincipal = Math.max(0, principalCents - paidCents) / 100;
+          db.prepare(`
+            UPDATE loans SET remaining_balance = ?, status = ?
+            WHERE id = ? AND status IN ('disbursed', 'completed')
+          `).run(
+            remainingPrincipal,
+            remainingPrincipal > 0 ? 'disbursed' : 'completed',
+            repayment.loan_id
+          );
+          db.prepare(`
+            INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details)
+            VALUES (NULL, 'LOAN_BALANCE_RECONCILED', 'loans', ?, ?)
+          `).run(
+            repayment.loan_id,
+            `Recalculated remaining principal as ${remainingPrincipal} ETB from ${paidCents / 100} ETB in Accountant-confirmed repayments.`
+          );
+        }
+      }
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
     }
   }
 

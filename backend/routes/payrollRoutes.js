@@ -3,6 +3,7 @@ const { db } = require('../database/db');
 const { authenticateToken, authorizeRoles, logAudit } = require('../middleware/auth');
 const { issueVoucher, voucherCategoryByAccount } = require('../utils/financialVouchers');
 const { getSetting } = require('../utils/settingsHelper');
+const { calculateRemainingPrincipal } = require('../utils/loanCalculator');
 
 const router = express.Router();
 const CALENDAR_MONTHS = [
@@ -242,6 +243,10 @@ function getNextLoanInstallment(memberId) {
   const activeLoan = db.prepare(`
     SELECT * FROM loans
     WHERE member_id = ? AND status = 'disbursed'
+      AND NOT EXISTS (
+        SELECT 1 FROM loan_repayment_records r
+        WHERE r.loan_id = loans.id AND r.transfer_status = 'pending_accountant'
+      )
     ORDER BY id DESC LIMIT 1
   `).get(memberId);
   if (!activeLoan) return null;
@@ -258,6 +263,26 @@ function getNextLoanInstallment(memberId) {
     loan_schedule_id: Number(installment.id),
     loan_repayment_amount: Number(Number(installment.total_payment).toFixed(2)),
   };
+}
+
+function getConfirmedLoanPrincipalPayments(loanId) {
+  return db.prepare(`
+    SELECT CASE WHEN r.repayment_type = 'installment'
+      THEN COALESCE(s.principal_amount, 0) ELSE r.amount END AS principal_amount
+    FROM loan_repayment_records r
+    LEFT JOIN loan_schedule s ON s.id = r.loan_schedule_id
+    WHERE r.loan_id = ? AND r.transfer_status = 'transferred'
+  `).all(loanId);
+}
+
+function getRemainingPrincipalAfterInstallment(loan, installment) {
+  return calculateRemainingPrincipal(
+    Number(loan.principal_amount || loan.approved_amount || loan.requested_amount),
+    [
+      ...getConfirmedLoanPrincipalPayments(loan.id),
+      { principal_amount: Number(installment.principal_amount) },
+    ]
+  );
 }
 
 function getPriorPeriodDeducted(memberId, payrollPeriod, {
@@ -339,6 +364,9 @@ function payrollConflict(message) {
 function postPayrollDeductions(batch, batchId, bankReference, userId, { issueMemberReceipts = false } = {}) {
   const batchCents = Math.round(Number(batch.total_amount) * 100);
   const effectiveDate = batch.effective_date || new Date().toISOString().slice(0, 10);
+  const confirmedAt = db.prepare(
+    'SELECT CURRENT_TIMESTAMP AS confirmed_at'
+  ).get().confirmed_at;
   const items = db.prepare(`
     SELECT * FROM payroll_approval_items WHERE batch_id = ? ORDER BY id ASC
   `).all(batchId);
@@ -351,6 +379,7 @@ function postPayrollDeductions(batch, batchId, bankReference, userId, { issueMem
   }
 
   const preparedItems = [];
+  const loanRepayments = [];
   for (const item of items) {
     const member = db.prepare('SELECT * FROM members WHERE id = ?').get(item.member_id);
     if (!member || member.status !== 'active') {
@@ -390,9 +419,15 @@ function postPayrollDeductions(batch, batchId, bankReference, userId, { issueMem
         WHERE loan_id = ? AND is_paid = 0
         ORDER BY installment_no ASC LIMIT 1
       `).get(loan.id);
+      const pendingRepayment = loan && db.prepare(`
+        SELECT id FROM loan_repayment_records
+        WHERE loan_id = ? AND transfer_status = 'pending_accountant'
+        LIMIT 1
+      `).get(loan.id);
       if (
         !loan ||
         loan.status !== 'disbursed' ||
+        pendingRepayment ||
         !installment ||
         Number(installment.loan_id) !== Number(loan.id) ||
         Number(installment.is_paid) !== 0 ||
@@ -554,35 +589,55 @@ function postPayrollDeductions(batch, batchId, bankReference, userId, { issueMem
     if (installment && loan) {
       const paid = db.prepare(`
         UPDATE loan_schedule
-        SET is_paid = 1, paid_at = CURRENT_TIMESTAMP,
+        SET is_paid = 1, paid_at = ?,
             payment_method = 'payroll_deduction', recorded_by = ?
         WHERE id = ? AND is_paid = 0
-      `).run(userId, installment.id);
+      `).run(confirmedAt, userId, installment.id);
       if (paid.changes !== 1) {
         throw payrollConflict('Loan installment changed during payroll posting. No payroll deductions were posted.');
       }
-      const remainingBalance = Number(installment.ending_balance);
+      const remainingBalance = getRemainingPrincipalAfterInstallment(loan, installment);
       db.prepare('UPDATE loans SET remaining_balance = ?, status = ? WHERE id = ?').run(
         remainingBalance,
         remainingBalance <= 0 ? 'completed' : 'disbursed',
         loan.id
       );
-      const incomeCategory =
-        loan.loan_type === 'interest_free_service_10' ? 'service_charge' : 'loan_interest';
-      db.prepare(`
+      const principalLedger = db.prepare(`
         INSERT INTO financial_ledger (
           entry_type, category, amount, description, bank_reference, member_id,
-          recorded_by, entry_date, affects_treasury
-        ) VALUES ('income', ?, ?, ?, ?, ?, ?, ?, 0)
+          loan_id, loan_schedule_id, recorded_by, entry_date, affects_treasury
+        ) VALUES ('income', 'loan_installment', ?, ?, ?, ?, ?, ?, ?, ?, 0)
       `).run(
-        incomeCategory,
-        installment.interest_amount,
-        `Payroll ${batch.payroll_period} - ${loan.loan_code} #${installment.installment_no}`,
+        installment.principal_amount,
+        `Payroll ${batch.payroll_period} - ${loan.loan_code} #${installment.installment_no} principal`,
         bankReference,
         member.id,
+        loan.id,
+        installment.id,
         userId,
-        effectiveDate
+        confirmedAt
       );
+      const incomeCategory =
+        loan.loan_type === 'interest_free_service_10' ? 'service_charge' : 'loan_interest';
+      if (Number(installment.interest_amount) > 0) {
+        db.prepare(`
+          INSERT INTO financial_ledger (
+            entry_type, category, amount, description, bank_reference, member_id,
+            loan_id, loan_schedule_id, recorded_by, entry_date, affects_treasury
+          ) VALUES ('income', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        `).run(
+          incomeCategory,
+          installment.interest_amount,
+          `Payroll ${batch.payroll_period} - ${loan.loan_code} #${installment.installment_no} interest`,
+          bankReference,
+          member.id,
+          loan.id,
+          installment.id,
+          userId,
+          confirmedAt
+        );
+      }
+      loanRepayments.push({ item, member, loan, installment, remainingBalance, principalLedger });
     }
 
     db.prepare(`
@@ -620,6 +675,31 @@ function postPayrollDeductions(batch, batchId, bankReference, userId, { issueMem
     userId,
     batch.deposit_date || new Date().toISOString().slice(0, 10)
   );
+  for (const { item, member, loan, installment, remainingBalance, principalLedger } of loanRepayments) {
+    const record = db.prepare(`
+      INSERT INTO loan_repayment_records (
+        loan_id, member_id, loan_schedule_id, repayment_type, amount, payment_method,
+        payroll_period, remaining_balance, transfer_status, transfer_reference,
+        deducted_by, transferred_by, transferred_at
+      ) VALUES (?, ?, ?, 'installment', ?, 'payroll_deduction', ?, ?, 'transferred', ?, ?, ?, ?)
+    `).run(
+      loan.id, member.id, installment.id, item.loan_repayment_amount,
+      batch.payroll_period, remainingBalance, bankReference, userId, userId, confirmedAt
+    );
+    const voucher = issueVoucher({
+      memberId: member.id,
+      amount: Number(item.loan_repayment_amount),
+      description: `Payroll ${batch.payroll_period} loan ${loan.loan_code} installment #${installment.installment_no}`,
+      bankReference,
+      issuedBy: userId,
+      category: 'Loan Repayment',
+      ledgerEntryId: Number(principalLedger.lastInsertRowid),
+      payrollBatchId: batchId,
+    });
+    db.prepare('UPDATE loan_repayment_records SET receipt_voucher_id = ? WHERE id = ?')
+      .run(voucher.id, Number(record.lastInsertRowid));
+    vouchers.push({ ...voucher, member_name: member.full_name, member_code: member.member_code });
+  }
   return {
     vouchers,
     member_count: preparedItems.length,
@@ -1592,6 +1672,10 @@ router.post(
       }
 
       const preparedItems = [];
+      const postedLoanRepayments = [];
+      const confirmedAt = db.prepare(
+        'SELECT CURRENT_TIMESTAMP AS confirmed_at'
+      ).get().confirmed_at;
       for (const item of items) {
         const member = db.prepare('SELECT * FROM members WHERE id = ?').get(item.member_id);
         if (!member || member.status !== 'active') {
@@ -1611,9 +1695,15 @@ router.post(
             WHERE loan_id = ? AND is_paid = 0
             ORDER BY installment_no ASC LIMIT 1
           `).get(loan.id);
+          const pendingRepayment = loan && db.prepare(`
+            SELECT id FROM loan_repayment_records
+            WHERE loan_id = ? AND transfer_status = 'pending_accountant'
+            LIMIT 1
+          `).get(loan.id);
           if (
             !loan ||
             loan.status !== 'disbursed' ||
+            pendingRepayment ||
             !installment ||
             Number(installment.loan_id) !== Number(loan.id) ||
             Number(installment.is_paid) !== 0 ||
@@ -1690,34 +1780,55 @@ router.post(
         if (installment && loan) {
           const paid = db.prepare(`
             UPDATE loan_schedule
-            SET is_paid = 1, paid_at = CURRENT_TIMESTAMP,
-                payment_method = 'payroll_deduction', recorded_by = ?
+            SET is_paid = 1, paid_at = ?, payment_method = 'payroll_deduction',
+                payment_reference = ?, recorded_by = ?
             WHERE id = ? AND is_paid = 0
-          `).run(req.user.id, installment.id);
+          `).run(confirmedAt, bankReference, req.user.id, installment.id);
           if (paid.changes !== 1) {
             throw new Error('Loan installment changed during payroll approval.');
           }
-          const remainingBalance = Number(installment.ending_balance);
+          const remainingBalance = getRemainingPrincipalAfterInstallment(loan, installment);
           db.prepare('UPDATE loans SET remaining_balance = ?, status = ? WHERE id = ?').run(
             remainingBalance,
             remainingBalance <= 0 ? 'completed' : 'disbursed',
             loan.id
           );
-          const incomeCategory =
-            loan.loan_type === 'interest_free_service_10' ? 'service_charge' : 'loan_interest';
-          db.prepare(`
+          const principalLedger = db.prepare(`
             INSERT INTO financial_ledger (
               entry_type, category, amount, description, bank_reference, member_id,
-              recorded_by, affects_treasury
-            ) VALUES ('income', ?, ?, ?, ?, ?, ?, 0)
+              loan_id, loan_schedule_id, recorded_by, entry_date, affects_treasury
+            ) VALUES ('income', 'loan_installment', ?, ?, ?, ?, ?, ?, ?, ?, 0)
           `).run(
-            incomeCategory,
-            installment.interest_amount,
-            `Payroll ${batch.payroll_period} - ${loan.loan_code} #${installment.installment_no}`,
+            installment.principal_amount,
+            `Payroll ${batch.payroll_period} - ${loan.loan_code} #${installment.installment_no} principal`,
             bankReference,
             member.id,
-            req.user.id
+            loan.id,
+            installment.id,
+            req.user.id,
+            confirmedAt
           );
+          const incomeCategory =
+            loan.loan_type === 'interest_free_service_10' ? 'service_charge' : 'loan_interest';
+          if (Number(installment.interest_amount) > 0) {
+            db.prepare(`
+              INSERT INTO financial_ledger (
+                entry_type, category, amount, description, bank_reference, member_id,
+                loan_id, loan_schedule_id, recorded_by, entry_date, affects_treasury
+              ) VALUES ('income', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+            `).run(
+              incomeCategory,
+              installment.interest_amount,
+              `Payroll ${batch.payroll_period} - ${loan.loan_code} #${installment.installment_no} interest`,
+              bankReference,
+              member.id,
+              loan.id,
+              installment.id,
+              req.user.id,
+              confirmedAt
+            );
+          }
+          postedLoanRepayments.push({ item, member, loan, installment, remainingBalance, principalLedger });
         }
 
         db.prepare(`
@@ -1753,6 +1864,31 @@ router.post(
         req.user.id,
         batch.deposit_date || new Date().toISOString().slice(0, 10)
       );
+      for (const { item, member, loan, installment, remainingBalance, principalLedger } of postedLoanRepayments) {
+        const record = db.prepare(`
+          INSERT INTO loan_repayment_records (
+            loan_id, member_id, loan_schedule_id, repayment_type, amount, payment_method,
+            payroll_period, remaining_balance, transfer_status, transfer_reference,
+            deducted_by, transferred_by, transferred_at
+          ) VALUES (?, ?, ?, 'installment', ?, 'payroll_deduction', ?, ?, 'transferred', ?, ?, ?, ?)
+        `).run(
+          loan.id, member.id, installment.id, item.loan_repayment_amount,
+          batch.payroll_period, remainingBalance, bankReference, req.user.id, req.user.id, confirmedAt
+        );
+        const voucher = issueVoucher({
+          memberId: member.id,
+          amount: Number(item.loan_repayment_amount),
+          description: `Payroll ${batch.payroll_period} loan ${loan.loan_code} installment #${installment.installment_no}`,
+          bankReference,
+          issuedBy: req.user.id,
+          category: 'Loan Repayment',
+          ledgerEntryId: Number(principalLedger.lastInsertRowid),
+          payrollBatchId: batchId,
+        });
+        db.prepare('UPDATE loan_repayment_records SET receipt_voucher_id = ? WHERE id = ?')
+          .run(voucher.id, Number(record.lastInsertRowid));
+        vouchers.push({ ...voucher, member_name: member.full_name, member_code: member.member_code });
+      }
 
       db.prepare(`
         UPDATE payroll_approval_batches

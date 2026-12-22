@@ -2122,9 +2122,31 @@ router.post(
     }
 
     const debtRow = db
-      .prepare("SELECT COALESCE(SUM(remaining_balance), 0) AS debt FROM loans WHERE member_id = ? AND status IN ('approved', 'disbursed')")
+      .prepare(`
+        SELECT COALESCE(SUM(CASE WHEN l.disbursed_at IS NULL
+          THEN l.remaining_balance
+          ELSE MAX(0, ROUND(
+            COALESCE(NULLIF(l.principal_amount, 0), l.approved_amount, l.requested_amount) -
+            COALESCE((
+              SELECT SUM(CASE WHEN r.repayment_type = 'installment'
+                THEN COALESCE(s.principal_amount, 0) ELSE r.amount END)
+              FROM loan_repayment_records r
+              LEFT JOIN loan_schedule s ON s.id = r.loan_schedule_id
+              WHERE r.loan_id = l.id AND r.transfer_status = 'transferred'
+            ), 0), 2
+          ))
+        END), 0) AS debt
+        FROM loans l
+        WHERE l.member_id = ? AND l.status IN ('approved', 'disbursed')
+      `)
       .get(memberId);
     const activeDebt = Number(debtRow.debt || 0);
+
+    if (activeDebt > 0) {
+      return res.status(409).json({
+        error: 'Outstanding loan principal must be confirmed as repaid by an Accountant before member exit settlement.',
+      });
+    }
 
     const grossCapital = Number(
       (member.regular_saving_balance + member.non_regular_saving_balance + member.share_balance).toFixed(2)
@@ -2160,17 +2182,6 @@ router.post(
             req.user.id
           );
         }
-      }
-
-      if (activeDebt > 0) {
-        db.prepare(`
-          UPDATE loans SET remaining_balance = 0, status = 'completed'
-          WHERE member_id = ? AND status IN ('approved', 'disbursed')
-        `).run(memberId);
-        db.prepare(`
-          UPDATE loan_schedule SET is_paid = 1, paid_at = CURRENT_TIMESTAMP, payment_method = 'settlement', recorded_by = ?
-          WHERE loan_id IN (SELECT id FROM loans WHERE member_id = ?) AND is_paid = 0
-        `).run(req.user.id, memberId);
       }
 
       db.prepare(`

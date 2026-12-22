@@ -1,9 +1,9 @@
 import { Printer, BarChart3 } from 'lucide-react';
 import { useLanguage } from '../../i18n/useLanguage';
+import { formatCurrency, getCurrencyUnit } from '../../utils/ethiopianAccounting';
 
 const formatAmount = (value) => {
-  const amount = Number(value);
-  return (Number.isFinite(amount) ? amount : 0).toLocaleString();
+  return formatCurrency(value);
 };
 
 export default function ReportsPage({ reportSummary, loansList = [] }) {
@@ -59,16 +59,16 @@ export default function ReportsPage({ reportSummary, loansList = [] }) {
         {/* 2. Saving & Share Report */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-2 text-sm">
           <h4 className="font-bold text-sky-800 border-b pb-2">{t('2. Saving & Share Capital Report')}</h4>
-          <div className="flex justify-between"><span>{t('Total Regular Savings:')}</span><strong>{formatAmount(members.total_regular_saving)} ETB</strong></div>
-          <div className="flex justify-between"><span>{t('Total Non-Regular Savings:')}</span><strong>{formatAmount(members.total_non_regular_saving)} ETB</strong></div>
+          <div className="flex justify-between"><span>{t('Total Regular Savings:')}</span><strong>{formatAmount(members.total_regular_saving)}</strong></div>
+          <div className="flex justify-between"><span>{t('Total Non-Regular Savings:')}</span><strong>{formatAmount(members.total_non_regular_saving)}</strong></div>
           <div className="flex justify-between">
             <span>{t('Combined Total Savings:')}</span>
             <strong className="text-sky-700">
-              {formatAmount(Number(members.total_regular_saving || 0) + Number(members.total_non_regular_saving || 0))} ETB
+              {formatAmount(Number(members.total_regular_saving || 0) + Number(members.total_non_regular_saving || 0))}
             </strong>
           </div>
-          <div className="flex justify-between"><span>{t('Total Share Capital ({{count}} shares):', { count: members.total_shares_count ?? 0 })}</span><strong>{formatAmount(members.total_share_capital)} ETB</strong></div>
-          <div className="flex justify-between"><span>{t('Total Annual Dividends Distributed:')}</span><strong>{formatAmount(ledger.total_dividends_paid)} ETB</strong></div>
+          <div className="flex justify-between"><span>{t('Total Share Capital ({{count}} shares):', { count: members.total_shares_count ?? 0 })}</span><strong>{formatAmount(members.total_share_capital)}</strong></div>
+          <div className="flex justify-between"><span>{t('Total Annual Dividends Distributed:')}</span><strong>{formatAmount(ledger.total_dividends_paid)}</strong></div>
         </div>
 
         {/* 3. Loan Report */}
@@ -78,19 +78,19 @@ export default function ReportsPage({ reportSummary, loansList = [] }) {
           <div className="flex justify-between"><span>Pending Committee / Pending Chairperson:</span><strong>{loans.pending_committee_loans ?? 0} / {loans.pending_chairperson_loans ?? 0}</strong></div>
           <div className="flex justify-between"><span>Approved (Awaiting Disbursement):</span><strong>{loans.awaiting_disbursement ?? 0}</strong></div>
           <div className="flex justify-between"><span>Active Disbursed / Completed / Rejected:</span><strong>{loans.active_disbursed_loans ?? 0} / {loans.completed_loans ?? 0} / {loans.rejected_loans ?? 0}</strong></div>
-          <div className="flex justify-between"><span>Total Principal Disbursed:</span><strong>{formatAmount(loans.total_disbursed_amount)} ETB</strong></div>
-          <div className="flex justify-between"><span>Total Outstanding Loan Balance:</span><strong className="text-blue-900">{formatAmount(loans.total_outstanding_balance)} ETB</strong></div>
+          <div className="flex justify-between"><span>Total Principal Disbursed:</span><strong>{formatAmount(loans.total_disbursed_amount)}</strong></div>
+          <div className="flex justify-between"><span>Total Outstanding Loan Balance:</span><strong className="text-blue-900">{formatAmount(loans.total_outstanding_balance)}</strong></div>
         </div>
 
         {/* 4. Repayment & Financial Summary */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-2 text-sm">
           <h4 className="font-bold text-slate-800 border-b pb-2">{t('4. Repayment & Financial Summary')}</h4>
           <div className="flex justify-between"><span>Paid Installments Count:</span><strong>{repayments.paid_installments ?? 0}</strong></div>
-          <div className="flex justify-between"><span>Total Principal Repaid:</span><strong>{formatAmount(repayments.total_repaid_principal)} ETB</strong></div>
-          <div className="flex justify-between"><span>Total Loan Interest / Service Repaid:</span><strong>{formatAmount(repayments.total_repaid_interest)} ETB</strong></div>
-          <div className="flex justify-between"><span>Total Cash Repaid:</span><strong className="text-sky-700">{formatAmount(repayments.total_repaid_amount)} ETB</strong></div>
-          <div className="flex justify-between pt-2 border-t"><span>Ledger Total Income / Expense:</span><strong>{formatAmount(ledger.total_income)} / {formatAmount(ledger.total_expense)} ETB</strong></div>
-          <div className="flex justify-between"><span>Net Financial Balance:</span><strong className="text-blue-900">{formatAmount(ledger.net_balance)} ETB</strong></div>
+          <div className="flex justify-between"><span>Total Principal Repaid:</span><strong>{formatAmount(repayments.total_repaid_principal)}</strong></div>
+          <div className="flex justify-between"><span>Total Loan Interest / Service Repaid:</span><strong>{formatAmount(repayments.total_repaid_interest)}</strong></div>
+          <div className="flex justify-between"><span>Total Cash Repaid:</span><strong className="text-sky-700">{formatAmount(repayments.total_repaid_amount)}</strong></div>
+          <div className="flex justify-between pt-2 border-t"><span>Ledger Total Income / Expense:</span><strong>{formatAmount(ledger.total_income)} / {formatAmount(ledger.total_expense)}</strong></div>
+          <div className="flex justify-between"><span>Net Financial Balance:</span><strong className="text-blue-900">{formatAmount(ledger.net_balance)}</strong></div>
         </div>
       </div>
 
@@ -103,7 +103,7 @@ export default function ReportsPage({ reportSummary, loansList = [] }) {
             </p>
           </div>
           <strong className="text-blue-900">
-            {formatAmount(ledger.establishment_capital_total)} ETB
+            {formatAmount(ledger.establishment_capital_total)}
           </strong>
         </div>
         <div className="overflow-x-auto">
@@ -111,7 +111,7 @@ export default function ReportsPage({ reportSummary, loansList = [] }) {
             <thead className="bg-slate-50 text-xs uppercase text-slate-600">
               <tr>
                 <th className="px-3 py-2">{t('Date')}</th>
-                <th className="px-3 py-2">{t('Amount (ETB)')}</th>
+                <th className="px-3 py-2">{t('Amount')} ({getCurrencyUnit()})</th>
                 <th className="px-3 py-2">{t('Reference / Voucher Number')}</th>
                 <th className="px-3 py-2">{t('Source Note')}</th>
               </tr>
@@ -164,7 +164,7 @@ export default function ReportsPage({ reportSummary, loansList = [] }) {
                 <tr key={l.id}>
                   <td className="px-3 py-2 font-semibold">{l.loan_code}</td>
                   <td className="px-3 py-2">{l.full_name}</td>
-                  <td className="px-3 py-2">{formatAmount(l.approved_amount ?? l.requested_amount)} ETB</td>
+                  <td className="px-3 py-2">{formatAmount(l.approved_amount ?? l.requested_amount)}</td>
                   <td className="px-3 py-2">
                     <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100">{l.status}</span>
                   </td>

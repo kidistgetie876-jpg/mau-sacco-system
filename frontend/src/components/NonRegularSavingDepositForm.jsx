@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { FileUp } from 'lucide-react';
 import api from '../api/client';
+import { getCurrencyUnit } from '../utils/ethiopianAccounting';
 
 const today = () => {
   const date = new Date();
@@ -84,7 +85,7 @@ export default function NonRegularSavingDepositForm({
           </select>
         </label>
         <label className="text-sm font-medium text-slate-700">
-          {transactionType === 'withdrawal' ? 'Withdrawal amount (ETB)' : 'Deposit amount (ETB)'}
+          {transactionType === 'withdrawal' ? 'Withdrawal amount' : 'Deposit amount'} ({getCurrencyUnit()})
           <input className="mt-1 w-full rounded-lg border border-slate-300 p-2.5" type="number" min="0.01" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} required />
         </label>
         <label className="text-sm font-medium text-slate-700">

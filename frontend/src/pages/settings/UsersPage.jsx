@@ -11,6 +11,7 @@ import {
 import api from '../../api/client';
 import PasswordInput from '../../components/PasswordInput';
 import { useLanguage } from '../../i18n/useLanguage';
+import { formatCurrency, formatEthiopianDate, formatEthiopianTimestamp } from '../../utils/ethiopianAccounting';
 import StaffDatabaseUpload from './StaffDatabaseUpload';
 
 const ROLES = [
@@ -28,6 +29,14 @@ function generateTemporaryPassword() {
   return Array.from(crypto.getRandomValues(new Uint8Array(24)))
     .map((value) => value.toString(16).padStart(2, '0'))
     .join('');
+}
+
+function formatDatabaseDate(value) {
+  return formatEthiopianDate(value);
+}
+
+function formatDatabaseDateTime(value) {
+  return formatEthiopianTimestamp(value);
 }
 
 export default function UsersPage({
@@ -71,8 +80,11 @@ export default function UsersPage({
     username: '',
     password: '',
     full_name: '',
+<<<<<<< HEAD
     email: '',
     employee_id: '',
+=======
+>>>>>>> 7b75041235529d4e4e95115b5b6f02cbf85ca553
     phone_number: '',
     role: 'accountant',
   });
@@ -159,6 +171,7 @@ export default function UsersPage({
       setNextEmployeeIdPreview(nextEmployeeId);
       setEmployeeIdPreviewError('');
       onNotify('success', response.data.message || `User "${newUser.username}" (${newUser.role}) created successfully.`);
+<<<<<<< HEAD
       setNewUser({
         username: '',
         password: '',
@@ -168,6 +181,9 @@ export default function UsersPage({
         phone_number: '',
         role: 'accountant',
       });
+=======
+      setNewUser({ username: '', password: '', full_name: '', phone_number: '', role: 'accountant' });
+>>>>>>> 7b75041235529d4e4e95115b5b6f02cbf85ca553
       await onRefresh?.();
     } catch (err) {
       onNotify('error', err.response?.data?.error || 'Failed to create user.');
@@ -535,7 +551,7 @@ export default function UsersPage({
                       <td className="px-3 py-3">{staffRecord.job_title || staffRecord.staff_type}</td>
                       <td className="px-3 py-3">{staffRecord.nationality}</td>
                       <td className="px-3 py-3">{staffRecord.joining_date}</td>
-                      <td className="px-3 py-3 whitespace-nowrap">{Number(staffRecord.monthly_salary).toLocaleString()} ETB</td>
+                      <td className="px-3 py-3 whitespace-nowrap">{formatCurrency(staffRecord.monthly_salary)}</td>
                       <td className="px-3 py-3">{staffRecord.status}</td>
                       <td className="px-3 py-3">
                         {staffRecord.account_user_id
@@ -596,7 +612,11 @@ export default function UsersPage({
               )}
             </div>
           )}
+<<<<<<< HEAD
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+=======
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+>>>>>>> 7b75041235529d4e4e95115b5b6f02cbf85ca553
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Full Name *')}</label>
               <input
@@ -608,20 +628,29 @@ export default function UsersPage({
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
+<<<<<<< HEAD
                 {t('Phone Number *')}
+=======
+                {t('Phone Number')}{newUser.role === 'member' ? ' *' : ''}
+>>>>>>> 7b75041235529d4e4e95115b5b6f02cbf85ca553
               </label>
               <input
                 type="tel"
                 autoComplete="tel"
                 value={newUser.phone_number}
                 onChange={(e) => setNewUser({ ...newUser, phone_number: e.target.value })}
+<<<<<<< HEAD
                 required
+=======
+                required={newUser.role === 'member'}
+>>>>>>> 7b75041235529d4e4e95115b5b6f02cbf85ca553
                 placeholder="0912345678 / +251912345678"
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
               />
               <p className="mt-1 text-xs text-slate-500">
                 {newUser.role === 'member'
                   ? t('Use the phone number recorded on the approved member profile.')
+<<<<<<< HEAD
                   : t('Enter the staff member phone number.')}
               </p>
             </div>
@@ -653,6 +682,12 @@ export default function UsersPage({
               />
             </div>
             <div>
+=======
+                  : t('Phone number is optional for staff accounts.')}
+              </p>
+            </div>
+            <div>
+>>>>>>> 7b75041235529d4e4e95115b5b6f02cbf85ca553
               <label className="block text-xs font-semibold text-slate-600 mb-1">{t('Username *')}</label>
               <input
                 value={newUser.username}
@@ -782,6 +817,11 @@ export default function UsersPage({
                 <th className="px-3 py-3">EMPLOYEE ID</th>
                 <th className="px-3 py-3">{t('Full Name')}</th>
                 <th className="px-3 py-3">{t('Phone Number')}</th>
+<<<<<<< HEAD
+=======
+                <th className="px-3 py-3">{t('Approved On')}</th>
+                <th className="px-3 py-3">{t('Last Member Update')}</th>
+>>>>>>> 7b75041235529d4e4e95115b5b6f02cbf85ca553
                 <th className="px-3 py-3">{t('Username')}</th>
                 <th className="px-3 py-3">{t('Email')}</th>
                 <th className="px-3 py-3">{t('Role (Editable)')}</th>
@@ -812,6 +852,11 @@ export default function UsersPage({
                   <td className="px-3 py-3 font-mono">{u.employee_id || '—'}</td>
                   <td className="px-3 py-3 font-medium">{u.full_name}</td>
                   <td className="px-3 py-3">{u.phone_number || '—'}</td>
+<<<<<<< HEAD
+=======
+                  <td className="px-3 py-3">{formatDatabaseDate(u.member_approved_at)}</td>
+                  <td className="px-3 py-3">{formatDatabaseDateTime(u.member_updated_at)}</td>
+>>>>>>> 7b75041235529d4e4e95115b5b6f02cbf85ca553
                   <td className="px-3 py-3">
                     <form
                       onSubmit={(event) => handleSaveUsername(event, u)}
@@ -1028,7 +1073,11 @@ export default function UsersPage({
                 <input
                   type="tel"
                   autoComplete="tel"
+<<<<<<< HEAD
                   required
+=======
+                  required={editUserForm.role === 'member'}
+>>>>>>> 7b75041235529d4e4e95115b5b6f02cbf85ca553
                   value={editUserForm.phone_number}
                   onChange={(event) => setEditUserForm((form) => ({ ...form, phone_number: event.target.value }))}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-100"

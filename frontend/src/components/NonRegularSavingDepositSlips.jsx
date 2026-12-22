@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import api from '../api/client';
+import { formatCurrency, formatEthiopianDate } from '../utils/ethiopianAccounting';
 
 async function openAttachment(depositId, onNotify) {
   const popup = window.open('about:blank', '_blank');
@@ -20,7 +21,7 @@ async function openAttachment(depositId, onNotify) {
 }
 
 function formatAmount(value) {
-  return Number(value).toLocaleString('en-ET', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return formatCurrency(value);
 }
 
 export default function NonRegularSavingDepositSlips({ user, onNotify, refreshKey = 0 }) {
@@ -77,7 +78,7 @@ export default function NonRegularSavingDepositSlips({ user, onNotify, refreshKe
                   </span>
                 </p>
                 <p className="mt-1 text-sm text-slate-600">
-                  {slip.transaction_type === 'withdrawal' ? 'Withdrawal' : 'Deposit'} · {formatAmount(slip.amount)} ETB · Effective {slip.effective_deposit_date} · Bank ref {slip.bank_reference}
+                  {slip.transaction_type === 'withdrawal' ? 'Withdrawal' : 'Deposit'} · {formatAmount(slip.amount)} · Effective {formatEthiopianDate(slip.effective_deposit_date)} · Bank ref {slip.bank_reference}
                 </p>
                 {slip.decision_reason && (
                   <p className="mt-1 text-sm text-rose-700">Accountant return reason: {slip.decision_reason}</p>

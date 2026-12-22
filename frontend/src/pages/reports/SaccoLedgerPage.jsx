@@ -2,25 +2,12 @@ import { useEffect, useState } from 'react';
 import { BookOpen, RefreshCw } from 'lucide-react';
 import api from '../../api/client';
 import { useLanguage } from '../../i18n/useLanguage';
+import { formatCurrency, formatEthiopianTimestamp, getCurrencyUnit } from '../../utils/ethiopianAccounting';
 
-const formatEtb = (value) => (
-  value === null || value === undefined || value === ''
-    ? '—'
-    : Number(value).toLocaleString('en-ET', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })
-);
+const formatEtb = (value) => formatCurrency(value);
 
 const formatDateTime = (value) => {
-  if (!value) return '—';
-  const timestamp = String(value).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(timestamp)) {
-    const dateOnly = new Date(`${timestamp}T00:00:00`);
-    return Number.isNaN(dateOnly.getTime()) ? timestamp : dateOnly.toLocaleDateString();
-  }
-  const date = new Date(timestamp.replace(' ', 'T'));
-  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+  return formatEthiopianTimestamp(value);
 };
 
 function SummaryCard({ label, value, tone = 'text-slate-900' }) {
@@ -28,7 +15,7 @@ function SummaryCard({ label, value, tone = 'text-slate-900' }) {
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
       <p className="text-xs font-semibold uppercase text-slate-500">{t(label)}</p>
-      <p className={`mt-1 text-xl font-bold ${tone}`}>{formatEtb(value)} ETB</p>
+      <p className={`mt-1 text-xl font-bold ${tone}`}>{formatEtb(value)}</p>
     </div>
   );
 }
@@ -186,9 +173,9 @@ export default function SaccoLedgerPage() {
                 <th className="whitespace-nowrap px-3 py-3">{t('Date & Time')}</th>
                 <th className="whitespace-nowrap px-3 py-3">{t('Category / Type')}</th>
                 <th className="whitespace-nowrap px-3 py-3">{t('Description / Reference')}</th>
-                <th className="whitespace-nowrap px-3 py-3 text-right">{t('Inflow (+ ETB)')}</th>
-                <th className="whitespace-nowrap px-3 py-3 text-right">{t('Outflow (- ETB)')}</th>
-                <th className="whitespace-nowrap px-3 py-3 text-right">{t('Running Balance (ETB)')}</th>
+                <th className="whitespace-nowrap px-3 py-3 text-right">{t('Inflow (+)')} ({getCurrencyUnit()})</th>
+                <th className="whitespace-nowrap px-3 py-3 text-right">{t('Outflow (-)')} ({getCurrencyUnit()})</th>
+                <th className="whitespace-nowrap px-3 py-3 text-right">{t('Running Balance')} ({getCurrencyUnit()})</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -215,13 +202,13 @@ export default function SaccoLedgerPage() {
                     {entry.reference && <p className="mt-1 break-all font-mono text-[10px] text-slate-500">{entry.reference}</p>}
                   </td>
                   <td className="whitespace-nowrap px-3 py-3 text-right font-semibold text-emerald-800">
-                    {entry.inflow ? `${formatEtb(entry.inflow)} ETB` : '—'}
+                    {entry.inflow ? formatEtb(entry.inflow) : '—'}
                   </td>
                   <td className="whitespace-nowrap px-3 py-3 text-right font-semibold text-red-700">
-                    {entry.outflow ? `${formatEtb(entry.outflow)} ETB` : '—'}
+                    {entry.outflow ? formatEtb(entry.outflow) : '—'}
                   </td>
                   <td className="whitespace-nowrap px-3 py-3 text-right font-bold text-blue-900">
-                    {formatEtb(entry.running_balance)} ETB
+                    {formatEtb(entry.running_balance)}
                   </td>
                 </tr>
               ))}
